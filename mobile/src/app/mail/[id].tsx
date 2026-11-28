@@ -55,8 +55,8 @@ export default function MailDetailScreen() {
   const flag = async (body: Record<string, boolean>) => {
     if (!detail) return;
     try {
-      const f = await api<{ archived: boolean; is_important: boolean }>(`/correspondences/${detail.id}/flags/`, { method: 'POST', body });
-      setDetail({ ...detail, archived: f.archived, is_important: f.is_important });
+      const f = await api<{ archived: boolean; is_important: boolean; no_reply: boolean }>(`/correspondences/${detail.id}/flags/`, { method: 'POST', body });
+      setDetail({ ...detail, archived: f.archived, is_important: f.is_important, no_reply: f.no_reply });
       if (body.archived) router.back();
     } catch (err) {
       Alert.alert('تعذر التنفيذ', errorText(err));
@@ -105,6 +105,19 @@ export default function MailDetailScreen() {
               <Text style={[styles.ref, { color: colors.danger, backgroundColor: colors.dangerSoft }]}>
                 {detail.priority === 'urgent' ? 'عاجلة' : 'أولوية عالية'}
               </Text>
+            )}
+            {detail.my_kind === 'to' && detail.status === 'sent' && (
+              <Pressable
+                onPress={() => void flag({ no_reply: !detail.no_reply })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.noReply, detail.no_reply && styles.noReplyOn, pressed && { opacity: 0.7 }]}
+              >
+                <Ionicons name={detail.no_reply ? 'arrow-undo-outline' : 'checkmark-done-outline'} size={14}
+                  color={detail.no_reply ? colors.navy : colors.successText} />
+                <Text style={[styles.noReplyText, detail.no_reply && { color: colors.navy }]}>
+                  {detail.no_reply ? 'تحتاج رد' : 'لا تحتاج رد'}
+                </Text>
+              </Pressable>
             )}
           </View>
           <T style={styles.people} numberOfLines={3}>
@@ -215,6 +228,12 @@ function Message({ item, sender, open, onToggle }: { item: ThreadItem; sender: s
 const styles = StyleSheet.create({
   top: { paddingHorizontal: 16, paddingBottom: 14, gap: 8 },
   subject: { fontSize: 24, fontWeight: '800', lineHeight: 32 },
+  noReply: {
+    flexDirection: row, alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 3,
+    borderRadius: 999, backgroundColor: colors.successSoft,
+  },
+  noReplyOn: { backgroundColor: colors.navySoft },
+  noReplyText: { fontSize: font.tiny, fontWeight: '700', color: colors.successText },
   ref: {
     fontSize: font.tiny,
     color: colors.navy,

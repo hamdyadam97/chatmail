@@ -16,6 +16,7 @@ import {
   Reply,
   Star,
   Trash2,
+  Undo2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -430,9 +431,11 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['correspondence', id] });
     void queryClient.invalidateQueries({ queryKey: ['correspondences'] });
+    void queryClient.invalidateQueries({ queryKey: ['correspondence-counts'] });
+    void queryClient.invalidateQueries({ queryKey: ['home'] });
   };
   const flags = useMutation({
-    mutationFn: (f: { archived?: boolean; important?: boolean }) => correspondenceApi.setFlags(id, f),
+    mutationFn: (f: { archived?: boolean; important?: boolean; no_reply?: boolean }) => correspondenceApi.setFlags(id, f),
     onSuccess: refresh,
   });
   const close = useMutation({ mutationFn: () => correspondenceApi.close(id), onSuccess: refresh });
@@ -525,6 +528,19 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
               <Star className={cn('h-4 w-4', detail.is_important && 'fill-amber-400 text-amber-400')} />
               {detail.is_important ? 'مهمة' : 'تعليم كمهمة'}
             </button>
+            {detail.my_kind === 'to' && detail.status === 'sent' && (
+              <button
+                type="button"
+                className={toolbarButton}
+                onClick={() => flags.mutate({ no_reply: !detail.no_reply })}
+                disabled={flags.isPending}
+                data-testid="no-reply-toggle"
+                title={detail.no_reply ? 'ترجع إلى «بانتظار ردي»' : 'تخرج من «بانتظار ردي» والمتأخر وتتوقف تذكيراتها، وتبقى في الوارد'}
+              >
+                {detail.no_reply ? <Undo2 className="h-4 w-4" /> : <CheckCheck className="h-4 w-4 text-emerald-600" />}
+                {detail.no_reply ? 'تحتاج رد' : 'لا تحتاج رد'}
+              </button>
+            )}
           </>
         )}
         {isSender && detail.status === 'sent' && (

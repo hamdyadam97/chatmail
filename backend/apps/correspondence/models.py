@@ -220,6 +220,9 @@ class CorrespondenceParticipant(models.Model):
     # Due-date reminders already sent to this participant (each stage once).
     due_reminded_at = models.DateTimeField(null=True, blank=True)
     overdue_notified_at = models.DateTimeField(null=True, blank=True)
+    # «لا تحتاج رد»: the recipient's own choice; leaves pending replies and
+    # stops due-date reminders, the message stays in the inbox.
+    reply_dismissed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

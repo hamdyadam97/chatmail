@@ -48,6 +48,8 @@ export interface MailSummary {
   read_at: string | null;
   archived: boolean;
   is_important: boolean;
+  /** «لا تحتاج رد» — اختيار المستلم نفسه. */
+  no_reply?: boolean;
   due_date?: string | null;
   participants: Participant[];
   thread_count?: number;

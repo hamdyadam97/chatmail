@@ -578,11 +578,16 @@ def mark_read(user, correspondence) -> None:
     CorrespondenceEvent.objects.create(correspondence=correspondence, actor=user, event_type="read")
 
 
-def set_flags(user, correspondence, *, archived=None, important=None) -> CorrespondenceParticipant:
+def set_flags(user, correspondence, *, archived=None, important=None, no_reply=None) -> CorrespondenceParticipant:
     row = participant_row(user, correspondence)
     if row is None:
         raise PermissionDenied("You are not a participant of this correspondence.")
     fields = []
+    if no_reply is not None:
+        if row.kind == "from":
+            raise ValidationError({"no_reply": "Only a recipient can mark a correspondence as needing no reply."})
+        row.reply_dismissed_at = timezone.now() if no_reply else None
+        fields.append("reply_dismissed_at")
     if archived is not None:
         row.archived_at = timezone.now() if archived else None
         fields.append("archived_at")
@@ -640,12 +645,7 @@ def folder_queryset(user, folder: str):
     elif folder == "important":
         rows = rows.filter(is_important=True, correspondence__status__in=sent_states)
     elif folder == "pending_replies":
-        my_reply = Correspondence.objects.filter(
-            reply_to=OuterRef("correspondence_id"), sender=user, status__in=sent_states
-        )
-        rows = rows.filter(
-            kind="to", archived_at__isnull=True, correspondence__status="sent"
-        ).filter(~Exists(my_reply))
+        rows = awaiting_reply(rows, user)
     else:
         raise ValidationError({"folder": f"folder must be one of {', '.join(FOLDERS)}."})
     return rows.select_related(
@@ -655,16 +655,30 @@ def folder_queryset(user, folder: str):
 
 # --- due-date reminders (scheduled) ---------------------------------------------
 
-def _awaiting_my_reply(rows):
-    """Primary recipients who have not replied — same rule as the
-    pending_replies folder (archived = the user dismissed it)."""
-    my_reply = Correspondence.objects.filter(
-        reply_to=OuterRef("correspondence_id"), sender=OuterRef("user_id"), status__in=["sent", "closed"]
+def awaiting_reply(rows, user=None):
+    """Primary recipient rows still waiting for their reply.
+
+    Answered = the recipient replied to this message, or sent anything later
+    in the same thread. Not waiting either: the recipient marked it «لا تحتاج
+    رد» or archived it, or the sender closed any message of the thread.
+    ``user`` = None compares each row with its own user (reminder job)."""
+    who = user if user is not None else OuterRef("user_id")
+    answered = Correspondence.objects.filter(
+        sender=who, status__in=["sent", "closed"],
+    ).filter(
+        Q(reply_to=OuterRef("correspondence_id"))
+        | Q(thread=OuterRef("correspondence__thread_id"), sent_at__gt=OuterRef("correspondence__sent_at"))
     )
+    closed = Correspondence.objects.filter(thread=OuterRef("correspondence__thread_id"), status="closed")
     return rows.filter(
-        kind="to", removed_at__isnull=True, archived_at__isnull=True,
-        correspondence__status="sent", correspondence__due_date__isnull=False,
-    ).filter(~Exists(my_reply))
+        kind="to", removed_at__isnull=True, archived_at__isnull=True, reply_dismissed_at__isnull=True,
+        correspondence__status="sent",
+    ).filter(~Exists(answered), ~Exists(closed))
+
+
+def _awaiting_my_reply(rows):
+    """Same rule as the pending_replies folder, for rows with a due date."""
+    return awaiting_reply(rows.filter(correspondence__due_date__isnull=False))
 
 
 def send_due_reminders(today=None) -> dict:

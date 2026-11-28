@@ -315,8 +315,13 @@ class FlagsView(APIView):
             correspondence,
             archived=serializer.validated_data["archived"],
             important=serializer.validated_data["important"],
+            no_reply=serializer.validated_data["no_reply"],
         )
-        return Response({"archived": row.archived_at is not None, "is_important": row.is_important})
+        return Response({
+            "archived": row.archived_at is not None,
+            "is_important": row.is_important,
+            "no_reply": row.reply_dismissed_at is not None,
+        })
 
 
 class CloseView(APIView):

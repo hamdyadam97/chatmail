@@ -220,6 +220,38 @@ def test_folder_flags_are_per_user(api_client, office):
     assert len(_folder(api_client, office["h_r2"], "inbox")) == 1
 
 
+def test_pending_replies_clear_on_no_reply_later_answer_or_closed_thread(api_client, office):
+    def pending(h):
+        return {x["id"] for x in _folder(api_client, h, "pending_replies")}
+
+    # «لا تحتاج رد»: the recipient's own choice, the message stays in the inbox
+    thanks = prepare_and_send(api_client, office["h_s"], [office["r1"]], subject="شكرًا")
+    assert thanks["id"] in pending(office["h_r1"])
+    r = api_client.post(f"{CORR_URL}{thanks['id']}/flags/", {"no_reply": True}, format="json", **office["h_r1"])
+    assert r.status_code == 200 and r.json()["no_reply"] is True
+    assert thanks["id"] not in pending(office["h_r1"])
+    assert thanks["id"] in {x["id"] for x in _folder(api_client, office["h_r1"], "inbox")}
+    assert _get(api_client, office["h_r1"], thanks["id"]).json()["no_reply"] is True
+    api_client.post(f"{CORR_URL}{thanks['id']}/flags/", {"no_reply": False}, format="json", **office["h_r1"])
+    assert thanks["id"] in pending(office["h_r1"])
+    # the sender has nothing to dismiss
+    r = api_client.post(f"{CORR_URL}{thanks['id']}/flags/", {"no_reply": True}, format="json", **office["h_s"])
+    assert r.status_code == 400
+
+    # answering a later message of the same thread answers the earlier ones too
+    root = prepare_and_send(api_client, office["h_s"], [office["r1"]], subject="طلب")
+    follow = reply(api_client, office["h_s"], root["id"], body="تذكير").json()
+    assert {root["id"], follow["id"]} <= pending(office["h_r1"])
+    assert reply(api_client, office["h_r1"], follow["id"], body="تم").status_code == 201
+    assert not {root["id"], follow["id"]} & pending(office["h_r1"])
+
+    # the sender closing any message of the thread ends the wait for all of it
+    other = prepare_and_send(api_client, office["h_s"], [office["r1"]], subject="معاملة")
+    nudge = reply(api_client, office["h_s"], other["id"], body="؟").json()
+    assert api_client.post(f"{CORR_URL}{nudge['id']}/close/", **office["h_s"]).status_code == 200
+    assert not {other["id"], nudge["id"]} & pending(office["h_r1"])
+
+
 def test_search_matches_content_reference_and_arabic_variants(api_client, office):
     prepare_and_send(api_client, office["h_s"], [office["r1"]], subject="الموازنة السنوية", body="إعداد الميزانية")
     other = prepare_and_send(api_client, office["h_s"], [office["r1"]], subject="إجازة", body="طلب")

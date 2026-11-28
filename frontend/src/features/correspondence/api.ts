@@ -44,6 +44,8 @@ export interface CorrespondenceSummary {
   read_at: string | null;
   archived: boolean;
   is_important: boolean;
+  /** «لا تحتاج رد»: اختيار المستلم نفسه — تخرج من «بانتظار ردي» وتبقى في الوارد. */
+  no_reply: boolean;
   participants: Participant[];
   /** في القائمة فقط: حجم المحادثة كلها (ما أستطيع قراءته، ومنه ردودي) وآخر نشاط فيها. */
   thread_count?: number;
@@ -166,8 +168,8 @@ export const correspondenceApi = {
   reply: (id: string, body: ReplyBody) =>
     apiFetch<CorrespondenceDetail>(`${BASE}/${id}/reply/`, { method: 'POST', body }),
   markRead: (id: string) => apiFetch<null>(`${BASE}/${id}/read/`, { method: 'POST' }),
-  setFlags: (id: string, flags: { archived?: boolean; important?: boolean }) =>
-    apiFetch<{ archived: boolean; is_important: boolean }>(`${BASE}/${id}/flags/`, {
+  setFlags: (id: string, flags: { archived?: boolean; important?: boolean; no_reply?: boolean }) =>
+    apiFetch<{ archived: boolean; is_important: boolean; no_reply: boolean }>(`${BASE}/${id}/flags/`, {
       method: 'POST',
       body: flags,
     }),

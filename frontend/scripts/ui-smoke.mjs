@@ -577,6 +577,13 @@ async function main() {
     await mohamed.page.reload();
     await mohamed.page.locator(`text=${body.slice(0, 20)}`).first().waitFor({ timeout: 20000 }).catch(() => undefined);
     check('mohamed: المحتوى باقٍ بعد إعادة التحميل', (await mohamed.page.locator(`text=${body.slice(0, 20)}`).count()) > 0);
+    // «لا تحتاج رد» يتبدّل ويمكن الرجوع عنه.
+    const noReply = mohamed.page.locator('[data-testid="no-reply-toggle"]');
+    await noReply.click({ timeout: 10000 }).catch(() => undefined);
+    const dismissed = await noReply.filter({ hasText: 'تحتاج رد' }).filter({ hasNotText: 'لا' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    await noReply.click({ timeout: 5000 }).catch(() => undefined);
+    const restored = await noReply.filter({ hasText: 'لا تحتاج رد' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    check('«لا تحتاج رد»: تُعلَّم ثم تُرجَع', dismissed && restored);
 
     section('4) الرد عبر الواجهة (داخل المحادثة نفسها)');
     await mohamed.page.getByRole('button', { name: 'رد', exact: true }).first().click();
