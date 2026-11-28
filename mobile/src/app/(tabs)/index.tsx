@@ -272,7 +272,8 @@ export default function HomeScreen() {
       <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 12 }}>
         <Stat bg="#E11D48" fg="#fff" subFg="#FFE4E6" icon="time-outline" label="متأخر" value={lateCount}
           sub={firstLate ? `${requestTitle(firstLate)} — ${ago(firstLate.created_at)}` : lateCount ? 'مراسلات فات موعد ردها' : 'لا شيء متأخر'}
-          onPress={() => router.push(firstLate ? `/approvals/${firstLate.id}` : '/approvals')} />
+          onPress={() => router.push(firstLate ? `/approvals/${firstLate.id}`
+            : overdueReplies.length ? `/mail/${overdueReplies[0].id}` : '/approvals')} />
         <Stat bg="#F59E0B" fg="#1F1300" subFg="#1F1300" icon="warning-outline" label="تنبيهات" value={anns.length}
           sub={nextAck ? `إقرار تعميم قبل ${DAYS[new Date(nextAck.ack_due_at!).getDay()]}` : anns.length ? 'تعاميم بانتظار إقرارك' : 'لا تعاميم بانتظارك'}
           onPress={() => router.push('/announcements')} />

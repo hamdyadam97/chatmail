@@ -153,7 +153,7 @@ export function HomePage() {
     for (const m of overdueReplies) {
       push({
         key: `m-${m.id}`, kind: 'late', at: m.sent_at || m.created_at, title: m.subject || '(بلا عنوان)',
-        sub: `مراسلة · فات موعد الرد`, who: m.sender.full_name, tag: 'متأخر', to: `/mail/inbox/${m.id}`,
+        sub: `مراسلة · فات موعد الرد`, who: m.sender.full_name, tag: 'متأخر', to: `/mail/pending/${m.id}`,
       });
     }
     for (const a of ackRows) {
@@ -198,7 +198,7 @@ export function HomePage() {
 
   // مهلة الرد: ردود لها موعد، وإقرار تعاميم لها موعد، وطلبات تأخرت.
   const deadlines = [
-    ...replyRows.map((m) => ({ key: `m-${m.id}`, title: m.subject || '(بلا عنوان)', left: daysLeft(m.due_date!), to: `/mail/inbox/${m.id}` })),
+    ...replyRows.map((m) => ({ key: `m-${m.id}`, title: m.subject || '(بلا عنوان)', left: daysLeft(m.due_date!), to: `/mail/pending/${m.id}` })),
     ...ackRows.filter((a) => a.ack_due_at).map((a) => ({
       key: `a-${a.id}`, title: `إقرار ${a.content?.title || 'تعميم'}`, left: daysLeft(a.ack_due_at!), to: `/announcements/${a.id}`,
     })),
@@ -228,7 +228,7 @@ export function HomePage() {
         {/* ملخص اليوم */}
         <section aria-label="ملخص اليوم" className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
           <StatCard
-            to={firstLate ? `/approvals/${firstLate.id}` : '/approvals'}
+            to={firstLate ? `/approvals/${firstLate.id}` : overdueReplies.length ? '/mail/pending' : '/approvals'}
             bg="#E11D48" fg="#FFFFFF" subFg="#FFE4E6" icon={Clock} label="متأخر" value={lateCount}
             sub={firstLate ? `${requestTitle(firstLate)} — ${ago(firstLate.created_at)}` : lateCount ? 'مراسلات فات موعد ردها' : 'لا شيء متأخر'}
             pulse={lateCount > 0} delay={0}
