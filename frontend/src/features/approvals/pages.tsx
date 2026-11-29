@@ -366,14 +366,14 @@ export function Approvals() {
           )}
         </div>
         {creating && <NewRequest onCancel={() => setCreating(false)} onDone={(id) => navigate(`/approvals/${id}`)} />}
-        <div className="flex gap-1 overflow-x-auto border-b border-gray-200">
+        <div className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-gray-200 [scrollbar-width:none]">
           {tabs.map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setTab(key)}
               className={cn(
-                '-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium',
+                'shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium',
                 tab === key ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800',
               )}
             >
