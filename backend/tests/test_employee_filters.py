@@ -104,6 +104,31 @@ def test_pdf_export_lists_name_workplace_state_and_announcement(api_client, org)
     assert api_client.get(f"{MANAGED}export/pdf/", **org["h_e1"]).status_code == 403
 
 
+def test_pdf_export_groups_employees_by_branch(api_client, user_factory, org, branch_a, monkeypatch):
+    """Each branch under its own band, branches in order, «بلا فرع» last (user decision 2026-11-29)."""
+    from pypdf import PdfReader
+
+    from apps.accounts import employees_pdf
+
+    user_factory("f_nobranch")
+    seen = {}
+    real = employees_pdf.build
+
+    def spy(**kw):
+        seen.update(kw)
+        return real(**kw)
+
+    monkeypatch.setattr(employees_pdf, "build", spy)
+    resp = api_client.get(f"{MANAGED}export/pdf/", **org["h_admin"])
+    assert resp.status_code == 200 and len(PdfReader(io.BytesIO(resp.content)).pages) >= 1
+    labels = [label for label, _ in seen["groups"]]
+    assert labels[:2] == sorted(labels[:2]) and branch_a.name in labels and org["branch_a2"].name in labels
+    assert labels[-1].startswith(employees_pdf.NO_BRANCH)
+    by = dict(seen["groups"])
+    assert {r[0] for r in by[branch_a.name]} >= {org["e1"].full_name or "f_e1", org["e2"].full_name or "f_e2"}
+    assert sum(len(rows) for _, rows in seen["groups"]) >= 5
+
+
 def test_pdf_export_paginates_long_lists(api_client, user_factory, org):
     from pypdf import PdfReader
 

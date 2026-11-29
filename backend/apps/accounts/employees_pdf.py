@@ -39,8 +39,29 @@ def workplace(membership) -> str:
     return " / ".join(p for p in parts if p) or "—"
 
 
-def build(*, title: str, lines: list[str], header: list[str], rows: list[list[str]], widths: list[float]) -> bytes:
-    """`widths` are fractions of the usable width, right-most column first."""
+NO_BRANCH = "بلا فرع"
+GROUP_FILL = (226, 232, 244)
+GROUP_H = 9.0
+GROUP_GAP = 5.0
+
+
+def group_key(membership) -> tuple:
+    """Sort key and label of the employee's branch group (institute, branch);
+    those without a branch come last under «بلا فرع»."""
+    if membership is None or not membership.branch_id:
+        inst = membership.institute.name if membership is not None and membership.institute_id else ""
+        return (1, inst, NO_BRANCH + (f" — {inst}" if inst else ""))
+    inst = membership.institute.name if membership.institute_id else ""
+    return (0, inst, membership.branch.name)
+
+
+def build(*, title: str, lines: list[str], header: list[str], rows: list[list[str]] | None = None,
+          widths: list[float], groups: list[tuple[str, list[list[str]]]] | None = None) -> bytes:
+    """`widths` are fractions of the usable width, right-most column first.
+    `groups` = [(label, rows)]: each branch under its own band, with a gap
+    between branches (the band repeats «(تابع)» on a new page)."""
+    if groups is None:
+        groups = [("", rows or [])]
     from fpdf import FPDF
 
     pdf = FPDF(unit="mm", format="A4")
@@ -92,13 +113,43 @@ def build(*, title: str, lines: list[str], header: list[str], rows: list[list[st
             pdf.ln(2)
         header_row()
 
+    bottom = pdf.h - MARGIN - 6
+
+    def group_band(label: str, count: int, cont: bool = False):
+        y = pdf.get_y()
+        pdf.set_fill_color(*GROUP_FILL)
+        pdf.set_draw_color(*HEAD_FILL)
+        pdf.rect(MARGIN, y, usable, GROUP_H, style="F")
+        pdf.set_line_width(0.8)
+        pdf.line(pdf.w - MARGIN, y, pdf.w - MARGIN, y + GROUP_H)  # accent on the right edge
+        pdf.set_line_width(0.2)
+        pdf.set_font("Amiri", size=11)
+        pdf.set_text_color(*HEAD_FILL)
+        pdf.set_xy(MARGIN, y)
+        text = f"{label} (تابع)" if cont else f"{label} — {count} موظف"
+        pdf.cell(usable - 3, GROUP_H, _ar(text), align="R")
+        pdf.set_xy(MARGIN, y + GROUP_H)
+        pdf.set_text_color(25, 25, 25)
+        pdf.set_font("Amiri", size=10)
+
     new_page(first=True)
     pdf.set_font("Amiri", size=10)
-    for i, values in enumerate(rows):
-        if pdf.get_y() + ROW_H > pdf.h - MARGIN - 6:
-            new_page()
-            pdf.set_font("Amiri", size=10)
-        draw_row(values, fill=STRIPE if i % 2 else None)
+    for g, (label, group_rows) in enumerate(groups):
+        if label:
+            if g > 0:
+                pdf.set_y(pdf.get_y() + GROUP_GAP)
+            # never a band alone at the bottom of a page
+            if pdf.get_y() + GROUP_H + ROW_H > bottom:
+                new_page()
+                pdf.set_font("Amiri", size=10)
+            group_band(label, len(group_rows))
+        for i, values in enumerate(group_rows):
+            if pdf.get_y() + ROW_H > bottom:
+                new_page()
+                if label:
+                    group_band(label, len(group_rows), cont=True)
+                pdf.set_font("Amiri", size=10)
+            draw_row(values, fill=STRIPE if i % 2 else None)
     # page numbers
     total = pdf.page_no()
     pdf.set_font("Amiri", size=8)

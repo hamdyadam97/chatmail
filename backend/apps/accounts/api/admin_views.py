@@ -507,12 +507,16 @@ class ManagedUsersPdfView(APIView):
             header.append("التعميم")
             widths = [0.28, 0.36, 0.18, 0.18]
         rows = []
+        by_branch: dict[tuple, list] = {}
         for u in qs.iterator(chunk_size=500):
             m = next((m for m in u.memberships.all() if m.is_primary), None)
             row = [u.full_name or u.username, employees_pdf.workplace(m), employees_pdf.sign_in_state(u)]
             if announcement is not None:
                 row.append(employees_pdf.announcement_state(states.get(u.id)))
             rows.append(row)
+            by_branch.setdefault(employees_pdf.group_key(m), []).append(row)
+        # Grouped by branch (user decision 2026-11-29): each branch under its band, names sorted inside.
+        groups = [(key[2], by_branch[key]) for key in sorted(by_branch)]
 
         lines = [f"التاريخ: {timezone.localtime().strftime('%Y-%m-%d %H:%M')}   ·   العدد: {len(rows)}"]
         branch = (request.query_params.get("branch") or "").strip()
@@ -532,7 +536,9 @@ class ManagedUsersPdfView(APIView):
             pub = announcement.publisher.full_name or announcement.publisher.username
             lines.append(f"التعميم: {announcement.reference_number} — {pub}"
                          + (f" — {self.ACK_LABELS[ack]}" if ack in self.ACK_LABELS else ""))
-        data = employees_pdf.build(title="الموظفون", lines=lines, header=header, rows=rows, widths=widths)
+        if len(groups) > 1:
+            lines.append(f"الفروع: {len(groups)}")
+        data = employees_pdf.build(title="الموظفون", lines=lines, header=header, widths=widths, groups=groups)
         log(actor=request.user, action="employees_exported", target_type="user", target_id=None,
             metadata={"format": "pdf", "count": len(rows), "status": request.query_params.get("status", "all"),
                       "branch": branch, "filtered": bool(request.query_params.get("q")), "login": login,
