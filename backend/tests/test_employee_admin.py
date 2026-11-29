@@ -116,6 +116,13 @@ def test_purge_removes_the_employee_but_keeps_what_others_received(api_client, u
     assert group.status_code == 201, group.content
     ExternalMessage.objects.create(owner=leaver, direction="in", mail_from="x@y.com", recipients=["jed@x"])
     ext.remember_contacts(leaver, ["friend@gmail.com"], {"friend@gmail.com": "صديق"})
+    # an audit row naming the leaver's browser: the purge must not UPDATE audit_logs
+    # (PostgreSQL refuses it for the runtime role — the purge failed with a server error)
+    from apps.accounts.models import TrustedDevice
+
+    device = TrustedDevice.objects.create(user=leaver, device_label="Edge", status="approved", browser_token_hash="h" * 64)
+    AuditLog.objects.create(actor=leaver, actor_device=device, action="login_succeeded", target_type="user",
+                            target_id=str(leaver.id))
     audit_rows = AuditLog.objects.filter(actor=leaver).count()
 
     url = f"{USERS}{leaver.id}/purge/"
@@ -123,8 +130,17 @@ def test_purge_removes_the_employee_but_keeps_what_others_received(api_client, u
     assert api_client.post(url, body, format="json", **staff["h_scoped"]).status_code == 403  # branch admin: no
     assert api_client.post(url, body, format="json", **staff["h_emp"]).status_code == 403
     assert api_client.post(url, {"confirm_username": "wrong"}, format="json", **staff["h_central"]).status_code == 400
-    r = api_client.post(url, body, format="json", **staff["h_central"])
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as ctx:
+        r = api_client.post(url, body, format="json", **staff["h_central"])
     assert r.status_code == 200, r.content
+    touched = [q["sql"] for q in ctx.captured_queries
+               if "audit_logs" in q["sql"] and q["sql"].lstrip().upper().startswith(("UPDATE", "DELETE"))]
+    assert touched == []
+    device.refresh_from_db()
+    assert device.status == "revoked" and device.browser_token_hash is None and device.device_label == ""
     assert r.json()["drafts"] == 1 and r.json()["external_messages"] == 1
 
     shell = User.objects.get(id=leaver.id)

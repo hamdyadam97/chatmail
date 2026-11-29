@@ -98,9 +98,18 @@ def purge(user: User) -> dict:
         ExternalMailbox.objects.filter(user=user).delete()
 
         # Files they uploaded that nothing references any more (drafts, external mail).
+        # A request's document, signed copy or receipt is not an orphan: it stays with the request.
+        from django.db.models import Q as _Q
+
+        from apps.approvals.models import ApprovalRequest
+
+        request_files = ApprovalRequest.objects.filter(
+            _Q(source_file__uploader=user) | _Q(signed_file__uploader=user) | _Q(execution_file__uploader=user)
+        ).values_list("source_file_id", "signed_file_id", "execution_file_id")
+        kept = {f for row in request_files for f in row if f}
         orphans = StoredFile.objects.filter(uploader=user, deleted_at__isnull=True).exclude(
             id__in=EncryptedAttachment.objects.values("stored_file_id")
-        ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id"))
+        ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id")).exclude(id__in=kept)
         keys = list(orphans.values_list("storage_key", flat=True))
         counts["files"] = orphans.update(deleted_at=now)
 
@@ -108,7 +117,12 @@ def purge(user: User) -> dict:
             user=user, conversation__type__in=("dm", "group")
         ).delete()[0]
         UserSession.objects.filter(user=user).delete()
-        TrustedDevice.objects.filter(user=user).delete()
+        # Browsers are revoked and wiped, not deleted: the append-only audit log
+        # points to them, and deleting one would UPDATE audit_logs (SET NULL),
+        # which the runtime database role may not do (PostgreSQL refuses it).
+        TrustedDevice.objects.filter(user=user).update(
+            status="revoked", revoked_at=now, browser_token_hash=None, device_label="", platform="", app_version="",
+        )
         LoginIntent.objects.filter(user=user).delete()
         LoginApproval.objects.filter(user=user).delete()
         counts["roles"] = UserRoleAssignment.objects.filter(user=user).delete()[0]
