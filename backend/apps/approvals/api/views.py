@@ -201,6 +201,15 @@ class ApprovalListCreateView(APIView):
                 ).select_related("correspondence", "requested_by", "workflow").distinct().order_by("-decided_at")[:50]
                 if can_read(request.user, r.correspondence)
             ]
+        elif box == "executor":
+            # Everything the executor follows (from filing), whatever the stage — the page filters it.
+            from apps.correspondence.services import can_read
+
+            items = [
+                r for r in ApprovalRequest.objects.filter(executor=request.user).exclude(status="cancelled")
+                .select_related("correspondence", "requested_by", "workflow", "executor").order_by("-created_at")[:300]
+                if can_read(request.user, r.correspondence)
+            ]
         elif box in ("to_execute", "executed"):
             # The executor's two lists: approved and waiting for them, or already carried out.
             qs = ApprovalRequest.objects.filter(
@@ -214,7 +223,7 @@ class ApprovalListCreateView(APIView):
             )
         else:
             raise ValidationError(
-                {"box": "pending_mine | received | cancelled_mine | requested_by_me | to_execute | executed | correspondence"}
+                {"box": "pending_mine | received | cancelled_mine | requested_by_me | executor | to_execute | executed | correspondence"}
             )
         return Response([request_dict(r, request.user) for r in items])
 
@@ -633,9 +642,10 @@ class WorkflowDetailView(APIView):
             data = edit.validated_data
             with transaction.atomic():
                 if "executor_id" in data:
-                    # New requests only: those already filed keep the executor they were filed with.
+                    # Open requests of the type (pending / approved) move to the new executor too.
                     w.executor = _active_executor(data["executor_id"])
                     w.save(update_fields=["executor"])
+                    services.assign_executor(w, w.executor)
                 if "name" in data:
                     w.name = data["name"].strip() or w.name
                 if "steps" in data:

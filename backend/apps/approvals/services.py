@@ -215,6 +215,7 @@ def create_request(*, requester, correspondence, steps=None, workflow_id=None) -
                 )
             _notify_step(req, 1)
             _notify_executives_early(req)
+            add_executor_reader(req)
     except IntegrityError:
         raise Conflict("يوجد طلب اعتماد قائم لهذه المراسلة.")
     log(
@@ -859,32 +860,68 @@ def _advance(req, step, decision) -> None:
 # --- execution after approval («بانتظار التنفيذ» → «منفَّذ») ------------------------------------
 
 def hand_to_executor(req, actor=None) -> None:
-    """The approved request reaches its executor: they become a CC reader of
-    the request's correspondence (this message only — read access still comes
-    from participation) and are notified."""
+    """The approved request reaches its executor (who already follows it as a
+    CC reader since it was filed) and they are notified."""
+    executor = req.executor
+    if executor is None or not executor.is_active:
+        return
+    add_executor_reader(req)
+    if executor.id != req.requested_by_id:
+        notify([executor.id], "approval_to_execute", ref_type="approval_request", ref_id=req.id, actor=actor)
+
+
+def add_executor_reader(req) -> None:
+    """The executor follows the request from the start (user decision
+    2026-11-29: the accountant sees every expense request and where it is):
+    a CC reader of the request's correspondence — this message only, read
+    access still comes from participation."""
     from apps.messaging.models import ConversationMember
 
     executor = req.executor
     if executor is None or not executor.is_active:
         return
     corr = req.correspondence
-    if not can_read(executor, corr):
-        row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=executor).first()
-        if row is None:
-            CorrespondenceParticipant.objects.create(correspondence=corr, user=executor, kind="cc")
+    if can_read(executor, corr):
+        return
+    row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=executor).first()
+    if row is None:
+        CorrespondenceParticipant.objects.create(correspondence=corr, user=executor, kind="cc")
+    else:
+        row.removed_at = None
+        row.kind = "cc" if row.kind not in ("to", "cc") else row.kind
+        row.save(update_fields=["removed_at", "kind"])
+    member, created = ConversationMember.objects.get_or_create(
+        conversation_id=corr.thread_id, user=executor,
+        defaults={"member_role": "member", "added_by_id": req.requested_by_id},
+    )
+    if not created and member.removed_at is not None:
+        member.removed_at = None
+        member.save(update_fields=["removed_at"])
+
+
+def assign_executor(workflow, executor) -> int:
+    """The type's executor was set or changed: requests of the type still open
+    (pending, or approved and waiting) move to the new executor, who follows
+    them from now on; an approved one is handed over at once. Done and closed
+    requests keep who executed them. Returns how many moved."""
+    moved = 0
+    open_reqs = ApprovalRequest.objects.filter(workflow=workflow, status__in=["pending", "approved"]).select_related(
+        "correspondence", "executor"
+    )
+    for req in open_reqs:
+        if req.executor_id == (executor.id if executor else None):
+            continue
+        req.executor = executor
+        req.execution_blocked_at = None
+        req.save(update_fields=["executor", "execution_blocked_at"])
+        moved += 1
+        if executor is None:
+            continue
+        if req.status == "approved":
+            hand_to_executor(req)
         else:
-            row.removed_at = None
-            row.kind = "cc" if row.kind not in ("to", "cc") else row.kind
-            row.save(update_fields=["removed_at", "kind"])
-        member, created = ConversationMember.objects.get_or_create(
-            conversation_id=corr.thread_id, user=executor,
-            defaults={"member_role": "member", "added_by_id": req.requested_by_id},
-        )
-        if not created and member.removed_at is not None:
-            member.removed_at = None
-            member.save(update_fields=["removed_at"])
-    if executor.id != req.requested_by_id:
-        notify([executor.id], "approval_to_execute", ref_type="approval_request", ref_id=req.id, actor=actor)
+            add_executor_reader(req)
+    return moved
 
 
 def can_execute(user, req) -> bool:

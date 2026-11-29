@@ -1470,15 +1470,14 @@ async function main() {
       .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     if (!executorSaved) console.log(`    لقطة: ${await shot(admin, 'type-executor')}`);
     // الطلب المعتمد أعلاه قُدّم قبل التحديد: نربطه بالمنفّذ كما يحدث للطلبات الجديدة عند الاعتماد.
-    await runPython(
-      'from apps.accounts.models import User; from apps.approvals import services as s; from apps.approvals.models import ApprovalRequest as R; ' +
-        `r = R.objects.get(id=${JSON.stringify(followId)}); r.executor = User.objects.get(username="mohamed"); r.save(update_fields=["executor"]); ` +
-        's.hand_to_executor(r)',
-    );
+    // الطلب المعتمد أعلاه قُدّم قبل التحديد: ينتقل للمنفّذ تلقائيًا عند الحفظ، ومعه الطلبات المفتوحة الأخرى من النوع.
     await mohamed2.page.goto(`${UI}/approvals`);
-    const execTab = mohamed2.page.getByRole('button', { name: /بانتظار التنفيذ/ });
+    const execTab = mohamed2.page.getByRole('button', { name: /طلبات للتنفيذ/ });
     const tabShown = await execTab.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await execTab.click({ timeout: 5000 }).catch(() => undefined);
+    const stages = await mohamed2.page.locator('[data-testid="stage-filter"] button[aria-pressed="true"]:has-text("بانتظار التنفيذ")')
+      .waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    if (!stages) console.log(`    لقطة: ${await shot(mohamed2, 'executor-tab')}`);
     await mohamed2.page.locator(`a[href="/approvals/${followId}"]`).click({ timeout: 15000 }).catch(() => undefined);
     const execPanel = await mohamed2.page.locator('[data-testid="execute-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await mohamed2.page.fill('#execute-note', 'حُوّل المبلغ اليوم').catch(() => undefined);
@@ -1497,8 +1496,8 @@ async function main() {
     ).then(() => true).catch(() => false);
     if (!(execPanel && doneBadge)) console.log(`    لقطة: ${await shot(mohamed2, 'execute')}`);
     check('التنفيذ: المحاسب يجد الطلب في «بانتظار التنفيذ» ويعلّمه «تم التنفيذ» بإيصال، وأحمد يراه «منفَّذ»',
-      executorSaved && tabShown && execPanel && doneBadge && ahmedSees && receipt && executedDb,
-      `type=${executorSaved} tab=${tabShown} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
+      executorSaved && tabShown && stages && execPanel && doneBadge && ahmedSees && receipt && executedDb,
+      `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
 
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {

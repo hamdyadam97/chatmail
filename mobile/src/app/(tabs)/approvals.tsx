@@ -20,6 +20,26 @@ const BOXES: { key: Box; label: string }[] = [
 
 type ExecFilter = 'all' | 'waiting' | 'done';
 
+/** أين الطلب الآن (للمنفّذ). */
+type Stage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
+const STAGES: [Stage, string][] = [
+  ['mine', 'في خطوتي'],
+  ['approvers', 'عند المعتمدين'],
+  ['waiting', 'بانتظار التنفيذ'],
+  ['done', 'منفَّذ'],
+  ['closed', 'مرفوض / معاد'],
+];
+function stageOf(r: ApprovalRequest): Stage {
+  if (r.status === 'completed') return 'done';
+  if (r.status === 'approved') return 'waiting';
+  if (r.status === 'pending') return r.my_slot ? 'mine' : 'approvers';
+  return 'closed';
+}
+function waitingOn(r: ApprovalRequest): string {
+  const step = r.steps.find((s) => s.status === 'active');
+  return (step?.approvers ?? []).filter((a) => !a.decision).map((a) => a.user.full_name).join(' أو ');
+}
+
 export default function ApprovalsScreen() {
   const [box, setBox] = useState<Box>('pending_mine');
   const [items, setItems] = useState<ApprovalRequest[] | null>(null);
@@ -29,6 +49,7 @@ export default function ApprovalsScreen() {
   const [toExecute, setToExecute] = useState(0);
   const [isExecutor, setIsExecutor] = useState(false);
   const [execFilter, setExecFilter] = useState<ExecFilter>('all');
+  const [stage, setStage] = useState<Stage | 'all' | null>(null);
 
   const load = useCallback(async (which: Box) => {
     try {
@@ -39,9 +60,9 @@ export default function ApprovalsScreen() {
       setItems((p) => p ?? []);
     }
     try {
-      const [waiting, done] = await Promise.all([approvalsApi.list('to_execute'), approvalsApi.list('executed')]);
-      setToExecute(waiting.length);
-      setIsExecutor(waiting.length + done.length > 0);
+      const followed = await approvalsApi.list('executor');
+      setToExecute(followed.filter((r) => r.status === 'approved').length);
+      setIsExecutor(followed.length > 0);
     } catch {
       /* التبويبان اختياريان */
     }
@@ -54,13 +75,18 @@ export default function ApprovalsScreen() {
   );
 
   const boxes: { key: Box; label: string }[] = isExecutor
-    ? [BOXES[0], { key: 'to_execute', label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }, { key: 'executed', label: 'نُفّذ' }, ...BOXES.slice(1)]
+    ? [BOXES[0], { key: 'executor', label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }, ...BOXES.slice(1)]
     : BOXES;
   const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
+  // المنفّذ: كل طلبات النوع، ومرحلة كل منها.
+  const stageCount = (s: Stage) => (items ?? []).filter((r) => stageOf(r) === s).length;
+  const activeStage = stage ?? (stageCount('waiting') > 0 ? 'waiting' : 'all');
   const shown =
-    !filterable || execFilter === 'all'
-      ? items
-      : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+    box === 'executor'
+      ? activeStage === 'all' ? items : (items ?? []).filter((r) => stageOf(r) === activeStage)
+      : !filterable || execFilter === 'all'
+        ? items
+        : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
 
   const segments = boxes.map((b) => {
     const active = b.key === box;
@@ -71,6 +97,7 @@ export default function ApprovalsScreen() {
           tap();
           setItems(null);
           setExecFilter('all');
+          setStage(null);
           setBox(b.key);
         }}
         style={[styles.segItem, boxes.length > 3 && styles.segItemScroll, active && styles.segActive]}
@@ -91,6 +118,21 @@ export default function ApprovalsScreen() {
         </View>
       ) : (
         <View style={[styles.segment, { flexDirection: row }]}>{segments}</View>
+      )}
+      {box === 'executor' && items !== null && (
+        <View style={{ flexGrow: 0 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: row, gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}>
+            {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
+              const n = k === 'all' ? items.length : stageCount(k);
+              if (k !== 'all' && n === 0) return null;
+              return (
+                <Pressable key={k} onPress={() => setStage(k)} style={[styles.filter, activeStage === k && { backgroundColor: colors.navyFill }]}>
+                  <Text style={[styles.filterText, activeStage === k && { color: '#fff' }]}>{label} ({n})</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
       )}
       {filterable && (
         <View style={{ flexDirection: row, gap: 6, marginHorizontal: 16, marginBottom: 8 }}>
@@ -159,6 +201,7 @@ export default function ApprovalsScreen() {
                   <StatusChip status={r.status} request={r} />
                   {r.my_early_step != null && <Chip text="بانتظار المدير المباشر" color="#8A5A00" bg="#FFF4DC" />}
                   {r.status === 'pending' && <Chip text={`الخطوة ${r.current_step_order} من ${r.steps.length}`} />}
+                  {box === 'executor' && r.status === 'pending' && !!waitingOn(r) && <Chip text={`عند: ${waitingOn(r)}`} />}
                 </View>
               </View>
             </Pressable>

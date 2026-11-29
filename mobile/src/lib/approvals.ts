@@ -68,7 +68,7 @@ export interface RequestType {
   steps: unknown[];
 }
 
-export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'to_execute' | 'executed';
+export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'executor' | 'to_execute' | 'executed';
 
 /** الحالة كما تُعرض: لطلب له منفّذ «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
 export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at'>): string | null {

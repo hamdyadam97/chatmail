@@ -42,7 +42,7 @@ export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
   | 'executed' | 'not_executed';
 
-export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
+export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'executor' | 'to_execute' | 'executed';
 
 /** سجل الطلب: القرارات والتأجيل وإعادة الإرسال، مع الملاحظة إن وُجدت. */
 export interface RequestEvent {

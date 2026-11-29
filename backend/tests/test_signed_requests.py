@@ -148,13 +148,22 @@ def test_approved_request_goes_to_the_types_executor_who_marks_it_done(api_clien
     acc = make_employee(user_factory, "sr_acc", org["emp"].memberships.first().branch)
     h["sr_acc"] = auth(api_client, "sr_acc")
     wf_url = f"{API}workflows/{org['wf']['id']}/"
+    # filed before the type had an executor: setting one moves the open request to them
+    early = _file(api_client, org).json()["id"]
+    assert api_client.get(f"{API}{early}/", **h["sr_acc"]).status_code == 403
     assert api_client.patch(wf_url, {"executor_id": str(org["out"].id)}, format="json", **h["sr_emp"]).status_code == 403
     set_ex = api_client.patch(wf_url, {"executor_id": str(acc.id)}, format="json", **h["sr_admin"])
     assert set_ex.status_code == 200 and set_ex.json()["executor"]["id"] == str(acc.id)
+    assert api_client.get(f"{API}{early}/", **h["sr_acc"]).json()["executor"]["id"] == str(acc.id)
+    api_client.post(f"{API}{early}/cancel/", **h["sr_emp"])
 
+    # the executor follows a new request from filing (sees where it is), acts only once approved
     rid = _file(api_client, org).json()["id"]
-    assert api_client.get(f"{API}{rid}/", **h["sr_acc"]).status_code == 403  # not before approval
+    seen_early = api_client.get(f"{API}{rid}/", **h["sr_acc"])
+    assert seen_early.status_code == 200 and seen_early.json()["status"] == "pending" and not seen_early.json()["can_execute"]
+    assert [x["id"] for x in api_client.get(f"{API}?box=executor", **h["sr_acc"]).json()] == [rid]  # cancelled one left out
     assert api_client.get(f"{API}?box=to_execute", **h["sr_acc"]).json() == []
+    assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["sr_acc"]).status_code == 403
     for who in ("sr_bm", "sr_exec"):
         api_client.put(f"{API}signature/", {"image": base64.b64encode(_png()).decode()}, format="json", **h[who])
         assert api_client.post(f"{API}{rid}/decide/", {"decision": "approved", "password": DEFAULT_PASSWORD, "page": 1},

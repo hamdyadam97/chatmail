@@ -14,7 +14,7 @@ import { SignPlacer, type Placement } from './SignPlacer';
 import { saveBlob } from '../../shared/lib/download';
 import { NoteBanner, StatusBadge, StepsView, Timeline, formatDate } from './components';
 
-type Tab = 'pending_mine' | 'received' | 'requested_by_me' | 'to_execute' | 'executed' | 'delegations';
+type Tab = 'pending_mine' | 'received' | 'requested_by_me' | 'executor' | 'delegations';
 type Box = Exclude<Tab, 'delegations'>;
 type ExecFilter = 'all' | 'waiting' | 'done';
 
@@ -22,9 +22,30 @@ const EMPTY_TITLES: Record<Box, string> = {
   pending_mine: 'لا طلبات بانتظار قرارك',
   received: 'لم يصلك أي طلب اعتماد',
   requested_by_me: 'لم تقدّم طلبات اعتماد',
-  to_execute: 'لا طلبات معتمدة بانتظار تنفيذك',
-  executed: 'لم تنفّذ طلبات بعد',
+  executor: 'لا طلبات',
 };
+
+/** أين الطلب الآن (للمنفّذ): في خطوتي، عند المعتمدين، بانتظار التنفيذ، منفَّذ، مرفوض/معاد. */
+type Stage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
+const STAGES: Array<[Stage, string]> = [
+  ['mine', 'في خطوتي'],
+  ['approvers', 'عند المعتمدين'],
+  ['waiting', 'بانتظار التنفيذ'],
+  ['done', 'منفَّذ'],
+  ['closed', 'مرفوض / معاد'],
+];
+function stageOf(r: ApprovalRequest): Stage {
+  if (r.status === 'completed') return 'done';
+  if (r.status === 'approved') return 'waiting';
+  if (r.status === 'pending') return r.my_slot ? 'mine' : 'approvers';
+  return 'closed';
+}
+
+/** من ينتظره الطلب الآن: معتمدو الخطوة الجارية الذين لم يقرروا. */
+function waitingOn(r: ApprovalRequest): string {
+  const step = r.steps.find((s) => s.status === 'active');
+  return (step?.approvers ?? []).filter((a) => !a.decision).map((a) => a.user.full_name).join(' أو ');
+}
 
 function RequestRow({ r, disabled = false }: { r: ApprovalRequest; disabled?: boolean }) {
   const body = <RowBody r={r} />;
@@ -69,6 +90,7 @@ function RowBody({ r }: { r: ApprovalRequest }) {
       </span>
       <span className="text-xs text-gray-500">
         الخطوة {r.current_step_order}/{r.steps.length}
+        {r.status === 'pending' && waitingOn(r) && <span className="block text-gray-600" data-testid="waiting-on">عند: {waitingOn(r)}</span>}
       </span>
       {r.my_slot?.delegated && <span className="text-xs text-purple-700">بالتفويض</span>}
       {r.my_early_step != null && (
@@ -94,11 +116,17 @@ function RequestList({ box }: { box: Box }) {
   });
   // «طلباتي» و«وصلتني»: تصفية الطلبات التي لها منفّذ — بانتظار التنفيذ / منفَّذ.
   const [execFilter, setExecFilter] = useState<ExecFilter>('all');
+  // المنفّذ (المحاسب): كل طلبات النوع وأين وصل كل منها.
+  const [stage, setStage] = useState<Stage | 'all' | null>(null);
   const hasExecution = (box === 'requested_by_me' || box === 'received') && (all ?? []).some((r) => r.executor);
+  const stageCount = (s: Stage) => (all ?? []).filter((r) => stageOf(r) === s).length;
+  const activeStage = stage ?? (box === 'executor' && stageCount('waiting') > 0 ? 'waiting' : 'all');
   const data =
-    !hasExecution || execFilter === 'all'
-      ? all
-      : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+    box === 'executor'
+      ? activeStage === 'all' ? all : (all ?? []).filter((r) => stageOf(r) === activeStage)
+      : !hasExecution || execFilter === 'all'
+        ? all
+        : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
   const { data: cancelled } = useQuery({
     queryKey: ['approvals', 'cancelled_mine'],
     queryFn: () => approvalsApi.list('cancelled_mine'),
@@ -115,6 +143,28 @@ function RequestList({ box }: { box: Box }) {
   const greyed = box === 'pending_mine' ? cancelled ?? [] : [];
   return (
     <div className="space-y-3">
+      {box === 'executor' && (
+        <div role="group" aria-label="المرحلة" className="flex flex-wrap gap-1.5" data-testid="stage-filter">
+          {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
+            const n = k === 'all' ? all?.length ?? 0 : stageCount(k);
+            if (k !== 'all' && n === 0) return null;
+            return (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={activeStage === k}
+                onClick={() => setStage(k)}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-medium',
+                  activeStage === k ? 'bg-primary-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
+                )}
+              >
+                {label} ({n})
+              </button>
+            );
+          })}
+        </div>
+      )}
       {hasExecution && (
         <div role="group" aria-label="التنفيذ" className="flex gap-1.5" data-testid="exec-filter">
           {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
@@ -134,7 +184,10 @@ function RequestList({ box }: { box: Box }) {
         </div>
       )}
       {!data?.length ? (
-        <EmptyState icon={CheckCheck} title={execFilter !== 'all' && hasExecution ? 'لا طلبات هنا' : EMPTY_TITLES[box]} />
+        <EmptyState
+          icon={CheckCheck}
+          title={(execFilter !== 'all' && hasExecution) || (box === 'executor' && activeStage !== 'all') ? 'لا طلبات هنا' : EMPTY_TITLES[box]}
+        />
       ) : (
         <Card className="overflow-hidden">
           {data.map((r) => (
@@ -334,17 +387,13 @@ export function Approvals() {
   // «طلب جديد» من الرئيسية: /approvals?new=1
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
   const { data: types } = useQuery({ queryKey: ['approvals', 'request-types'], queryFn: approvalsApi.requestTypes });
-  // تبويبا المنفّذ (مثل المحاسب) يظهران لمن وصله طلب للتنفيذ.
-  const { data: toExecute } = useQuery({ queryKey: ['approvals', 'to_execute'], queryFn: () => approvalsApi.list('to_execute') });
-  const { data: executed } = useQuery({ queryKey: ['approvals', 'executed'], queryFn: () => approvalsApi.list('executed') });
-  const isExecutor = (toExecute?.length ?? 0) + (executed?.length ?? 0) > 0;
+  // تبويب المنفّذ (مثل المحاسب): كل طلبات النوع من تقديمها، والعدد = ما ينتظر تنفيذه.
+  const { data: executorList } = useQuery({ queryKey: ['approvals', 'executor'], queryFn: () => approvalsApi.list('executor') });
+  const toExecute = (executorList ?? []).filter((r) => r.status === 'approved').length;
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
-    ...(isExecutor
-      ? ([
-          ['to_execute', `بانتظار التنفيذ${toExecute?.length ? ` (${toExecute.length})` : ''}`],
-          ['executed', 'تم التنفيذ'],
-        ] as Array<[Tab, string]>)
+    ...((executorList?.length ?? 0) > 0
+      ? ([['executor', `طلبات للتنفيذ${toExecute ? ` (${toExecute})` : ''}`]] as Array<[Tab, string]>)
       : []),
     ['received', 'وصلتني'],
     ['requested_by_me', 'طلباتي'],
