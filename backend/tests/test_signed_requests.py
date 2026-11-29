@@ -264,6 +264,30 @@ def test_executor_filters_old_requests_and_marks_many_done(api_client, user_fact
     assert api_client.post(f"{API}execute-bulk/", {"ids": [at_exec]}, format="json", **h["sr_emp"]).json()["done"] == []
 
 
+def test_sync_command_hands_open_requests_to_an_executor_set_earlier(api_client, user_factory, org):
+    """deploy.sh runs sync_request_executors: a type whose executor was saved
+    before open requests moved automatically still gets them (idempotent)."""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from apps.approvals.models import ApprovalWorkflow
+
+    acc = make_employee(user_factory, "sr_acc3", org["emp"].memberships.first().branch)
+    rid = _file(api_client, org).json()["id"]
+    ApprovalWorkflow.objects.filter(id=org["wf"]["id"]).update(executor=acc)  # set without the move
+    assert ApprovalRequest.objects.get(id=rid).executor_id is None
+    out = StringIO()
+    call_command("sync_request_executors", stdout=out)
+    assert "moved=1" in out.getvalue()
+    assert ApprovalRequest.objects.get(id=rid).executor_id == acc.id
+    h = auth(api_client, "sr_acc3")
+    assert api_client.get(f"{API}executor-summary/", **h).json()["total"] == 1
+    out = StringIO()
+    call_command("sync_request_executors", stdout=out)
+    assert "moved=0" in out.getvalue()
+
+
 def _pages(n: int) -> bytes:
     from PIL import Image
 

@@ -907,8 +907,10 @@ def assign_executor(workflow, executor) -> int:
     the same name (an older «طلب صرف») move too. No notification per request
     — the executor finds them in «طلبات للتنفيذ». Returns how many moved."""
     moved = 0
-    same_type = Q(workflow=workflow) | Q(
-        workflow__is_active=False, workflow__signable=True, workflow__name=workflow.name
+    # Same name, retired — or still active but without an executor of its own.
+    same_type = Q(workflow=workflow) | (
+        Q(workflow__signable=True, workflow__name=workflow.name)
+        & (Q(workflow__is_active=False) | Q(workflow__executor__isnull=True))
     )
     open_reqs = ApprovalRequest.objects.filter(same_type, status__in=["pending", "approved"]).select_related(
         "correspondence", "executor"
