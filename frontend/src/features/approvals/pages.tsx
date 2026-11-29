@@ -47,8 +47,8 @@ function waitingOn(r: ApprovalRequest): string {
   return (step?.approvers ?? []).filter((a) => !a.decision).map((a) => a.user.full_name).join(' أو ');
 }
 
-function RequestRow({ r, disabled = false }: { r: ApprovalRequest; disabled?: boolean }) {
-  const body = <RowBody r={r} />;
+function RequestRow({ r, disabled = false, showWaiting = true }: { r: ApprovalRequest; disabled?: boolean; showWaiting?: boolean }) {
+  const body = <RowBody r={r} showWaiting={showWaiting} />;
   // طلب أُلغي وكان بانتظاري: يبقى ظاهرًا للعلم، ولا يُفتح.
   if (disabled) {
     return (
@@ -72,7 +72,7 @@ function RequestRow({ r, disabled = false }: { r: ApprovalRequest; disabled?: bo
   );
 }
 
-function RowBody({ r }: { r: ApprovalRequest }) {
+function RowBody({ r, showWaiting = true }: { r: ApprovalRequest; showWaiting?: boolean }) {
   return (
     <>
       <span dir="ltr" className="w-48 shrink-0 font-mono text-xs text-gray-600">
@@ -90,7 +90,7 @@ function RowBody({ r }: { r: ApprovalRequest }) {
       </span>
       <span className="text-xs text-gray-500">
         الخطوة {r.current_step_order}/{r.steps.length}
-        {r.status === 'pending' && waitingOn(r) && <span className="block text-gray-600" data-testid="waiting-on">عند: {waitingOn(r)}</span>}
+        {showWaiting && r.status === 'pending' && waitingOn(r) && <span className="block text-gray-600" data-testid="waiting-on">عند: {waitingOn(r)}</span>}
       </span>
       {r.my_slot?.delegated && <span className="text-xs text-purple-700">بالتفويض</span>}
       {r.my_early_step != null && (
@@ -191,7 +191,7 @@ function RequestList({ box }: { box: Box }) {
       ) : (
         <Card className="overflow-hidden">
           {data.map((r) => (
-            <RequestRow key={r.id} r={r} disabled={r.status === 'cancelled'} />
+            <RequestRow key={r.id} r={r} disabled={r.status === 'cancelled'} showWaiting={box !== 'pending_mine'} />
           ))}
         </Card>
       )}
