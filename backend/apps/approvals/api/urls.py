@@ -26,5 +26,7 @@ urlpatterns = [
     path("<uuid:request_id>/comment/", views.CommentView.as_view(), name="approval-comment"),
     path("<uuid:request_id>/withdraw/", views.WithdrawView.as_view(), name="approval-withdraw"),
     path("<uuid:request_id>/complete/", views.CompleteView.as_view(), name="approval-complete"),
+    path("<uuid:request_id>/execute/", views.ExecuteView.as_view(), name="approval-execute"),
+    path("<uuid:request_id>/not-executed/", views.NotExecutedView.as_view(), name="approval-not-executed"),
     path("<uuid:request_id>/remove-approver/", views.RemoveApproverView.as_view(), name="approval-remove-approver"),
 ]

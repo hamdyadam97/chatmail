@@ -34,6 +34,11 @@ class ApprovalWorkflow(models.Model):
     # A request type (expense, leave…): employees file it with a document from
     # «طلب جديد», and every approval stamps the approver's signature on it.
     signable = models.BooleanField(default=False)
+    # «بعد الاعتماد يُنفّذه»: the employee who carries out an approved request
+    # (e.g. the accountant who transfers an expense). None = nothing to execute.
+    executor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="approval_workflows"
     )
@@ -117,6 +122,16 @@ class ApprovalRequest(models.Model):
     delivered_correspondence = models.ForeignKey(
         "correspondence.Correspondence", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # Execution after approval (snapshot of the type's executor when filed):
+    # approved = «بانتظار التنفيذ», completed = «منفَّذ» (completed_at), with an
+    # optional receipt. «تعذّر التنفيذ» keeps it approved and marks it here.
+    executor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    execution_file = models.ForeignKey(
+        "correspondence.StoredFile", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    execution_blocked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "approval_requests"
@@ -235,6 +250,9 @@ class ApprovalEvent(models.Model):
         ("withdrawn", "سحب الاعتماد"),
         # A comment or a reply to a note (user decision 2026-11-26): the note is the text.
         ("comment", "تعليق"),
+        # After approval: the executor carried it out, or could not (with the reason).
+        ("executed", "تم التنفيذ"),
+        ("not_executed", "تعذّر التنفيذ"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

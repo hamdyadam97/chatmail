@@ -43,6 +43,12 @@ export interface ApprovalRequest {
   deliver_to?: UserRef[];
   deliver_cc?: UserRef[];
   delivered_correspondence?: { id: string; reference_number: string | null } | null;
+  /** المنفّذ بعد الاعتماد: approved = بانتظار التنفيذ، completed = منفَّذ. */
+  executor?: UserRef | null;
+  can_execute?: boolean;
+  execution_blocked_at?: string | null;
+  execution_file?: FileMeta | null;
+  completed_at?: string | null;
 }
 
 export interface ApprovalEvent {
@@ -62,7 +68,15 @@ export interface RequestType {
   steps: unknown[];
 }
 
-export type Box = 'pending_mine' | 'requested_by_me' | 'received';
+export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'to_execute' | 'executed';
+
+/** الحالة كما تُعرض: لطلب له منفّذ «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
+export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at'>): string | null {
+  if (!r.executor) return null;
+  if (r.status === 'completed') return 'منفَّذ ✓';
+  if (r.status === 'approved') return r.execution_blocked_at ? 'تعذّر التنفيذ' : 'بانتظار التنفيذ';
+  return null;
+}
 
 export const STATUS_LABELS: Record<RequestStatus, string> = {
   pending: 'قيد الاعتماد',
@@ -95,6 +109,8 @@ export const EVENT_LABELS: Record<string, string> = {
   reminded: 'ذكّر بالتوقيع',
   withdrawn: 'سحب اعتماده — بدأ الطلب من جديد',
   comment: 'علّق',
+  executed: 'نفّذ الطلب ✓',
+  not_executed: 'تعذّر عليه التنفيذ',
 };
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */
@@ -114,6 +130,9 @@ export const approvalsApi = {
     api<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo } }),
   withdraw: (id: string) => api<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
   cancel: (id: string) => api<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST' }),
+  /** «تعذّر التنفيذ» بالسبب (المنفّذ). */
+  notExecuted: (id: string, note: string) =>
+    api<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
   signature: () => api<{ has_signature: boolean }>('/approvals/signature/'),
   types: () => api<RequestType[]>('/approvals/request-types/'),
 };
@@ -149,12 +168,21 @@ export async function fileRequest(input: {
 }
 
 /** «أُعيد إليك الطلب»: إعادة الإرسال بملاحظة، وبملف جديد اختياريًا (يبدأ التوقيع من الأول). */
-export async function resubmitRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
+export function resubmitRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/resubmit/`, note, file);
+}
+
+/** «تم التنفيذ» (المنفّذ): ملاحظة وإيصال اختياريان. */
+export function executeRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/execute/`, note, file);
+}
+
+async function postNoteAndFile(path: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
   const send = async () => {
     const form = new FormData();
     form.append('note', note);
     if (file) form.append('file', { uri: file.uri, name: file.name, type: file.mime } as unknown as Blob);
-    return fetch(`${API_BASE}/approvals/${id}/resubmit/`, { method: 'POST', headers: await authHeaders(), body: form });
+    return fetch(`${API_BASE}${path}`, { method: 'POST', headers: await authHeaders(), body: form });
   };
   let res: Response;
   try {

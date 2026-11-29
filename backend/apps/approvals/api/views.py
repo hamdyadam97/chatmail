@@ -140,6 +140,11 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
              "reference_number": req.delivered_correspondence.reference_number}
             if req.delivered_correspondence_id else None
         ),
+        # Execution after approval: approved = waiting for the executor, completed = done.
+        "executor": _user_ref(req.executor) if req.executor_id else None,
+        "can_execute": services.can_execute(viewer, req),
+        "execution_blocked_at": req.execution_blocked_at.isoformat() if req.execution_blocked_at else None,
+        "execution_file": file_meta(req.execution_file) if req.execution_file_id else None,
     }
 
 
@@ -196,13 +201,21 @@ class ApprovalListCreateView(APIView):
                 ).select_related("correspondence", "requested_by", "workflow").distinct().order_by("-decided_at")[:50]
                 if can_read(request.user, r.correspondence)
             ]
+        elif box in ("to_execute", "executed"):
+            # The executor's two lists: approved and waiting for them, or already carried out.
+            qs = ApprovalRequest.objects.filter(
+                executor=request.user, status="approved" if box == "to_execute" else "completed"
+            ).select_related("correspondence", "requested_by", "workflow", "executor")
+            items = list(qs.order_by("decided_at" if box == "to_execute" else "-completed_at")[:200])
         elif box == "correspondence":
             correspondence = get_readable(request.user, request.query_params.get("correspondence_id"))
             items = list(
                 correspondence.approval_requests.select_related("correspondence", "requested_by").order_by("-created_at")
             )
         else:
-            raise ValidationError({"box": "pending_mine | received | cancelled_mine | requested_by_me | correspondence"})
+            raise ValidationError(
+                {"box": "pending_mine | received | cancelled_mine | requested_by_me | to_execute | executed | correspondence"}
+            )
         return Response([request_dict(r, request.user) for r in items])
 
     def post(self, request):
@@ -339,6 +352,42 @@ class CommentView(APIView):
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 
 
+class ExecuteView(APIView):
+    """POST multipart|json {note?, file?}: «تم التنفيذ» — the executor carried out the approved request."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        upload = request.FILES.get("file")
+        if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+        req = services.execute(
+            request.user, req, note=note,
+            data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
+        )
+        return Response(request_dict(req, request.user))
+
+
+class NotExecutedView(APIView):
+    """POST {note}: «تعذّر التنفيذ» — the reason; the request stays approved."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        req = services.not_executed(request.user, req, note=note)
+        return Response(request_dict(req, request.user))
+
+
 class CancelView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -469,6 +518,19 @@ class WorkflowSerializer(serializers.Serializer):
     department_id = serializers.UUIDField(required=False, allow_null=True)
     signable = serializers.BooleanField(default=False)
     steps = _TemplateStep(many=True, allow_empty=False, max_length=services.MAX_STEPS)
+    # «بعد الاعتماد يُنفّذه»: one employee (e.g. the accountant), or none.
+    executor_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+def _active_executor(executor_id):
+    from apps.accounts.models import User
+
+    if not executor_id:
+        return None
+    user = User.objects.filter(id=executor_id, is_active=True, purged_at__isnull=True).first()
+    if user is None:
+        raise ValidationError({"executor_id": "الموظف المحدد غير موجود أو مؤرشف."})
+    return user
 
 
 def _named(selector: dict) -> dict:
@@ -490,6 +552,7 @@ def _workflow_dict(w) -> dict:
         "branch_id": str(w.branch_id) if w.branch_id else None,
         "department_id": str(w.department_id) if w.department_id else None,
         "signable": w.signable,
+        "executor": _user_ref(w.executor) if w.executor_id else None,
         "steps": [
             {"step_order": s.step_order, "type": s.step_type, "approver_selectors": [_named(sel) for sel in s.approver_selectors]}
             for s in w.steps.order_by("step_order")
@@ -521,6 +584,7 @@ class WorkflowListCreateView(APIView):
             raise ValidationError({"scope": "وحدة غير معروفة."})
         if not has_permission(request.user, "approvals.define", unit=unit):
             raise PermissionDenied("approvals.define is not granted in this unit.")
+        executor = _active_executor(data.get("executor_id"))
         with transaction.atomic():
             w = ApprovalWorkflow.objects.create(
                 name=data["name"],
@@ -528,6 +592,7 @@ class WorkflowListCreateView(APIView):
                 branch=unit if isinstance(unit, Branch) else getattr(unit, "branch", None),
                 department=unit if isinstance(unit, Department) else None,
                 signable=data["signable"],
+                executor=executor,
                 created_by=request.user,
             )
             for i, step in enumerate(data["steps"], start=1):
@@ -544,6 +609,7 @@ def _workflow_unit(w):
 class WorkflowEditSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=200, required=False)
     steps = _TemplateStep(many=True, allow_empty=False, max_length=services.MAX_STEPS, required=False)
+    executor_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class WorkflowDetailView(APIView):
@@ -559,13 +625,17 @@ class WorkflowDetailView(APIView):
         w = ApprovalWorkflow.objects.filter(id=workflow_id).first()
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
-        if "name" in request.data or "steps" in request.data:
+        if "name" in request.data or "steps" in request.data or "executor_id" in request.data:
             if not w.is_active:
                 raise ValidationError({"detail": "النوع موقوف."})
             edit = WorkflowEditSerializer(data=request.data)
             edit.is_valid(raise_exception=True)
             data = edit.validated_data
             with transaction.atomic():
+                if "executor_id" in data:
+                    # New requests only: those already filed keep the executor they were filed with.
+                    w.executor = _active_executor(data["executor_id"])
+                    w.save(update_fields=["executor"])
                 if "name" in data:
                     w.name = data["name"].strip() or w.name
                 if "steps" in data:

@@ -1458,6 +1458,48 @@ async function main() {
       console.log(`    لقطة سجل الطلب: ${await shot(ahmed, 'request-timeline')}`);
     }
 
+    section('8هـ) التنفيذ بعد الاعتماد (المحاسب)');
+    // المسؤول يحدد «بعد الاعتماد يُنفّذه» في نوع «طلب صرف».
+    await admin.page.goto(`${UI}/request-types`);
+    await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف")').first().getByTestId('request-type-edit').click({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.fill('#rt-executor', 'محمد').catch(() => undefined);
+    await admin.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+    await admin.page.locator('h2:has-text("أنواع الطلبات بتوقيع")').click().catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'حفظ التعديل' }).click({ timeout: 10000 }).catch(() => undefined);
+    const executorSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف"):has-text("يُنفّذه محمد الشهري")')
+      .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    if (!executorSaved) console.log(`    لقطة: ${await shot(admin, 'type-executor')}`);
+    // الطلب المعتمد أعلاه قُدّم قبل التحديد: نربطه بالمنفّذ كما يحدث للطلبات الجديدة عند الاعتماد.
+    await runPython(
+      'from apps.accounts.models import User; from apps.approvals import services as s; from apps.approvals.models import ApprovalRequest as R; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); r.executor = User.objects.get(username="mohamed"); r.save(update_fields=["executor"]); ` +
+        's.hand_to_executor(r)',
+    );
+    await mohamed2.page.goto(`${UI}/approvals`);
+    const execTab = mohamed2.page.getByRole('button', { name: /بانتظار التنفيذ/ });
+    const tabShown = await execTab.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await execTab.click({ timeout: 5000 }).catch(() => undefined);
+    await mohamed2.page.locator(`a[href="/approvals/${followId}"]`).click({ timeout: 15000 }).catch(() => undefined);
+    const execPanel = await mohamed2.page.locator('[data-testid="execute-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await mohamed2.page.fill('#execute-note', 'حُوّل المبلغ اليوم').catch(() => undefined);
+    await mohamed2.page.setInputFiles('#execute-file', reqPdf).catch(() => undefined);
+    await mohamed2.page.getByTestId('execute-submit').click({ timeout: 10000 }).catch(() => undefined);
+    const doneBadge = await mohamed2.page.locator('[data-testid="execution-badge"]:has-text("منفَّذ")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await ahmed.page.goto(followUrl);
+    const ahmedSees = await ahmed.page.locator('[data-testid="execution-info"]:has-text("نفّذه محمد الشهري")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const receipt = (await ahmed.page.getByRole('button', { name: 'إيصال التنفيذ' }).count()) === 1;
+    const executedDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.status == "completed" and r.execution_file_id; ` +
+        'assert N.objects.filter(user=r.requested_by, ref_id=r.id, kind="approval_executed").exists()',
+    ).then(() => true).catch(() => false);
+    if (!(execPanel && doneBadge)) console.log(`    لقطة: ${await shot(mohamed2, 'execute')}`);
+    check('التنفيذ: المحاسب يجد الطلب في «بانتظار التنفيذ» ويعلّمه «تم التنفيذ» بإيصال، وأحمد يراه «منفَّذ»',
+      executorSaved && tabShown && execPanel && doneBadge && ahmedSees && receipt && executedDb,
+      `type=${executorSaved} tab=${tabShown} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

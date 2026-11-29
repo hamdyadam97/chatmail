@@ -14,7 +14,17 @@ import { SignPlacer, type Placement } from './SignPlacer';
 import { saveBlob } from '../../shared/lib/download';
 import { NoteBanner, StatusBadge, StepsView, Timeline, formatDate } from './components';
 
-type Tab = 'pending_mine' | 'received' | 'requested_by_me' | 'delegations';
+type Tab = 'pending_mine' | 'received' | 'requested_by_me' | 'to_execute' | 'executed' | 'delegations';
+type Box = Exclude<Tab, 'delegations'>;
+type ExecFilter = 'all' | 'waiting' | 'done';
+
+const EMPTY_TITLES: Record<Box, string> = {
+  pending_mine: 'لا طلبات بانتظار قرارك',
+  received: 'لم يصلك أي طلب اعتماد',
+  requested_by_me: 'لم تقدّم طلبات اعتماد',
+  to_execute: 'لا طلبات معتمدة بانتظار تنفيذك',
+  executed: 'لم تنفّذ طلبات بعد',
+};
 
 function RequestRow({ r, disabled = false }: { r: ApprovalRequest; disabled?: boolean }) {
   const body = <RowBody r={r} />;
@@ -70,18 +80,25 @@ function RowBody({ r }: { r: ApprovalRequest }) {
         r.steps.some((s) => s.status === 'active' && s.approvers.some((a) => a.deferred_at && !a.decision)) && (
           <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs text-sky-700">مؤجَّل</span>
         )}
-      <StatusBadge status={r.status} />
+      <StatusBadge status={r.status} request={r} />
       <span className="w-36 text-end text-xs text-gray-500">{formatDate(r.created_at)}</span>
     </>
   );
 }
 
-function RequestList({ box }: { box: 'pending_mine' | 'received' | 'requested_by_me' }) {
-  const { data, isLoading, error } = useQuery({
+function RequestList({ box }: { box: Box }) {
+  const { data: all, isLoading, error } = useQuery({
     queryKey: ['approvals', box],
     queryFn: () => approvalsApi.list(box),
     refetchInterval: 60_000,
   });
+  // «طلباتي» و«وصلتني»: تصفية الطلبات التي لها منفّذ — بانتظار التنفيذ / منفَّذ.
+  const [execFilter, setExecFilter] = useState<ExecFilter>('all');
+  const hasExecution = (box === 'requested_by_me' || box === 'received') && (all ?? []).some((r) => r.executor);
+  const data =
+    !hasExecution || execFilter === 'all'
+      ? all
+      : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
   const { data: cancelled } = useQuery({
     queryKey: ['approvals', 'cancelled_mine'],
     queryFn: () => approvalsApi.list('cancelled_mine'),
@@ -98,11 +115,26 @@ function RequestList({ box }: { box: 'pending_mine' | 'received' | 'requested_by
   const greyed = box === 'pending_mine' ? cancelled ?? [] : [];
   return (
     <div className="space-y-3">
+      {hasExecution && (
+        <div role="group" aria-label="التنفيذ" className="flex gap-1.5" data-testid="exec-filter">
+          {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={execFilter === k}
+              onClick={() => setExecFilter(k)}
+              className={cn(
+                'rounded-full px-3 py-1 text-xs font-medium',
+                execFilter === k ? 'bg-primary-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {!data?.length ? (
-        <EmptyState
-          icon={CheckCheck}
-          title={box === 'pending_mine' ? 'لا طلبات بانتظار قرارك' : box === 'received' ? 'لم يصلك أي طلب اعتماد' : 'لم تقدّم طلبات اعتماد'}
-        />
+        <EmptyState icon={CheckCheck} title={execFilter !== 'all' && hasExecution ? 'لا طلبات هنا' : EMPTY_TITLES[box]} />
       ) : (
         <Card className="overflow-hidden">
           {data.map((r) => (
@@ -302,8 +334,18 @@ export function Approvals() {
   // «طلب جديد» من الرئيسية: /approvals?new=1
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
   const { data: types } = useQuery({ queryKey: ['approvals', 'request-types'], queryFn: approvalsApi.requestTypes });
+  // تبويبا المنفّذ (مثل المحاسب) يظهران لمن وصله طلب للتنفيذ.
+  const { data: toExecute } = useQuery({ queryKey: ['approvals', 'to_execute'], queryFn: () => approvalsApi.list('to_execute') });
+  const { data: executed } = useQuery({ queryKey: ['approvals', 'executed'], queryFn: () => approvalsApi.list('executed') });
+  const isExecutor = (toExecute?.length ?? 0) + (executed?.length ?? 0) > 0;
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
+    ...(isExecutor
+      ? ([
+          ['to_execute', `بانتظار التنفيذ${toExecute?.length ? ` (${toExecute.length})` : ''}`],
+          ['executed', 'تم التنفيذ'],
+        ] as Array<[Tab, string]>)
+      : []),
     ['received', 'وصلتني'],
     ['requested_by_me', 'طلباتي'],
     ['delegations', 'التفويضات'],
@@ -324,14 +366,14 @@ export function Approvals() {
           )}
         </div>
         {creating && <NewRequest onCancel={() => setCreating(false)} onDone={(id) => navigate(`/approvals/${id}`)} />}
-        <div className="flex gap-1 border-b border-gray-200">
+        <div className="flex gap-1 overflow-x-auto border-b border-gray-200">
           {tabs.map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setTab(key)}
               className={cn(
-                '-mb-px border-b-2 px-4 py-2 text-sm font-medium',
+                '-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium',
                 tab === key ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800',
               )}
             >
@@ -479,7 +521,7 @@ function ApprovalDetail({ id }: { id: string }) {
               — مقدّم الطلب {request.requested_by.full_name} — {formatDate(request.created_at)}
             </p>
           </div>
-          <StatusBadge status={request.status} />
+          <StatusBadge status={request.status} request={request} />
         </div>
 
         <NoteBanner request={request} meId={user ? String(user.id) : undefined} />
@@ -538,6 +580,25 @@ function ApprovalDetail({ id }: { id: string }) {
             )}
           </div>
         )}
+        {request.executor && (request.status === 'approved' || request.status === 'completed') && (
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm',
+              request.status === 'completed' ? 'border-teal-200 bg-teal-50/60 text-teal-900' : 'border-violet-200 bg-violet-50/50 text-violet-900',
+            )}
+            data-testid="execution-info"
+          >
+            <span>
+              {request.status === 'completed'
+                ? `نفّذه ${request.executor.full_name} — ${formatDate(request.completed_at)}`
+                : request.execution_blocked_at
+                  ? `تعذّر على ${request.executor.full_name} تنفيذه — السبب في سجل الطلب. ما زال بانتظار التنفيذ.`
+                  : `معتمد — بانتظار التنفيذ من ${request.executor.full_name}`}
+            </span>
+            {request.execution_file && <FileButton file={request.execution_file} label="إيصال التنفيذ" />}
+          </div>
+        )}
+        {request.can_execute && <ExecutePanel request={request} onDone={() => void refresh()} />}
         {request.can_resubmit && <ResubmitPanel request={request} onDone={() => void refresh()} />}
         {request.can_withdraw && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="withdraw-box">
@@ -724,7 +785,7 @@ function ApprovalDetail({ id }: { id: string }) {
                 إلغاء الطلب
               </Button>
             )}
-            {request.status === 'approved' && (
+            {request.status === 'approved' && !request.executor && (
               <Button size="sm" loading={complete.isPending} onClick={() => complete.mutate()}>
                 تعليم المعاملة كمكتملة
               </Button>
@@ -748,6 +809,89 @@ function NoteField({ value, onChange, label }: { value: string; onChange: (v: st
         rows={2}
         className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
       />
+    </div>
+  );
+}
+
+/** المنفّذ (مثل المحاسب): «تم التنفيذ» بملاحظة وإيصال اختياريين، أو «تعذّر التنفيذ» بالسبب. */
+function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [mode, setMode] = useState<'done' | 'blocked'>('done');
+  const [error, setError] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: () => (mode === 'done' ? approvalsApi.execute(request.id, { note, file }) : approvalsApi.notExecuted(request.id, note)),
+    onSuccess: () => {
+      setNote('');
+      setFile(null);
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border border-violet-200 bg-white p-4" data-testid="execute-panel">
+      <p className="flex items-center gap-2 text-sm font-medium text-gray-900">
+        <CheckCheck className="h-4 w-4 text-violet-700" />
+        الطلب معتمد وبانتظار تنفيذك
+      </p>
+      <div role="group" className="flex gap-1.5">
+        {([['done', 'تم التنفيذ'], ['blocked', 'تعذّر التنفيذ']] as const).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={mode === k}
+            onClick={() => setMode(k)}
+            className={cn(
+              'rounded-full px-3 py-1 text-xs font-medium',
+              mode === k ? (k === 'done' ? 'bg-teal-700 text-white' : 'bg-rose-600 text-white') : 'bg-gray-100 text-gray-700',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div>
+        <Label htmlFor="execute-note">{mode === 'done' ? 'ملاحظة (اختياري) — مثل: حُوّل بتاريخ…' : 'سبب تعذّر التنفيذ (يظهر لمقدّم الطلب والمعتمدين)'}</Label>
+        <textarea
+          id="execute-note"
+          value={note}
+          maxLength={1000}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+        />
+      </div>
+      {mode === 'done' && (
+        <div>
+          <Label htmlFor="execute-file">إيصال التنفيذ (اختياري — PDF أو صورة)</Label>
+          <input
+            id="execute-file"
+            type="file"
+            accept="application/pdf,image/png,image/jpeg"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+          />
+        </div>
+      )}
+      <p className="text-xs text-gray-600">
+        {mode === 'done'
+          ? 'يصير الطلب «منفَّذ» ويُبلَّغ مقدّمه والمعتمدون.'
+          : 'يبقى الطلب معتمدًا وبانتظار تنفيذك، ويُبلَّغ مقدّمه والمعتمدون بالسبب.'}
+      </p>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          variant={mode === 'done' ? 'primary' : 'danger'}
+          disabled={mode === 'blocked' && !note.trim()}
+          loading={act.isPending}
+          onClick={() => act.mutate()}
+          data-testid="execute-submit"
+        >
+          {mode === 'done' ? 'تم التنفيذ' : 'تعذّر التنفيذ'}
+        </Button>
+      </div>
     </div>
   );
 }

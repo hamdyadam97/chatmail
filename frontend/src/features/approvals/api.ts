@@ -38,7 +38,11 @@ export type VerifyResult =
       superseded: boolean;
     };
 
-export type EventKind = Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment';
+export type EventKind =
+  | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
+  | 'executed' | 'not_executed';
+
+export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
 /** سجل الطلب: القرارات والتأجيل وإعادة الإرسال، مع الملاحظة إن وُجدت. */
 export interface RequestEvent {
@@ -102,6 +106,13 @@ export interface ApprovalRequest {
   deliver_to?: UserRef[];
   deliver_cc?: UserRef[];
   delivered_correspondence?: { id: string; reference_number: string | null } | null;
+  /** المنفّذ بعد الاعتماد (من نوع الطلب): approved = بانتظار التنفيذ، completed = منفَّذ. */
+  executor?: UserRef | null;
+  /** أنا المنفّذ والطلب معتمد: «تم التنفيذ» / «تعذّر التنفيذ». */
+  can_execute?: boolean;
+  execution_blocked_at?: string | null;
+  /** إيصال التنفيذ (اختياري). */
+  execution_file?: FileRef | null;
 }
 
 export interface FileRef {
@@ -128,6 +139,8 @@ export interface WorkflowTemplate {
   name: string;
   version: number;
   signable?: boolean;
+  /** «بعد الاعتماد يُنفّذه». */
+  executor?: UserRef | null;
   steps: Array<{ step_order: number; type: 'all' | 'any'; approver_selectors: Array<Record<string, string>> }>;
 }
 
@@ -137,7 +150,23 @@ export interface StepSpec {
 }
 
 export const approvalsApi = {
-  list: (box: 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me') => apiFetch<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  list: (box: ListBox) => apiFetch<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  /** «تم التنفيذ» بملاحظة وإيصال اختياريين (المنفّذ فقط). */
+  execute: (id: string, body: { note: string; file?: File | null }) => {
+    const form = new FormData();
+    form.append('note', body.note);
+    if (body.file) form.append('file', body.file, body.file.name);
+    return rawFetch(`/approvals/${id}/execute/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
+      async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new ApiError(res.status, data);
+        return data as ApprovalRequest;
+      },
+    );
+  },
+  /** «تعذّر التنفيذ» بالسبب — يبقى الطلب معتمدًا بانتظار التنفيذ. */
+  notExecuted: (id: string, note: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
   forCorrespondence: (correspondenceId: string) =>
     apiFetch<ApprovalRequest[]>(`/approvals/?box=correspondence&correspondence_id=${correspondenceId}`),
   get: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/`),
@@ -176,6 +205,7 @@ export const approvalsApi = {
     name: string;
     signable: true;
     steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
+    executor_id?: string | null;
   }) => apiFetch<WorkflowTemplate>('/approvals/workflows/', { method: 'POST', body }),
   withdraw: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
   /** تعليق على الطلب، أو رد على ملاحظة في سجله. */
@@ -186,7 +216,11 @@ export const approvalsApi = {
   /** تعديل الاسم والخطوات: الطلبات المقدّمة تبقى بخطواتها، والجديدة تأخذ المعدَّلة. */
   updateType: (
     id: string,
-    body: { name: string; steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }> },
+    body: {
+      name: string;
+      steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
+      executor_id?: string | null;
+    },
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */
   requestTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/request-types/'),
@@ -262,4 +296,6 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   reminded: 'ذكّر بالتوقيع',
   withdrawn: 'سحب اعتماده — بدأ الطلب من جديد',
   comment: 'علّق',
+  executed: 'نفّذ الطلب ✓',
+  not_executed: 'تعذّر عليه التنفيذ',
 };

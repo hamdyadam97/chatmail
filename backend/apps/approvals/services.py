@@ -201,6 +201,7 @@ def create_request(*, requester, correspondence, steps=None, workflow_id=None) -
                 correspondence=correspondence,
                 content_hash=content_hash_of(correspondence),
                 requested_by=requester,
+                executor=workflow.executor if workflow and workflow.executor_id and workflow.executor.is_active else None,
             )
             for order, spec in enumerate(specs, start=1):
                 step = ApprovalRequestStep.objects.create(
@@ -429,6 +430,8 @@ def comment(user, req, *, text: str, reply_to=None) -> ApprovalEvent:
             kind = "approval_comment_reply"
         else:
             to = {req.requested_by_id, *approvers}
+            if req.executor_id and req.status in ("approved", "completed"):
+                to.add(req.executor_id)
             kind = "approval_comment"
         to.discard(user.id)
         if to:
@@ -850,6 +853,102 @@ def _advance(req, step, decision) -> None:
     req.save(update_fields=["status", "decided_at"])
     notify([req.requested_by_id], "approval_approved", ref_type="approval_request", ref_id=req.id, actor=decision.approver)
     deliver(req, decision)
+    hand_to_executor(req, decision.approver)
+
+
+# --- execution after approval («بانتظار التنفيذ» → «منفَّذ») ------------------------------------
+
+def hand_to_executor(req, actor=None) -> None:
+    """The approved request reaches its executor: they become a CC reader of
+    the request's correspondence (this message only — read access still comes
+    from participation) and are notified."""
+    from apps.messaging.models import ConversationMember
+
+    executor = req.executor
+    if executor is None or not executor.is_active:
+        return
+    corr = req.correspondence
+    if not can_read(executor, corr):
+        row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=executor).first()
+        if row is None:
+            CorrespondenceParticipant.objects.create(correspondence=corr, user=executor, kind="cc")
+        else:
+            row.removed_at = None
+            row.kind = "cc" if row.kind not in ("to", "cc") else row.kind
+            row.save(update_fields=["removed_at", "kind"])
+        member, created = ConversationMember.objects.get_or_create(
+            conversation_id=corr.thread_id, user=executor,
+            defaults={"member_role": "member", "added_by_id": req.requested_by_id},
+        )
+        if not created and member.removed_at is not None:
+            member.removed_at = None
+            member.save(update_fields=["removed_at"])
+    if executor.id != req.requested_by_id:
+        notify([executor.id], "approval_to_execute", ref_type="approval_request", ref_id=req.id, actor=actor)
+
+
+def can_execute(user, req) -> bool:
+    return req.status == "approved" and req.executor_id is not None and req.executor_id == user.id
+
+
+def _execution_audience(req, user) -> list:
+    """The requester and every approver — whoever follows the request."""
+    to = {req.requested_by_id, *ApprovalStepApprover.objects.filter(step__request=req).values_list("user_id", flat=True)}
+    to.discard(user.id)
+    return sorted(to, key=str)
+
+
+def execute(user, req, *, note: str = "", data: bytes | None = None, filename: str = "") -> ApprovalRequest:
+    """«تم التنفيذ»: the executor carried out the approved request, with an
+    optional note and receipt (e.g. the transfer slip)."""
+    from apps.correspondence.services import store_blob
+
+    if not can_execute(user, req):
+        raise PermissionDenied("Only the request's executor, once it is approved.")
+    note = clean_note(note)
+    stored = None
+    if data:
+        if len(data) > MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+        name = (filename or "إيصال")[:200]
+        mime = "application/pdf" if data[:4] == b"%PDF" else (
+            "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else None
+        )
+        if mime is None:
+            raise ValidationError({"file": "الإيصال PDF أو صورة (JPG/PNG)."})
+        stored = store_blob(user, data, name=name, mime=mime)
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_execute(user, req):
+            raise Conflict("الطلب ليس بانتظار التنفيذ.")
+        req.status = "completed"
+        req.completed_at = timezone.now()
+        req.execution_blocked_at = None
+        req.execution_file = stored
+        req.save(update_fields=["status", "completed_at", "execution_blocked_at", "execution_file"])
+        _record(req, "executed", user, req.current_step_order or 1, note=note)
+        notify(_execution_audience(req, user), "approval_executed", ref_type="approval_request", ref_id=req.id, actor=user)
+    log(actor=user, action="approval_executed", target_type="approval_request", target_id=req.id,
+        metadata={"note": bool(note), "file": stored is not None})
+    return req
+
+
+def not_executed(user, req, *, note: str) -> ApprovalRequest:
+    """«تعذّر التنفيذ» with the reason: the request stays approved (and waiting
+    for the executor, who may still carry it out later)."""
+    note = clean_note(note)
+    if not note:
+        raise ValidationError({"note": "اكتب سبب تعذّر التنفيذ."})
+    if not can_execute(user, req):
+        raise PermissionDenied("Only the request's executor, once it is approved.")
+    with transaction.atomic():
+        req.execution_blocked_at = timezone.now()
+        req.save(update_fields=["execution_blocked_at"])
+        _record(req, "not_executed", user, req.current_step_order or 1, note=note)
+        notify(_execution_audience(req, user), "approval_not_executed", ref_type="approval_request", ref_id=req.id,
+               actor=user)
+    log(actor=user, action="approval_not_executed", target_type="approval_request", target_id=req.id)
+    return req
 
 
 def deliver(req, decision) -> None:
@@ -1125,6 +1224,8 @@ def complete_request(user, req) -> ApprovalRequest:
         raise PermissionDenied("Only the requester can complete.")
     if req.status != "approved":
         raise Conflict("لا يُكمل إلا طلب معتمد.")
+    if req.executor_id:
+        raise Conflict("هذا الطلب يُنفّذه المسؤول عن تنفيذه.")
     req.status = "completed"
     req.completed_at = timezone.now()
     req.save(update_fields=["status", "completed_at"])

@@ -136,6 +136,65 @@ def test_approver_files_their_own_request_type_without_their_step(api_client, or
     assert [str(a.user_id) for a in steps[0].approvers.all()] == [str(org[approver].id)]
 
 
+def test_approved_request_goes_to_the_types_executor_who_marks_it_done(api_client, user_factory, org):
+    """«بعد الاعتماد يُنفّذه» (user decision 2026-11-29): the named employee gets
+    the approved request (and only then), marks it «تم التنفيذ» with a receipt,
+    or «تعذّر التنفيذ» with a reason; everyone following it is told."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.notifications.models import Notification
+
+    h = org["h"]
+    acc = make_employee(user_factory, "sr_acc", org["emp"].memberships.first().branch)
+    h["sr_acc"] = auth(api_client, "sr_acc")
+    wf_url = f"{API}workflows/{org['wf']['id']}/"
+    assert api_client.patch(wf_url, {"executor_id": str(org["out"].id)}, format="json", **h["sr_emp"]).status_code == 403
+    set_ex = api_client.patch(wf_url, {"executor_id": str(acc.id)}, format="json", **h["sr_admin"])
+    assert set_ex.status_code == 200 and set_ex.json()["executor"]["id"] == str(acc.id)
+
+    rid = _file(api_client, org).json()["id"]
+    assert api_client.get(f"{API}{rid}/", **h["sr_acc"]).status_code == 403  # not before approval
+    assert api_client.get(f"{API}?box=to_execute", **h["sr_acc"]).json() == []
+    for who in ("sr_bm", "sr_exec"):
+        api_client.put(f"{API}signature/", {"image": base64.b64encode(_png()).decode()}, format="json", **h[who])
+        assert api_client.post(f"{API}{rid}/decide/", {"decision": "approved", "password": DEFAULT_PASSWORD, "page": 1},
+                               format="json", **h[who]).status_code == 201
+
+    seen = api_client.get(f"{API}{rid}/", **h["sr_acc"]).json()
+    assert seen["status"] == "approved" and seen["can_execute"] and seen["executor"]["id"] == str(acc.id)
+    assert _download(api_client, h["sr_acc"], seen["signed_file"]["id"]).status_code == 200
+    assert [x["id"] for x in api_client.get(f"{API}?box=to_execute", **h["sr_acc"]).json()] == [rid]
+    assert Notification.objects.filter(user=acc, kind="approval_to_execute").count() == 1
+    # only the executor acts; the requester cannot «complete» it around them
+    assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["sr_emp"]).status_code == 403
+    assert api_client.post(f"{API}{rid}/complete/", **h["sr_emp"]).status_code == 409
+
+    # «تعذّر التنفيذ»: a reason is required; the request stays waiting for the executor
+    assert api_client.post(f"{API}{rid}/not-executed/", {"note": ""}, format="json", **h["sr_acc"]).status_code == 400
+    blocked = api_client.post(f"{API}{rid}/not-executed/", {"note": "الرصيد لا يكفي"}, format="json", **h["sr_acc"])
+    assert blocked.status_code == 200 and blocked.json()["status"] == "approved" and blocked.json()["execution_blocked_at"]
+    assert Notification.objects.filter(user=org["emp"], kind="approval_not_executed").count() == 1
+
+    done = api_client.post(f"{API}{rid}/execute/", {
+        "note": "حُوّل اليوم", "file": SimpleUploadedFile("slip.jpg", _scan(), content_type="image/jpeg"),
+    }, format="multipart", **h["sr_acc"])
+    assert done.status_code == 200, done.content
+    d = done.json()
+    assert d["status"] == "completed" and d["completed_at"] and not d["can_execute"] and d["execution_blocked_at"] is None
+    assert [e["note"] for e in d["events"] if e["kind"] in ("executed", "not_executed")] == ["الرصيد لا يكفي", "حُوّل اليوم"]
+    for who in ("sr_emp", "sr_exec", "sr_acc"):
+        assert _download(api_client, h[who], d["execution_file"]["id"]).status_code == 200
+    assert _download(api_client, h["sr_out"], d["execution_file"]["id"]).status_code == 403
+    for u in (org["emp"], org["bm"], org["ex"]):
+        assert Notification.objects.filter(user=u, kind="approval_executed").count() == 1
+    assert api_client.get(f"{API}?box=to_execute", **h["sr_acc"]).json() == []
+    assert [x["id"] for x in api_client.get(f"{API}?box=executed", **h["sr_acc"]).json()] == [rid]
+    assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["sr_acc"]).status_code == 403
+    assert AuditLog.objects.filter(action="approval_executed", metadata__file=True).count() == 1
+    # a type without an executor stays as before
+    assert api_client.patch(wf_url, {"executor_id": None}, format="json", **h["sr_admin"]).json()["executor"] is None
+
+
 def _pages(n: int) -> bytes:
     from PIL import Image
 

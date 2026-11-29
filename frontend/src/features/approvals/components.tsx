@@ -27,7 +27,23 @@ const STATUS_STYLES: Record<RequestStatus, string> = {
   cancelled: 'bg-gray-100 text-gray-600',
 };
 
-export function StatusBadge({ status }: { status: RequestStatus }) {
+/** الحالة، ولطلب له منفّذ: «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
+export function StatusBadge({ status, request }: { status: RequestStatus; request?: Pick<ApprovalRequest, 'executor' | 'execution_blocked_at'> }) {
+  if (request?.executor && (status === 'approved' || status === 'completed')) {
+    const done = status === 'completed';
+    const blocked = !done && Boolean(request.execution_blocked_at);
+    return (
+      <span
+        data-testid="execution-badge"
+        className={cn(
+          'rounded-full px-2 py-0.5 text-xs font-medium',
+          done ? 'bg-teal-100 text-teal-800' : blocked ? 'bg-rose-50 text-rose-700' : 'bg-violet-50 text-violet-700',
+        )}
+      >
+        {done ? 'منفَّذ ✓' : blocked ? 'معتمد — تعذّر التنفيذ' : 'معتمد — بانتظار التنفيذ'}
+      </span>
+    );
+  }
   return (
     <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', STATUS_STYLES[status])}>
       {STATUS_LABELS[status]}
@@ -135,6 +151,8 @@ const EVENT_STYLES: Record<EventKind, string> = {
   reminded: 'bg-amber-400',
   withdrawn: 'bg-gray-400',
   comment: 'bg-primary-300',
+  executed: 'bg-teal-600',
+  not_executed: 'bg-rose-500',
 };
 
 /** سجل الطلب: من قرر ماذا ومتى، مع الملاحظات — وتحت كل ملاحظة «رد»، وفي
@@ -187,7 +205,7 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                 <p className="text-gray-800">
                   <span className="font-medium">{e.actor.full_name}</span> {EVENT_LABELS[e.kind]}
                   {e.on_behalf_of && <span className="text-gray-500"> (بالتفويض عن {e.on_behalf_of.full_name})</span>}
-                  {e.kind !== 'comment' && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
+                  {!['comment', 'executed', 'not_executed'].includes(e.kind) && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
                   <bdi className="ms-3 text-xs text-gray-400">{formatDate(e.created_at)}</bdi>
                 </p>
                 {e.note && (
@@ -335,7 +353,7 @@ export function ApprovalPanel({ detail, isSender }: { detail: CorrespondenceDeta
             </span>
             <span className="flex items-center gap-2">
               {(r.my_slot || r.my_early_step != null) && <span className="text-xs font-medium text-amber-700">بانتظار قرارك</span>}
-              <StatusBadge status={r.status} />
+              <StatusBadge status={r.status} request={r} />
             </span>
           </>
         );

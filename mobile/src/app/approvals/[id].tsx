@@ -16,6 +16,7 @@ import { Avatar, Button, Empty, ErrorBox, Field, Header, Loading, T, success, ta
 import { errorText } from '@/lib/api';
 import {
   approvalsApi,
+  executeRequest,
   requestTitle,
   resubmitRequest,
   STEP_LABELS,
@@ -92,7 +93,7 @@ export default function ApprovalScreen() {
           {!!req.workflow_name && <T style={{ color: colors.gold, fontWeight: '700' }}>{req.workflow_name}</T>}
           <T style={styles.title}>{requestTitle(req)}</T>
           <View style={{ flexDirection: row, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <StatusChip status={req.status} />
+            <StatusChip status={req.status} request={req} />
             <Text style={styles.meta}>
               {req.requested_by.full_name} — {shortDate(req.created_at)}
             </Text>
@@ -171,6 +172,29 @@ export default function ApprovalScreen() {
             </T>
           </Pressable>
         )}
+
+        {req.executor && (req.status === 'approved' || req.status === 'completed') && (
+          <View style={[styles.notice, { flexDirection: row, backgroundColor: req.status === 'completed' ? colors.successSoft : colors.navySoft }]}>
+            <Ionicons
+              name={req.status === 'completed' ? 'checkmark-done-circle' : 'cash-outline'}
+              size={22}
+              color={req.status === 'completed' ? colors.successText : colors.info}
+            />
+            <T style={{ flex: 1, fontSize: font.small, lineHeight: 22, color: req.status === 'completed' ? colors.successText : colors.info }}>
+              {req.status === 'completed'
+                ? `نفّذه ${req.executor.full_name}${req.completed_at ? ` — ${fullDate(req.completed_at)}` : ''}`
+                : req.execution_blocked_at
+                  ? `تعذّر على ${req.executor.full_name} تنفيذه — السبب في سجل الطلب. ما زال بانتظار التنفيذ.`
+                  : `معتمد — بانتظار التنفيذ من ${req.executor.full_name}`}
+            </T>
+          </View>
+        )}
+        {req.execution_file && (
+          <View style={styles.card}>
+            <FileRow file={req.execution_file} label="إيصال التنفيذ" />
+          </View>
+        )}
+        {req.can_execute && <ExecutePanel request={req} onDone={(r) => setReq(r)} />}
 
         {req.can_resubmit && <ResubmitPanel request={req} onDone={(r) => setReq(r)} />}
 
@@ -322,6 +346,89 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
         </Pressable>
       )}
       <Button title="إعادة الإرسال" icon="send" loading={busy} onPress={submit} />
+    </View>
+  );
+}
+
+/** المنفّذ (مثل المحاسب): «تم التنفيذ» بملاحظة وإيصال اختياريين، أو «تعذّر التنفيذ» بالسبب. */
+function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
+  const [mode, setMode] = useState<'done' | 'blocked'>('done');
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<LocalFile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = mode === 'done'
+        ? await executeRequest(request.id, note.trim(), file)
+        : await approvalsApi.notExecuted(request.id, note.trim());
+      success();
+      setNote('');
+      setFile(null);
+      onDone(r);
+    } catch (err) {
+      Alert.alert('تعذر الحفظ', errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={[styles.card, { borderWidth: 1, borderColor: colors.navy }]}>
+      <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+        <Ionicons name="cash-outline" size={24} color={colors.navy} />
+        <T style={[styles.section, { flex: 1 }]}>الطلب معتمد وبانتظار تنفيذك</T>
+      </View>
+      <View style={{ flexDirection: row, gap: 8 }}>
+        {([['done', 'تم التنفيذ'], ['blocked', 'تعذّر التنفيذ']] as const).map(([k, label]) => (
+          <Pressable
+            key={k}
+            onPress={() => {
+              tap();
+              setMode(k);
+            }}
+            style={[styles.modeChip, mode === k && { backgroundColor: k === 'done' ? colors.navyFill : colors.danger }]}
+          >
+            <Text style={[styles.modeText, mode === k && { color: '#fff' }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <TextInput
+        value={note}
+        onChangeText={setNote}
+        placeholder={mode === 'done' ? 'ملاحظة (اختياري) — مثل: حُوّل بتاريخ…' : 'سبب تعذّر التنفيذ (مطلوب)'}
+        placeholderTextColor={colors.textMuted}
+        multiline
+        maxLength={1000}
+        style={[styles.noteInput, textRight]}
+      />
+      {mode === 'done' && (
+        <Pressable
+          onPress={() => {
+            tap();
+            pickFile((f) => setFile(f));
+          }}
+          style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+        >
+          <Ionicons name={file ? 'document-text' : 'camera-outline'} size={22} color={colors.navy} />
+          <View style={{ flex: 1 }}>
+            <T style={{ fontWeight: '700', fontSize: font.small }}>{file ? file.name : 'إيصال التنفيذ (اختياري)'}</T>
+            <T style={styles.meta}>صورة أو PDF — يراه مقدّم الطلب والمعتمدون</T>
+          </View>
+          {file && (
+            <Pressable hitSlop={8} onPress={() => setFile(null)}>
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </Pressable>
+      )}
+      <Button
+        title={mode === 'done' ? 'تم التنفيذ' : 'تعذّر التنفيذ'}
+        icon={mode === 'done' ? 'checkmark-done' : 'close-circle-outline'}
+        variant={mode === 'done' ? 'primary' : 'danger'}
+        loading={busy}
+        disabled={mode === 'blocked' && !note.trim()}
+        onPress={submit}
+      />
     </View>
   );
 }
@@ -512,6 +619,8 @@ const styles = StyleSheet.create({
   page: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   pageActive: { backgroundColor: colors.navyFill, borderColor: colors.navy },
   pageText: { fontSize: 16, fontWeight: '700', color: colors.text },
+  modeChip: { flex: 1, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.chip },
+  modeText: { fontSize: font.small, fontWeight: '700', color: colors.textSoft },
   noteInput: {
     minHeight: 80,
     borderWidth: 1,

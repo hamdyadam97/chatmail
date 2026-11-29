@@ -2,7 +2,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 
 import { StatusChip } from '@/components/approvals';
@@ -18,11 +18,17 @@ const BOXES: { key: Box; label: string }[] = [
   { key: 'received', label: 'وصلتني' },
 ];
 
+type ExecFilter = 'all' | 'waiting' | 'done';
+
 export default function ApprovalsScreen() {
   const [box, setBox] = useState<Box>('pending_mine');
   const [items, setItems] = useState<ApprovalRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  // المنفّذ (مثل المحاسب): تبويبا «للتنفيذ» و«نُفّذ» يظهران لمن وصله طلب للتنفيذ.
+  const [toExecute, setToExecute] = useState(0);
+  const [isExecutor, setIsExecutor] = useState(false);
+  const [execFilter, setExecFilter] = useState<ExecFilter>('all');
 
   const load = useCallback(async (which: Box) => {
     try {
@@ -32,6 +38,13 @@ export default function ApprovalsScreen() {
       setError(errorText(err));
       setItems((p) => p ?? []);
     }
+    try {
+      const [waiting, done] = await Promise.all([approvalsApi.list('to_execute'), approvalsApi.list('executed')]);
+      setToExecute(waiting.length);
+      setIsExecutor(waiting.length + done.length > 0);
+    } catch {
+      /* التبويبان اختياريان */
+    }
   }, []);
 
   useFocusEffect(
@@ -40,33 +53,64 @@ export default function ApprovalsScreen() {
     }, [load, box]),
   );
 
+  const boxes: { key: Box; label: string }[] = isExecutor
+    ? [BOXES[0], { key: 'to_execute', label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }, { key: 'executed', label: 'نُفّذ' }, ...BOXES.slice(1)]
+    : BOXES;
+  const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
+  const shown =
+    !filterable || execFilter === 'all'
+      ? items
+      : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+
+  const segments = boxes.map((b) => {
+    const active = b.key === box;
+    return (
+      <Pressable
+        key={b.key}
+        onPress={() => {
+          tap();
+          setItems(null);
+          setExecFilter('all');
+          setBox(b.key);
+        }}
+        style={[styles.segItem, boxes.length > 3 && styles.segItemScroll, active && styles.segActive]}
+      >
+        <Text style={[styles.segText, active && { color: colors.navy, fontWeight: '700' }]}>{b.label}</Text>
+      </Pressable>
+    );
+  });
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Header title="الموافقات" />
-      <View style={[styles.segment, { flexDirection: row }]}>
-        {BOXES.map((b) => {
-          const active = b.key === box;
-          return (
+      {boxes.length > 3 ? (
+        <View style={{ flexGrow: 0 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.segment, { flexDirection: row }]}>
+            {segments}
+          </ScrollView>
+        </View>
+      ) : (
+        <View style={[styles.segment, { flexDirection: row }]}>{segments}</View>
+      )}
+      {filterable && (
+        <View style={{ flexDirection: row, gap: 6, marginHorizontal: 16, marginBottom: 8 }}>
+          {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
             <Pressable
-              key={b.key}
-              onPress={() => {
-                tap();
-                setItems(null);
-                setBox(b.key);
-              }}
-              style={[styles.segItem, active && styles.segActive]}
+              key={k}
+              onPress={() => setExecFilter(k)}
+              style={[styles.filter, execFilter === k && { backgroundColor: colors.navyFill }]}
             >
-              <Text style={[styles.segText, active && { color: colors.navy, fontWeight: '700' }]}>{b.label}</Text>
+              <Text style={[styles.filterText, execFilter === k && { color: '#fff' }]}>{label}</Text>
             </Pressable>
-          );
-        })}
-      </View>
+          ))}
+        </View>
+      )}
 
       {items === null ? (
         <Loading />
       ) : (
         <FlatList
-          data={items}
+          data={shown ?? []}
           keyExtractor={(r) => r.id}
           contentContainerStyle={{ paddingTop: 6, paddingBottom: 110, flexGrow: 1 }}
           ItemSeparatorComponent={() => <View style={styles.sep} />}
@@ -88,7 +132,7 @@ export default function ApprovalsScreen() {
             ) : (
               <Empty
                 icon="checkmark-done-circle-outline"
-                title={box === 'pending_mine' ? 'لا طلبات بانتظارك' : 'لا طلبات'}
+                title={box === 'pending_mine' ? 'لا طلبات بانتظارك' : box === 'to_execute' ? 'لا طلبات بانتظار تنفيذك' : 'لا طلبات'}
                 hint={box === 'requested_by_me' ? 'قدّم طلب إجازة أو صرف من زر «طلب جديد».' : undefined}
               />
             )
@@ -112,7 +156,7 @@ export default function ApprovalsScreen() {
                   {requestTitle(r)}
                 </T>
                 <View style={{ flexDirection: row, gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
-                  <StatusChip status={r.status} />
+                  <StatusChip status={r.status} request={r} />
                   {r.my_early_step != null && <Chip text="بانتظار المدير المباشر" color="#8A5A00" bg="#FFF4DC" />}
                   {r.status === 'pending' && <Chip text={`الخطوة ${r.current_step_order} من ${r.steps.length}`} />}
                 </View>
@@ -144,7 +188,10 @@ const styles = StyleSheet.create({
   segment: { marginHorizontal: 16, marginBottom: 10, backgroundColor: colors.chip, borderRadius: 10, padding: 3 },
   segItem: { flex: 1, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   segActive: { backgroundColor: colors.card, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  segItemScroll: { flex: 0, paddingHorizontal: 14 },
   segText: { fontSize: font.small, color: colors.textSoft, fontWeight: '600' },
+  filter: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.chip },
+  filterText: { fontSize: font.tiny, fontWeight: '600', color: colors.textSoft },
   row: { gap: 12, paddingHorizontal: 14, paddingVertical: 13, backgroundColor: colors.card, marginHorizontal: 14, borderRadius: 18 },
   sep: { height: 8 },
   name: { flex: 1, fontWeight: '700', fontSize: font.body },
