@@ -68,7 +68,16 @@ export interface RequestType {
   steps: unknown[];
 }
 
-export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'executor' | 'to_execute' | 'executed';
+export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'executor';
+
+/** «للتنفيذ»: أين الطلب الآن. */
+export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
+
+export interface ExecutorSummary {
+  total: number;
+  counts: Record<ExecutorStage, number>;
+  requesters: { id: string; full_name: string; count: number }[];
+}
 
 /** الحالة كما تُعرض: لطلب له منفّذ «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
 export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at'>): string | null {
@@ -120,7 +129,13 @@ export function requestTitle(r: ApprovalRequest): string {
 }
 
 export const approvalsApi = {
-  list: (box: Box) => api<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  list: (box: Exclude<Box, 'executor'>) => api<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  /** «للتنفيذ» بالفلاتر (الخادم يطبقها؛ أحدث 200). */
+  executorList: (f: { stage: ExecutorStage | ''; requester: string; q: string }) => {
+    const qs = ['box=executor', ...Object.entries(f).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`)];
+    return api<{ count: number; results: ApprovalRequest[]; truncated: boolean }>(`/approvals/?${qs.join('&')}`);
+  },
+  executorSummary: () => api<ExecutorSummary>('/approvals/executor-summary/'),
   get: (id: string) => api<ApprovalRequest>(`/approvals/${id}/`),
   decide: (id: string, body: { decision: Decision; note?: string; password?: string; page?: number }) =>
     api<ApprovalRequest>(`/approvals/${id}/decide/`, { method: 'POST', body }),

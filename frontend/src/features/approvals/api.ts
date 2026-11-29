@@ -42,7 +42,24 @@ export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
   | 'executed' | 'not_executed';
 
-export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'executor' | 'to_execute' | 'executed';
+export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
+
+/** «طلبات للتنفيذ»: أين الطلب الآن. */
+export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
+
+export interface ExecutorSummary {
+  total: number;
+  counts: Record<ExecutorStage, number>;
+  requesters: Array<{ id: string; full_name: string; count: number }>;
+}
+
+export interface ExecutorFilters {
+  stage: ExecutorStage | '';
+  requester: string;
+  from: string;
+  to: string;
+  q: string;
+}
 
 /** سجل الطلب: القرارات والتأجيل وإعادة الإرسال، مع الملاحظة إن وُجدت. */
 export interface RequestEvent {
@@ -151,6 +168,16 @@ export interface StepSpec {
 
 export const approvalsApi = {
   list: (box: ListBox) => apiFetch<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  /** «طلبات للتنفيذ» بالفلاتر (الخادم يطبقها؛ أحدث 200). */
+  executorList: (f: ExecutorFilters) => {
+    const qs = new URLSearchParams({ box: 'executor' });
+    for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
+    return apiFetch<{ count: number; results: ApprovalRequest[]; truncated: boolean }>(`/approvals/?${qs.toString()}`);
+  },
+  executorSummary: () => apiFetch<ExecutorSummary>('/approvals/executor-summary/'),
+  /** «تم التنفيذ» لعدة طلبات معتمدة مرة واحدة (بلا إيصال). */
+  executeBulk: (ids: string[], note: string) =>
+    apiFetch<{ done: string[]; failed: string[] }>('/approvals/execute-bulk/', { method: 'POST', body: { ids, note } }),
   /** «تم التنفيذ» بملاحظة وإيصال اختياريين (المنفّذ فقط). */
   execute: (id: string, body: { note: string; file?: File | null }) => {
     const form = new FormData();

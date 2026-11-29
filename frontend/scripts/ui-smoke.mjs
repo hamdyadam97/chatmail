@@ -1478,6 +1478,15 @@ async function main() {
     const stages = await mohamed2.page.locator('[data-testid="stage-filter"] button[aria-pressed="true"]:has-text("بانتظار التنفيذ")')
       .waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
     if (!stages) console.log(`    لقطة: ${await shot(mohamed2, 'executor-tab')}`);
+    // فلتر مقدّم الطلب يعرض أحمد، واختياره يُبقي طلبه ظاهرًا؛ ومربع التحديد لتنفيذ عدة طلبات.
+    await mohamed2.page.selectOption('#ex-requester', { label: /أحمد العتيبي/ }).catch(async () => {
+      const opt = await mohamed2.page.locator('#ex-requester option', { hasText: 'أحمد العتيبي' }).first().getAttribute('value').catch(() => null);
+      if (opt) await mohamed2.page.selectOption('#ex-requester', opt).catch(() => undefined);
+    });
+    const filteredRow = await mohamed2.page.locator(`a[href="/approvals/${followId}"]`).waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const checkbox = (await mohamed2.page.locator('[data-testid="executor-list"] input[type="checkbox"]').count()) > 0;
+    const stages2 = stages && filteredRow && checkbox;
+    if (!stages2) console.log(`    فلتر/تحديد: row=${filteredRow} checkbox=${checkbox}`);
     await mohamed2.page.locator(`a[href="/approvals/${followId}"]`).click({ timeout: 15000 }).catch(() => undefined);
     const execPanel = await mohamed2.page.locator('[data-testid="execute-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await mohamed2.page.fill('#execute-note', 'حُوّل المبلغ اليوم').catch(() => undefined);
@@ -1496,7 +1505,7 @@ async function main() {
     ).then(() => true).catch(() => false);
     if (!(execPanel && doneBadge)) console.log(`    لقطة: ${await shot(mohamed2, 'execute')}`);
     check('التنفيذ: المحاسب يجد الطلب في «بانتظار التنفيذ» ويعلّمه «تم التنفيذ» بإيصال، وأحمد يراه «منفَّذ»',
-      executorSaved && tabShown && stages && execPanel && doneBadge && ahmedSees && receipt && executedDb,
+      executorSaved && tabShown && stages2 && execPanel && doneBadge && ahmedSees && receipt && executedDb,
       `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
 
     section('9) أخطاء الـConsole');

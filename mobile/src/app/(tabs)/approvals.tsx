@@ -1,16 +1,23 @@
-/** الموافقات: بانتظار قراري / طلباتي / وصلتني، وزر «طلب جديد». */
+/** الموافقات: بانتظار قراري / للتنفيذ (المنفّذ) / طلباتي / وصلتني، وزر «طلب جديد». */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Text } from '@/components/Text';
+import { FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '@/components/Text';
 
 import { StatusChip } from '@/components/approvals';
 import { Avatar, Empty, Header, Loading, T, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { approvalsApi, requestTitle, type ApprovalRequest, type Box } from '@/lib/approvals';
+import {
+  approvalsApi,
+  requestTitle,
+  type ApprovalRequest,
+  type Box,
+  type ExecutorStage,
+  type ExecutorSummary,
+} from '@/lib/approvals';
 import { shortDate } from '@/lib/format';
-import { colors, font, row } from '@/lib/theme';
+import { colors, font, row, textRight } from '@/lib/theme';
 
 const BOXES: { key: Box; label: string }[] = [
   { key: 'pending_mine', label: 'بانتظار قراري' },
@@ -20,21 +27,14 @@ const BOXES: { key: Box; label: string }[] = [
 
 type ExecFilter = 'all' | 'waiting' | 'done';
 
-/** أين الطلب الآن (للمنفّذ). */
-type Stage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
-const STAGES: [Stage, string][] = [
+/** أين الطلب الآن (للمنفّذ) — الخادم يحدده ويصفّي به. */
+const STAGES: [ExecutorStage, string][] = [
   ['mine', 'في خطوتي'],
   ['approvers', 'عند المعتمدين'],
   ['waiting', 'بانتظار التنفيذ'],
   ['done', 'منفَّذ'],
   ['closed', 'مرفوض / معاد'],
 ];
-function stageOf(r: ApprovalRequest): Stage {
-  if (r.status === 'completed') return 'done';
-  if (r.status === 'approved') return 'waiting';
-  if (r.status === 'pending') return r.my_slot ? 'mine' : 'approvers';
-  return 'closed';
-}
 function waitingOn(r: ApprovalRequest): string {
   const step = r.steps.find((s) => s.status === 'active');
   return (step?.approvers ?? []).filter((a) => !a.decision).map((a) => a.user.full_name).join(' أو ');
@@ -45,28 +45,42 @@ export default function ApprovalsScreen() {
   const [items, setItems] = useState<ApprovalRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  // المنفّذ (مثل المحاسب): تبويبا «للتنفيذ» و«نُفّذ» يظهران لمن وصله طلب للتنفيذ.
-  const [toExecute, setToExecute] = useState(0);
-  const [isExecutor, setIsExecutor] = useState(false);
+  // المنفّذ (مثل المحاسب): تبويب «للتنفيذ» بفلتر المرحلة ومقدّم الطلب والبحث.
+  const [summary, setSummary] = useState<ExecutorSummary | null>(null);
   const [execFilter, setExecFilter] = useState<ExecFilter>('all');
-  const [stage, setStage] = useState<Stage | 'all' | null>(null);
+  const [stage, setStage] = useState<ExecutorStage | 'all' | null>(null);
+  const [requester, setRequester] = useState<{ id: string; full_name: string } | null>(null);
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [picking, setPicking] = useState(false);
+  const activeStage = stage ?? (summary && summary.counts.waiting > 0 ? 'waiting' : 'all');
 
-  const load = useCallback(async (which: Box) => {
-    try {
-      setItems(await approvalsApi.list(which));
-      setError(null);
-    } catch (err) {
-      setError(errorText(err));
-      setItems((p) => p ?? []);
-    }
-    try {
-      const followed = await approvalsApi.list('executor');
-      setToExecute(followed.filter((r) => r.status === 'approved').length);
-      setIsExecutor(followed.length > 0);
-    } catch {
-      /* التبويبان اختياريان */
-    }
-  }, []);
+  const load = useCallback(
+    async (which: Box) => {
+      let s = summary;
+      try {
+        s = await approvalsApi.executorSummary();
+        setSummary(s);
+      } catch {
+        /* التبويب اختياري */
+      }
+      try {
+        if (which === 'executor') {
+          const st = stage ?? (s && s.counts.waiting > 0 ? 'waiting' : 'all');
+          const res = await approvalsApi.executorList({ stage: st === 'all' ? '' : st, requester: requester?.id ?? '', q: query });
+          setItems(res.results);
+        } else {
+          setItems(await approvalsApi.list(which));
+        }
+        setError(null);
+      } catch (err) {
+        setError(errorText(err));
+        setItems((p) => p ?? []);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stage, requester, query],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -74,19 +88,16 @@ export default function ApprovalsScreen() {
     }, [load, box]),
   );
 
+  const isExecutor = (summary?.total ?? 0) > 0;
+  const toExecute = summary?.counts.waiting ?? 0;
   const boxes: { key: Box; label: string }[] = isExecutor
     ? [BOXES[0], { key: 'executor', label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }, ...BOXES.slice(1)]
     : BOXES;
   const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
-  // المنفّذ: كل طلبات النوع، ومرحلة كل منها.
-  const stageCount = (s: Stage) => (items ?? []).filter((r) => stageOf(r) === s).length;
-  const activeStage = stage ?? (stageCount('waiting') > 0 ? 'waiting' : 'all');
   const shown =
-    box === 'executor'
-      ? activeStage === 'all' ? items : (items ?? []).filter((r) => stageOf(r) === activeStage)
-      : !filterable || execFilter === 'all'
-        ? items
-        : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+    box === 'executor' || !filterable || execFilter === 'all'
+      ? items
+      : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
 
   const segments = boxes.map((b) => {
     const active = b.key === box;
@@ -97,7 +108,6 @@ export default function ApprovalsScreen() {
           tap();
           setItems(null);
           setExecFilter('all');
-          setStage(null);
           setBox(b.key);
         }}
         style={[styles.segItem, boxes.length > 3 && styles.segItemScroll, active && styles.segActive]}
@@ -119,19 +129,51 @@ export default function ApprovalsScreen() {
       ) : (
         <View style={[styles.segment, { flexDirection: row }]}>{segments}</View>
       )}
-      {box === 'executor' && items !== null && (
-        <View style={{ flexGrow: 0 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: row, gap: 6, paddingHorizontal: 16, paddingBottom: 8 }}>
-            {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
-              const n = k === 'all' ? items.length : stageCount(k);
-              if (k !== 'all' && n === 0) return null;
-              return (
-                <Pressable key={k} onPress={() => setStage(k)} style={[styles.filter, activeStage === k && { backgroundColor: colors.navyFill }]}>
-                  <Text style={[styles.filterText, activeStage === k && { color: '#fff' }]}>{label} ({n})</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+      {box === 'executor' && summary && (
+        <View style={{ gap: 8, paddingBottom: 8 }}>
+          <View style={{ flexGrow: 0 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: row, gap: 6, paddingHorizontal: 16 }}>
+              {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
+                const n = k === 'all' ? summary.total : summary.counts[k];
+                if (k !== 'all' && n === 0) return null;
+                return (
+                  <Pressable
+                    key={k}
+                    onPress={() => {
+                      setItems(null);
+                      setStage(k);
+                    }}
+                    style={[styles.filter, activeStage === k && { backgroundColor: colors.navyFill }]}
+                  >
+                    <Text style={[styles.filterText, activeStage === k && { color: '#fff' }]}>{label} ({n})</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+          <View style={{ flexDirection: row, gap: 8, marginHorizontal: 16 }}>
+            <View style={[styles.search, { flexDirection: row }]}>
+              <Ionicons name="search" size={16} color={colors.textMuted} />
+              <TextInput
+                value={q}
+                onChangeText={setQ}
+                onSubmitEditing={() => {
+                  setItems(null);
+                  setQuery(q.trim());
+                }}
+                returnKeyType="search"
+                placeholder="بحث بالعنوان أو الرقم"
+                placeholderTextColor={colors.textMuted}
+                style={[{ flex: 1, fontSize: font.small, color: colors.text, paddingVertical: 0 }, textRight]}
+              />
+            </View>
+            <Pressable onPress={() => setPicking(true)} style={[styles.search, { flexDirection: row, flex: 0, maxWidth: 170 }]}>
+              <Ionicons name="person-outline" size={16} color={requester ? colors.navy : colors.textMuted} />
+              <Text numberOfLines={1} style={{ fontSize: font.small, color: requester ? colors.navy : colors.textMuted, fontWeight: requester ? '700' : '400' }}>
+                {requester ? requester.full_name : 'مقدّم الطلب'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       )}
       {filterable && (
@@ -147,6 +189,29 @@ export default function ApprovalsScreen() {
           ))}
         </View>
       )}
+
+      <Modal visible={picking} transparent animationType="slide" onRequestClose={() => setPicking(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} onPress={() => setPicking(false)} />
+        <View style={styles.sheet}>
+          <T style={{ fontWeight: '800', fontSize: font.body }}>مقدّم الطلب</T>
+          <ScrollView style={{ maxHeight: 420 }}>
+            {[{ id: '', full_name: 'الكل', count: summary?.total ?? 0 }, ...(summary?.requesters ?? [])].map((p) => (
+              <Pressable
+                key={p.id || 'all'}
+                onPress={() => {
+                  setPicking(false);
+                  setItems(null);
+                  setRequester(p.id ? { id: p.id, full_name: p.full_name } : null);
+                }}
+                style={({ pressed }) => [styles.pickRow, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+              >
+                <T style={{ flex: 1, fontSize: font.body, fontWeight: (requester?.id ?? '') === p.id ? '700' : '400' }}>{p.full_name}</T>
+                <Text style={{ fontSize: font.tiny, color: colors.textMuted }}>{p.count}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
 
       {items === null ? (
         <Loading />
@@ -174,7 +239,7 @@ export default function ApprovalsScreen() {
             ) : (
               <Empty
                 icon="checkmark-done-circle-outline"
-                title={box === 'pending_mine' ? 'لا طلبات بانتظارك' : box === 'to_execute' ? 'لا طلبات بانتظار تنفيذك' : 'لا طلبات'}
+                title={box === 'pending_mine' ? 'لا طلبات بانتظارك' : box === 'executor' ? 'لا طلبات بهذه الفلاتر' : 'لا طلبات'}
                 hint={box === 'requested_by_me' ? 'قدّم طلب إجازة أو صرف من زر «طلب جديد».' : undefined}
               />
             )
@@ -235,6 +300,9 @@ const styles = StyleSheet.create({
   segText: { fontSize: font.small, color: colors.textSoft, fontWeight: '600' },
   filter: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.chip },
   filterText: { fontSize: font.tiny, fontWeight: '600', color: colors.textSoft },
+  search: { flex: 1, alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 12, borderRadius: 19, backgroundColor: colors.card },
+  sheet: { backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, gap: 10, paddingBottom: 36 },
+  pickRow: { alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 6, borderRadius: 10 },
   row: { gap: 12, paddingHorizontal: 14, paddingVertical: 13, backgroundColor: colors.card, marginHorizontal: 14, borderRadius: 18 },
   sep: { height: 8 },
   name: { flex: 1, fontWeight: '700', fontSize: font.body },

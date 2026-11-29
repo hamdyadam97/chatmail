@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, PenLine, RotateCcw } from 'lucide-react';
@@ -8,7 +8,7 @@ import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { correspondenceApi } from '../correspondence/api';
 import { RecipientPicker } from '../correspondence/components';
-import { approvalsApi, DECISION_LABELS, type ApprovalRequest, type Decision, type FileRef } from './api';
+import { approvalsApi, DECISION_LABELS, type ApprovalRequest, type Decision, type ExecutorFilters, type ExecutorStage, type FileRef } from './api';
 import { SignatureManager } from './SignaturePad';
 import { SignPlacer, type Placement } from './SignPlacer';
 import { saveBlob } from '../../shared/lib/download';
@@ -26,21 +26,13 @@ const EMPTY_TITLES: Record<Box, string> = {
 };
 
 /** أين الطلب الآن (للمنفّذ): في خطوتي، عند المعتمدين، بانتظار التنفيذ، منفَّذ، مرفوض/معاد. */
-type Stage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
-const STAGES: Array<[Stage, string]> = [
+const STAGES: Array<[ExecutorStage, string]> = [
   ['mine', 'في خطوتي'],
   ['approvers', 'عند المعتمدين'],
   ['waiting', 'بانتظار التنفيذ'],
   ['done', 'منفَّذ'],
   ['closed', 'مرفوض / معاد'],
 ];
-function stageOf(r: ApprovalRequest): Stage {
-  if (r.status === 'completed') return 'done';
-  if (r.status === 'approved') return 'waiting';
-  if (r.status === 'pending') return r.my_slot ? 'mine' : 'approvers';
-  return 'closed';
-}
-
 /** من ينتظره الطلب الآن: معتمدو الخطوة الجارية الذين لم يقرروا. */
 function waitingOn(r: ApprovalRequest): string {
   const step = r.steps.find((s) => s.status === 'active');
@@ -108,7 +100,7 @@ function RowBody({ r, showWaiting = true }: { r: ApprovalRequest; showWaiting?: 
   );
 }
 
-function RequestList({ box }: { box: Box }) {
+function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   const { data: all, isLoading, error } = useQuery({
     queryKey: ['approvals', box],
     queryFn: () => approvalsApi.list(box),
@@ -116,17 +108,11 @@ function RequestList({ box }: { box: Box }) {
   });
   // «طلباتي» و«وصلتني»: تصفية الطلبات التي لها منفّذ — بانتظار التنفيذ / منفَّذ.
   const [execFilter, setExecFilter] = useState<ExecFilter>('all');
-  // المنفّذ (المحاسب): كل طلبات النوع وأين وصل كل منها.
-  const [stage, setStage] = useState<Stage | 'all' | null>(null);
   const hasExecution = (box === 'requested_by_me' || box === 'received') && (all ?? []).some((r) => r.executor);
-  const stageCount = (s: Stage) => (all ?? []).filter((r) => stageOf(r) === s).length;
-  const activeStage = stage ?? (box === 'executor' && stageCount('waiting') > 0 ? 'waiting' : 'all');
   const data =
-    box === 'executor'
-      ? activeStage === 'all' ? all : (all ?? []).filter((r) => stageOf(r) === activeStage)
-      : !hasExecution || execFilter === 'all'
-        ? all
-        : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+    !hasExecution || execFilter === 'all'
+      ? all
+      : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
   const { data: cancelled } = useQuery({
     queryKey: ['approvals', 'cancelled_mine'],
     queryFn: () => approvalsApi.list('cancelled_mine'),
@@ -143,51 +129,17 @@ function RequestList({ box }: { box: Box }) {
   const greyed = box === 'pending_mine' ? cancelled ?? [] : [];
   return (
     <div className="space-y-3">
-      {box === 'executor' && (
-        <div role="group" aria-label="المرحلة" className="flex flex-wrap gap-1.5" data-testid="stage-filter">
-          {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
-            const n = k === 'all' ? all?.length ?? 0 : stageCount(k);
-            if (k !== 'all' && n === 0) return null;
-            return (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={activeStage === k}
-                onClick={() => setStage(k)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-medium',
-                  activeStage === k ? 'bg-primary-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
-                )}
-              >
-                {label} ({n})
-              </button>
-            );
-          })}
-        </div>
-      )}
       {hasExecution && (
         <div role="group" aria-label="التنفيذ" className="flex gap-1.5" data-testid="exec-filter">
           {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={execFilter === k}
-              onClick={() => setExecFilter(k)}
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-medium',
-                execFilter === k ? 'bg-primary-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
-              )}
-            >
+            <Chip key={k} active={execFilter === k} onClick={() => setExecFilter(k)}>
               {label}
-            </button>
+            </Chip>
           ))}
         </div>
       )}
       {!data?.length ? (
-        <EmptyState
-          icon={CheckCheck}
-          title={(execFilter !== 'all' && hasExecution) || (box === 'executor' && activeStage !== 'all') ? 'لا طلبات هنا' : EMPTY_TITLES[box]}
-        />
+        <EmptyState icon={CheckCheck} title={execFilter !== 'all' && hasExecution ? 'لا طلبات هنا' : EMPTY_TITLES[box]} />
       ) : (
         <Card className="overflow-hidden">
           {data.map((r) => (
@@ -204,6 +156,210 @@ function RequestList({ box }: { box: Box }) {
             ))}
           </Card>
         </div>
+      )}
+    </div>
+  );
+}
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'rounded-full px-3 py-1 text-xs font-medium',
+        active ? 'bg-primary-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * «طلبات للتنفيذ» (المحاسب): كل طلبات النوع من تقديمها — فلتر بالمرحلة (بأعدادها)
+ * ومقدّم الطلب والتاريخ والبحث، وتحديد عدة طلبات معتمدة وتعليمها «تم التنفيذ» مرة واحدة.
+ */
+function ExecutorList() {
+  const queryClient = useQueryClient();
+  const { data: summary } = useQuery({ queryKey: ['approvals', 'executor-summary'], queryFn: approvalsApi.executorSummary });
+  const [stage, setStage] = useState<ExecutorStage | 'all' | null>(null);
+  const [requester, setRequester] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkResult, setBulkResult] = useState<string | null>(null);
+  const activeStage = stage ?? (summary && summary.counts.waiting > 0 ? 'waiting' : 'all');
+  const filters: ExecutorFilters = { stage: activeStage === 'all' ? '' : activeStage, requester, from, to, q: query };
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['approvals', 'executor', filters],
+    queryFn: () => approvalsApi.executorList(filters),
+    enabled: summary !== undefined,
+  });
+  const bulk = useMutation({
+    mutationFn: () => approvalsApi.executeBulk([...selected], bulkNote),
+    onSuccess: (r) => {
+      setBulkResult(`عُلّم ${r.done.length} طلبًا «منفَّذ»${r.failed.length ? ` — تعذّر ${r.failed.length} (ليست بانتظار تنفيذك)` : ''}.`);
+      setSelected(new Set());
+      setBulkNote('');
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] });
+    },
+    onError: (err) => setBulkResult(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  const rows = data?.results ?? [];
+  const selectable = rows.filter((r) => r.can_execute);
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const clear = () => {
+    setRequester('');
+    setFrom('');
+    setTo('');
+    setQ('');
+    setQuery('');
+  };
+  const filtered = Boolean(requester || from || to || query);
+
+  return (
+    <div className="space-y-3" data-testid="executor-list">
+      <div role="group" aria-label="المرحلة" className="flex flex-wrap gap-1.5" data-testid="stage-filter">
+        {([['all', 'الكل'] as const, ...STAGES]).map(([k, label]) => {
+          const n = k === 'all' ? summary?.total ?? 0 : summary?.counts[k] ?? 0;
+          if (k !== 'all' && n === 0) return null;
+          return (
+            <Chip
+              key={k}
+              active={activeStage === k}
+              onClick={() => {
+                setStage(k);
+                setSelected(new Set());
+              }}
+            >
+              {label} ({n})
+            </Chip>
+          );
+        })}
+      </div>
+      <Card className="flex flex-wrap items-end gap-3 p-3" data-testid="executor-filters">
+        <div className="min-w-[12rem] flex-1">
+          <Label htmlFor="ex-q">بحث بالعنوان أو الرقم</Label>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setQuery(q.trim());
+            }}
+          >
+            <Input id="ex-q" value={q} onChange={(e) => setQ(e.target.value)} onBlur={() => setQuery(q.trim())} placeholder="بنزين، FAS-QSM…" />
+          </form>
+        </div>
+        <div>
+          <Label htmlFor="ex-requester">مقدّم الطلب</Label>
+          <select
+            id="ex-requester"
+            value={requester}
+            onChange={(e) => setRequester(e.target.value)}
+            className="h-10 w-56 rounded-lg border border-gray-300 bg-white px-2 text-sm"
+          >
+            <option value="">الكل</option>
+            {(summary?.requesters ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name} ({p.count})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <Label htmlFor="ex-from">من تاريخ</Label>
+          <Input id="ex-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="ex-to">إلى تاريخ</Label>
+          <Input id="ex-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+        {filtered && (
+          <Button size="sm" variant="ghost" onClick={clear}>
+            مسح الفلاتر
+          </Button>
+        )}
+      </Card>
+
+      {selected.size > 0 && (
+        <Card className="flex flex-wrap items-center gap-2 border-teal-200 bg-teal-50/60 p-3 text-sm" data-testid="bulk-execute">
+          <span className="font-medium text-teal-900">تحديد {selected.size} طلب</span>
+          <Input
+            value={bulkNote}
+            onChange={(e) => setBulkNote(e.target.value)}
+            placeholder="ملاحظة (اختياري) — مثل: نُفّذت سابقًا"
+            className="min-w-[14rem] flex-1"
+          />
+          <Button size="sm" loading={bulk.isPending} onClick={() => bulk.mutate()}>
+            <CheckCheck className="h-4 w-4" />
+            تم التنفيذ للمحدد
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            إلغاء التحديد
+          </Button>
+        </Card>
+      )}
+      {bulkResult && (
+        <p className="text-sm text-teal-800" data-testid="bulk-result">
+          {bulkResult}
+        </p>
+      )}
+
+      {isLoading || !summary ? (
+        <div className="flex justify-center py-16">
+          <Spinner size="lg" />
+        </div>
+      ) : error ? (
+        <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>
+      ) : !rows.length ? (
+        <EmptyState icon={CheckCheck} title={filtered || activeStage !== 'all' ? 'لا طلبات بهذه الفلاتر' : 'لا طلبات'} />
+      ) : (
+        <>
+          <div className="flex items-center justify-between text-xs text-gray-500">
+            <span>
+              {data!.count} طلب{data!.truncated ? ' — يُعرض أحدث 200، ضيّق الفلاتر لرؤية الباقي' : ''}
+            </span>
+            {selectable.length > 1 && (
+              <button
+                type="button"
+                className="text-primary-700 hover:underline"
+                onClick={() => setSelected(new Set(selected.size === selectable.length ? [] : selectable.map((r) => r.id)))}
+              >
+                {selected.size === selectable.length ? 'إلغاء تحديد الكل' : `تحديد كل المعتمد (${selectable.length})`}
+              </button>
+            )}
+          </div>
+          <Card className="overflow-hidden">
+            {rows.map((r) => (
+              <div key={r.id} className="flex items-center border-b border-gray-100 last:border-0">
+                <span className="flex w-10 shrink-0 justify-center">
+                  {r.can_execute && (
+                    <input
+                      type="checkbox"
+                      aria-label="تحديد"
+                      checked={selected.has(r.id)}
+                      onChange={() => toggle(r.id)}
+                      className="h-4 w-4 accent-teal-700"
+                    />
+                  )}
+                </span>
+                <Link to={`/approvals/${r.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3 pe-4 text-sm hover:bg-gray-50">
+                  <RowBody r={r} />
+                </Link>
+              </div>
+            ))}
+          </Card>
+        </>
       )}
     </div>
   );
@@ -388,11 +544,11 @@ export function Approvals() {
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
   const { data: types } = useQuery({ queryKey: ['approvals', 'request-types'], queryFn: approvalsApi.requestTypes });
   // تبويب المنفّذ (مثل المحاسب): كل طلبات النوع من تقديمها، والعدد = ما ينتظر تنفيذه.
-  const { data: executorList } = useQuery({ queryKey: ['approvals', 'executor'], queryFn: () => approvalsApi.list('executor') });
-  const toExecute = (executorList ?? []).filter((r) => r.status === 'approved').length;
+  const { data: executorSummary } = useQuery({ queryKey: ['approvals', 'executor-summary'], queryFn: approvalsApi.executorSummary });
+  const toExecute = executorSummary?.counts.waiting ?? 0;
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
-    ...((executorList?.length ?? 0) > 0
+    ...((executorSummary?.total ?? 0) > 0
       ? ([['executor', `طلبات للتنفيذ${toExecute ? ` (${toExecute})` : ''}`]] as Array<[Tab, string]>)
       : []),
     ['received', 'وصلتني'],
@@ -430,7 +586,7 @@ export function Approvals() {
             </button>
           ))}
         </div>
-        {tab === 'delegations' ? <Delegations /> : <RequestList key={tab} box={tab} />}
+        {tab === 'delegations' ? <Delegations /> : tab === 'executor' ? <ExecutorList /> : <RequestList key={tab} box={tab} />}
       </div>
     </>
   );

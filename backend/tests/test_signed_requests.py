@@ -161,7 +161,7 @@ def test_approved_request_goes_to_the_types_executor_who_marks_it_done(api_clien
     rid = _file(api_client, org).json()["id"]
     seen_early = api_client.get(f"{API}{rid}/", **h["sr_acc"])
     assert seen_early.status_code == 200 and seen_early.json()["status"] == "pending" and not seen_early.json()["can_execute"]
-    assert [x["id"] for x in api_client.get(f"{API}?box=executor", **h["sr_acc"]).json()] == [rid]  # cancelled one left out
+    assert [x["id"] for x in api_client.get(f"{API}?box=executor", **h["sr_acc"]).json()["results"]] == [rid]  # cancelled left out
     assert api_client.get(f"{API}?box=to_execute", **h["sr_acc"]).json() == []
     assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["sr_acc"]).status_code == 403
     for who in ("sr_bm", "sr_exec"):
@@ -202,6 +202,66 @@ def test_approved_request_goes_to_the_types_executor_who_marks_it_done(api_clien
     assert AuditLog.objects.filter(action="approval_executed", metadata__file=True).count() == 1
     # a type without an executor stays as before
     assert api_client.patch(wf_url, {"executor_id": None}, format="json", **h["sr_admin"]).json()["executor"] is None
+
+
+def test_executor_filters_old_requests_and_marks_many_done(api_client, user_factory, org):
+    """The executor's list: stage / requester / date / text filters with counts;
+    requests of an older retired type of the same name move to them too; and
+    old approved ones are marked done in one go (user decision 2026-11-29)."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.approvals.models import ApprovalWorkflow
+
+    h = org["h"]
+    acc = make_employee(user_factory, "sr_acc2", org["emp"].memberships.first().branch)
+    h["sr_acc2"] = auth(api_client, "sr_acc2")
+    for who in ("sr_bm", "sr_exec"):
+        api_client.put(f"{API}signature/", {"image": base64.b64encode(_png()).decode()}, format="json", **h[who])
+
+    def file(title, who="sr_emp", wf=None):
+        r = api_client.post(f"{API}file-request/", {
+            "workflow_id": wf or org["wf"]["id"], "title": title,
+            "file": SimpleUploadedFile("x.jpg", _scan(), content_type="image/jpeg")}, format="multipart", **h[who])
+        assert r.status_code == 201, r.content
+        return r.json()["id"]
+
+    def approve(rid, *who):
+        for w in who:
+            assert api_client.post(f"{API}{rid}/decide/", {"decision": "approved", "password": DEFAULT_PASSWORD, "page": 1},
+                                   format="json", **h[w]).status_code == 201
+
+    # an older «طلب صرف» type, since retired, still holds an approved request
+    old_wf = api_client.post(f"{API}workflows/", {"name": "طلب صرف", "signable": True, "steps": [
+        {"type": "any", "approver_selectors": [{"role": "executive", "scope": "central"}]}]}, format="json", **h["sr_admin"]).json()
+    old = file("بنزين قديم", wf=old_wf["id"])
+    approve(old, "sr_exec")
+    ApprovalWorkflow.objects.filter(id=old_wf["id"]).update(is_active=False)
+    a1 = file("قسط السيارة")
+    approve(a1, "sr_bm", "sr_exec")
+    at_exec = file("جوال المكتب")
+    approve(at_exec, "sr_bm")
+    by_bm = file("ضيافة", who="sr_bm")  # the branch manager files: their own step is skipped
+
+    assert api_client.patch(f"{API}workflows/{org['wf']['id']}/", {"executor_id": str(acc.id)}, format="json",
+                            **h["sr_admin"]).status_code == 200
+    summary = api_client.get(f"{API}executor-summary/", **h["sr_acc2"]).json()
+    assert summary["total"] == 4 and summary["counts"] == {"mine": 0, "approvers": 2, "waiting": 2, "done": 0, "closed": 0}
+    assert {p["full_name"] for p in summary["requesters"]} == {org["emp"].full_name, org["bm"].full_name}
+
+    lst = lambda qs="": api_client.get(f"{API}?box=executor{qs}", **h["sr_acc2"]).json()
+    assert {x["id"] for x in lst("&stage=waiting")["results"]} == {old, a1}
+    assert {x["id"] for x in lst("&stage=approvers")["results"]} == {at_exec, by_bm}
+    assert [x["id"] for x in lst(f"&requester={org['bm'].id}")["results"]] == [by_bm]
+    assert [x["id"] for x in lst("&q=" + "جوال")["results"]] == [at_exec]
+    assert lst("&from=2000-01-01&to=2000-01-02")["count"] == 0
+    assert api_client.get(f"{API}?box=executor&stage=nope", **h["sr_acc2"]).status_code == 400
+
+    # mark the old approved ones done at once; a pending one is reported, not fatal
+    bulk = api_client.post(f"{API}execute-bulk/", {"ids": [old, a1, at_exec], "note": "نُفّذت سابقًا"}, format="json",
+                           **h["sr_acc2"])
+    assert bulk.status_code == 200 and set(bulk.json()["done"]) == {old, a1} and bulk.json()["failed"] == [at_exec]
+    assert {x["id"] for x in lst("&stage=done")["results"]} == {old, a1}
+    assert api_client.post(f"{API}execute-bulk/", {"ids": [at_exec]}, format="json", **h["sr_emp"]).json()["done"] == []
 
 
 def _pages(n: int) -> bytes:

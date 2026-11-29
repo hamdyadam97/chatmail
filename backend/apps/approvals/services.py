@@ -903,9 +903,14 @@ def assign_executor(workflow, executor) -> int:
     """The type's executor was set or changed: requests of the type still open
     (pending, or approved and waiting) move to the new executor, who follows
     them from now on; an approved one is handed over at once. Done and closed
-    requests keep who executed them. Returns how many moved."""
+    requests keep who executed them. Requests filed under a retired type of
+    the same name (an older «طلب صرف») move too. No notification per request
+    — the executor finds them in «طلبات للتنفيذ». Returns how many moved."""
     moved = 0
-    open_reqs = ApprovalRequest.objects.filter(workflow=workflow, status__in=["pending", "approved"]).select_related(
+    same_type = Q(workflow=workflow) | Q(
+        workflow__is_active=False, workflow__signable=True, workflow__name=workflow.name
+    )
+    open_reqs = ApprovalRequest.objects.filter(same_type, status__in=["pending", "approved"]).select_related(
         "correspondence", "executor"
     )
     for req in open_reqs:
@@ -915,13 +920,95 @@ def assign_executor(workflow, executor) -> int:
         req.execution_blocked_at = None
         req.save(update_fields=["executor", "execution_blocked_at"])
         moved += 1
-        if executor is None:
-            continue
-        if req.status == "approved":
-            hand_to_executor(req)
-        else:
-            add_executor_reader(req)
+        add_executor_reader(req)
     return moved
+
+
+EXECUTOR_STAGES = ("mine", "approvers", "waiting", "done", "closed")
+
+
+def stage_of(user, req) -> str:
+    """Where a followed request is, for its executor."""
+    if req.status == "completed":
+        return "done"
+    if req.status == "approved":
+        return "waiting"
+    if req.status == "pending":
+        return "mine" if available_slot(user, req) else "approvers"
+    return "closed"
+
+
+def executor_requests(user, *, stage="", requester="", date_from=None, date_to=None, q=""):
+    """«طلبات للتنفيذ» with its filters: everything the user executes (not
+    cancelled), newest first. Text search matches the reference number or
+    the request's title (opened in memory, as any search here)."""
+    qs = ApprovalRequest.objects.filter(executor=user).exclude(status="cancelled")
+    if requester:
+        qs = qs.filter(requested_by_id=requester)
+    if date_from:
+        qs = qs.filter(created_at__date__gte=date_from)
+    if date_to:
+        qs = qs.filter(created_at__date__lte=date_to)
+    status_by_stage = {"waiting": ["approved"], "done": ["completed"], "closed": ["rejected", "returned"],
+                       "mine": ["pending"], "approvers": ["pending"]}
+    if stage in status_by_stage:
+        qs = qs.filter(status__in=status_by_stage[stage])
+    items = [
+        r for r in qs.select_related("correspondence", "requested_by", "workflow", "executor").order_by("-created_at")[:2000]
+        if can_read(user, r.correspondence)
+    ]
+    if stage in ("mine", "approvers"):
+        items = [r for r in items if stage_of(user, r) == stage]
+    q = " ".join((q or "").split())
+    if q:
+        from apps.textsearch import normalize
+
+        needle = normalize(q)
+        items = [
+            r for r in items
+            if needle in normalize(r.correspondence.reference_number or "")
+            or needle in normalize((correspondence_content(r.correspondence) or {}).get("subject") or "")
+        ]
+    return items
+
+
+def executor_summary(user) -> dict:
+    """Counts per stage and the requesters (for the filter), over everything followed."""
+    items = [
+        r for r in ApprovalRequest.objects.filter(executor=user).exclude(status="cancelled")
+        .select_related("correspondence", "requested_by")
+        if can_read(user, r.correspondence)
+    ]
+    counts = {s: 0 for s in EXECUTOR_STAGES}
+    people: dict[str, dict] = {}
+    for r in items:
+        counts[stage_of(user, r)] += 1
+        p = people.setdefault(str(r.requested_by_id), {"id": str(r.requested_by_id),
+                                                        "full_name": r.requested_by.full_name, "count": 0})
+        p["count"] += 1
+    return {
+        "total": len(items),
+        "counts": counts,
+        "requesters": sorted(people.values(), key=lambda p: p["full_name"]),
+    }
+
+
+MAX_BULK_EXECUTE = 100
+
+
+def execute_many(user, ids, *, note: str = "") -> dict:
+    """«تم التنفيذ» for several approved requests at once (the old ones the
+    executor already carried out). Each goes through execute(); one that is
+    not waiting for this user is reported, not fatal."""
+    done, failed = [], []
+    for rid in list(dict.fromkeys(str(i) for i in ids))[:MAX_BULK_EXECUTE]:
+        req = ApprovalRequest.objects.select_related("correspondence").filter(id=rid).first()
+        if req is None or not can_read(user, req.correspondence) or not can_execute(user, req):
+            failed.append(rid)
+            continue
+        execute(user, req, note=note)
+        done.append(rid)
+    return {"done": done, "failed": failed}
 
 
 def can_execute(user, req) -> bool:

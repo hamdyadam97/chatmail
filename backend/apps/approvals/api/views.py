@@ -8,6 +8,7 @@ that rule.
 import base64
 import binascii
 import uuid
+from datetime import date
 
 from django.db import transaction
 from rest_framework import serializers, status
@@ -202,14 +203,34 @@ class ApprovalListCreateView(APIView):
                 if can_read(request.user, r.correspondence)
             ]
         elif box == "executor":
-            # Everything the executor follows (from filing), whatever the stage — the page filters it.
-            from apps.correspondence.services import can_read
-
-            items = [
-                r for r in ApprovalRequest.objects.filter(executor=request.user).exclude(status="cancelled")
-                .select_related("correspondence", "requested_by", "workflow", "executor").order_by("-created_at")[:300]
-                if can_read(request.user, r.correspondence)
-            ]
+            # Everything the executor follows (from filing), filtered: stage, requester, dates, text.
+            p = request.query_params
+            stage = p.get("stage") or ""
+            if stage and stage not in services.EXECUTOR_STAGES:
+                raise ValidationError({"stage": " | ".join(services.EXECUTOR_STAGES)})
+            dates = {}
+            for key in ("from", "to"):
+                if p.get(key):
+                    try:
+                        dates[key] = date.fromisoformat(p[key])
+                    except ValueError:
+                        raise ValidationError({key: "YYYY-MM-DD"})
+            requester = p.get("requester") or ""
+            if requester:
+                try:
+                    uuid.UUID(requester)
+                except ValueError:
+                    raise ValidationError({"requester": "معرّف غير صالح."})
+            found = services.executor_requests(
+                request.user, stage=stage, requester=requester,
+                date_from=dates.get("from"), date_to=dates.get("to"), q=p.get("q") or "",
+            )
+            limit = 200
+            return Response({
+                "count": len(found),
+                "results": [request_dict(r, request.user) for r in found[:limit]],
+                "truncated": len(found) > limit,
+            })
         elif box in ("to_execute", "executed"):
             # The executor's two lists: approved and waiting for them, or already carried out.
             qs = ApprovalRequest.objects.filter(
@@ -380,6 +401,36 @@ class ExecuteView(APIView):
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
         )
         return Response(request_dict(req, request.user))
+
+
+class ExecutorSummaryView(APIView):
+    """GET: «طلبات للتنفيذ» — counts per stage and the requesters, for the filters."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(services.executor_summary(request.user))
+
+
+class ExecuteBulkView(APIView):
+    """POST {ids: [...], note?}: «تم التنفيذ» for several approved requests (no receipt)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request):
+        ids = request.data.get("ids")
+        if not isinstance(ids, list) or not ids or len(ids) > services.MAX_BULK_EXECUTE:
+            raise ValidationError({"ids": f"من 1 إلى {services.MAX_BULK_EXECUTE} طلبًا."})
+        for i in ids:
+            try:
+                uuid.UUID(str(i))
+            except ValueError:
+                raise ValidationError({"ids": "معرّف غير صالح."})
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        return Response(services.execute_many(request.user, ids, note=note))
 
 
 class NotExecutedView(APIView):
