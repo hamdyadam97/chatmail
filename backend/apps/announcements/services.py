@@ -470,6 +470,67 @@ def add_missing_recipients(user, announcement) -> int:
     return len(new_ids)
 
 
+RECENT_NOTIFY = timedelta(days=30)
+
+
+def deliver_to_member(user, *, actor=None) -> int:
+    """An employee joined a unit (new account, added / moved membership, import,
+    back from the archive): every published announcement whose target covers
+    them now reaches them too, as «إرساله لهم» would (user decision
+    2026-11-29) — same content, number and deadline. Named-user announcements
+    and withdrawn ones are not. Notified only for the last 30 days' ones (no
+    flood of the backlog; the rest wait in «التعاميم»). Returns how many."""
+    if not user.is_active or user.purged_at:
+        return 0
+    ms = list(_active_memberships().filter(user=user))
+    if not ms:
+        return 0
+    insts = {m.institute_id for m in ms if m.institute_id}
+    branches = {m.branch_id for m in ms if m.branch_id}
+    depts = {m.department_id for m in ms if m.department_id}
+    have = set(AnnouncementRecipient.objects.filter(user=user).values_list("announcement_id", flat=True))
+    candidates = (
+        Announcement.objects.filter(status="published")
+        .exclude(target_type="users").exclude(publisher=user).exclude(id__in=have)
+        .filter(
+            Q(target_type="all") | Q(target_type="institute", target_institute_id__in=insts)
+            | Q(target_type="branch", target_branch_id__in=branches)
+            | Q(target_type="department", target_department_id__in=depts)
+            | Q(target_type="branches")
+        )
+        .select_related("thread", "publisher")
+    )
+    branch_ids = {str(b) for b in branches}
+    todo = [
+        a for a in candidates
+        if a.target_type != "branches" or branch_ids & {str(b) for b in a.target_branch_ids or []}
+    ]
+    if not todo:
+        return 0
+    recent_since = timezone.now() - RECENT_NOTIFY
+    added = 0
+    with transaction.atomic():
+        for a in todo:
+            if a.recipients.count() + 1 > settings.ANNOUNCEMENT_MAX_RECIPIENTS:
+                continue
+            member, _ = ConversationMember.objects.get_or_create(
+                conversation=a.thread, user=user, defaults={"member_role": "member", "added_by": a.publisher}
+            )
+            if member.removed_at is not None:
+                member.removed_at = None
+                member.save(update_fields=["removed_at"])
+            _, created = AnnouncementRecipient.objects.get_or_create(announcement=a, user=user)
+            if not created:
+                continue
+            added += 1
+            if (a.published_at or a.created_at) >= recent_since:
+                notify([user.id], "announcement", ref_type="announcement", ref_id=a.id, actor=a.publisher)
+    if added:
+        log(actor=actor, action="announcement_recipients_added", target_type="user", target_id=user.id,
+            metadata={"count": added, "automatic": True})
+    return added
+
+
 def withdraw(user, announcement) -> Announcement:
     """Withdraw: recipients can no longer open the content (the publisher still can)."""
     if announcement.publisher_id != user.id:

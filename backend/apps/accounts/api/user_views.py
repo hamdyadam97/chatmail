@@ -232,6 +232,9 @@ class UserDirectoryView(APIView):
                     started_on=timezone.now().date(),
                 )
                 grant_default_role(user, membership_data["institute"], granted_by=request.user, request=request)
+                from apps.announcements.services import deliver_to_member
+
+                deliver_to_member(user, actor=request.user)
         log(
             actor=request.user,
             action="account_created",
@@ -324,6 +327,11 @@ class UserDetailView(APIView):
                 **request_context(request),
                 metadata={"reason": data.get("deactivation_reason", "")},
             )
+            if target.is_active:
+                # Back from the archive: what was published to their unit meanwhile reaches them.
+                from apps.announcements.services import deliver_to_member
+
+                deliver_to_member(target, actor=request.user)
         return Response(DirectoryUserSerializer(target).data)
 
     def delete(self, request, user_id):

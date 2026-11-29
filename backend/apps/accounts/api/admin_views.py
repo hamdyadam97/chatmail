@@ -93,6 +93,13 @@ def managed_scope_q(user) -> Q | None:
     return q
 
 
+
+def _deliver_announcements(user, actor):
+    """Joined a unit: announcements already published to it reach them too."""
+    from apps.announcements.services import deliver_to_member
+
+    deliver_to_member(user, actor=actor)
+
 class _Pagination(PageNumberPagination):
     page_size = 25
     page_size_query_param = "page_size"
@@ -292,6 +299,7 @@ class MembershipsView(APIView):
             m.save()
             if m.is_primary:
                 grant_default_role(target, m.institute, granted_by=request.user, request=request)
+            _deliver_announcements(target, request.user)
         _audit(request, "membership_added", target, membership_id=str(m.id), is_primary=m.is_primary)
         return Response(_membership_dict(m), status=status.HTTP_201_CREATED)
 
@@ -367,6 +375,7 @@ class TransferView(APIView):
                 current.save(update_fields=["is_primary", "ended_on"])
             new.save()
             grant_default_role(target, new.institute, granted_by=request.user, request=request)
+            _deliver_announcements(target, request.user)
         _audit(request, "employee_transferred", target,
                from_membership=str(current.id) if current else None, to_membership=str(new.id))
         return Response(_membership_dict(new), status=status.HTTP_201_CREATED)

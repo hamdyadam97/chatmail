@@ -346,6 +346,63 @@ def test_late_joiners_receive_a_published_announcement(api_client, user_factory,
     assert ack(api_client, h_late, ann).status_code == 200
 
 
+def test_joining_a_unit_delivers_its_published_announcements_automatically(api_client, user_factory, org):
+    """User decision 2026-11-29: no «إرساله لهم» needed — a new account, a
+    transfer in, or a return from the archive brings the announcements the
+    employee is entitled to (branch → its branch; all → everyone)."""
+    from apps.accounts.models import User
+
+    branch_ann = published(api_client, org)  # branch_a
+    exe = make_employee(user_factory, "a_exe3", org["branch_a2"])
+    assign_role(exe, "executive")
+    all_ann = prepare(api_client, auth(api_client, "a_exe3"), "all").json()
+    other_ann = prepare(api_client, org["h_pub"], "users", user_ids=[org["e1"].id]).json()  # named: never extended
+    admin = make_employee(user_factory, "a_sys2", org["branch_a2"])
+    assign_role(admin, "sys_admin")
+    h_admin = auth(api_client, "a_sys2")
+
+    def got(user):
+        return set(str(i) for i in AnnouncementRecipient.objects.filter(user=user).values_list("announcement_id", flat=True))
+
+    # 1) a new account in branch_a: the branch one and the «all» one
+    r = api_client.post("/api/v1/users/", {
+        "username": "a_newhire", "first_name": "جديد", "last_name": "س", "phone": "",
+        "membership": {"institute_id": str(org["branch_a"].institute_id), "branch_id": str(org["branch_a"].id)},
+    }, format="json", **h_admin)
+    assert r.status_code == 201, r.content
+    hire = User.objects.get(username="a_newhire")
+    assert got(hire) >= {branch_ann["id"], all_ann["id"]} and other_ann["id"] not in got(hire)
+    assert Notification.objects.filter(user=hire, kind="announcement").count() >= 2
+
+    # 2) transferred from branch_a2 into branch_a: gets the branch one now
+    other = org["other"]
+    assert branch_ann["id"] not in got(other)
+    moved = api_client.post(f"/api/v1/users/{other.id}/transfer/", {
+        "institute": str(org["branch_a"].institute_id), "branch": str(org["branch_a"].id)}, format="json", **h_admin)
+    assert moved.status_code == 201, moved.content
+    assert branch_ann["id"] in got(other)
+    assert api_client.get(f"{ANN_URL}{branch_ann['id']}/", **org["h_other"]).status_code == 200
+
+    # 3) archived before publishing, back later: receives it on return
+    late = make_employee(user_factory, "a_returner", org["branch_a"])
+    User.objects.filter(id=late.id).update(is_active=False)
+    later = published(api_client, org)
+    assert later["id"] not in got(late)
+    back = api_client.patch(f"/api/v1/users/{late.id}/", {"is_active": True}, format="json", **h_admin)
+    assert back.status_code == 200, back.content
+    assert later["id"] in got(late)
+    # nothing left for «إرساله لهم», and the publisher's report counts them
+    assert api_client.get(f"{ANN_URL}{branch_ann['id']}/new-members/", **org["h_pub"]).json()["users"] == []
+
+    # 4) the deploy catch-up: someone who joined before this was automatic
+    before = make_employee(user_factory, "a_before", org["branch_a"])  # factory: no hook ran
+    assert branch_ann["id"] not in got(before)
+    call_command("deliver_announcements_to_members")
+    assert {branch_ann["id"], all_ann["id"]} <= got(before)
+    call_command("deliver_announcements_to_members")  # idempotent
+    assert AnnouncementRecipient.objects.filter(user=before, announcement_id=branch_ann["id"]).count() == 1
+
+
 def test_central_admin_adds_late_joiners_to_an_all_announcement(api_client, user_factory, org):
     exe = make_employee(user_factory, "a_exe2", org["branch_a"])
     assign_role(exe, "executive")

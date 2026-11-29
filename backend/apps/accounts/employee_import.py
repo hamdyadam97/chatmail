@@ -213,6 +213,9 @@ def apply(rows, new_branches, *, admin, via, request_ctx=None) -> int:
                     is_primary=True, started_on=timezone.localdate(),
                 )
                 grant_default_role(user, p["branch_obj"].institute, granted_by=admin)
+                from apps.announcements.services import deliver_to_member
+
+                deliver_to_member(user, actor=admin)
             log(actor=admin, action="account_created", target_type="user", target_id=user.id,
                 metadata={"via": via, "has_branch": p["branch_obj"] is not None}, **ctx)
             p["password"], p["shared_password"] = password, shared
