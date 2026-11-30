@@ -198,13 +198,26 @@ function NewReminderForm({ source, onCancel, onDone }: { source: Source | null; 
     setPrefilled(source.id);
     setKind('meeting');
     setAlerts([1440, 60]);
+    // A conversation I take part in as a sender (e.g. I sent the original and they replied):
+    // everyone of the opened message and of the original, titled like the original.
+    const peopleOf = (d: Awaited<ReturnType<typeof correspondenceApi.get>>) => [
+      String(d.sender.id),
+      ...d.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id)),
+    ];
     const load =
       source.type === 'correspondence'
-        ? correspondenceApi.get(source.id).then((d) => ({
-            title: d.content?.subject ?? '',
-            mine: String(d.sender.id) === me,
-            people: [String(d.sender.id), ...d.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id))],
-          }))
+        ? correspondenceApi.get(source.id).then(async (d) => {
+            const root = d.thread_items.find((i) => !i.reply_to_id) ?? d.thread_items[0];
+            const mine = String(d.sender.id) === me || d.thread_items.some((i) => String(i.sender_id) === me);
+            let people = peopleOf(d);
+            let title = d.content?.subject ?? '';
+            if (root && root.id !== d.id) {
+              title = root.subject || title;
+              const original = await correspondenceApi.get(root.id).catch(() => null);
+              if (original) people = [...people, ...peopleOf(original)];
+            }
+            return { title, mine, people };
+          })
         : Promise.all([announcementsApi.get(source.id), announcementsApi.audience(source.id)]).then(([a, aud]) => ({
             title: a.content?.title ?? '',
             mine: String(aud.publisher.id) === me,

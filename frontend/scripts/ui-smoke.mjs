@@ -1551,6 +1551,16 @@ async function main() {
     if (!fromMailTitle) console.log(`    لقطة: ${await shot(ahmed, 'reminder-from-mail')}`);
     check('«تذكير بموعد» من رسالة: العنوان ومستلموها جاهزون في التذكير', fromMailTitle.includes(subject) && fromMailPeople.includes('محمد الشهري'),
       `title=${Boolean(fromMailTitle)} people=${fromMailPeople.includes('محمد الشهري')}`);
+    // من رد محمد على رسالة أحمد: المحادثة بدأها أحمد، فالحضور جاهزون والعنوان بلا «رد:».
+    await ahmed.page.goto(`${UI}/mail/inbox`);
+    await ahmed.page.locator(`button:has-text("رد: ${subject}")`).first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.getByTestId('reminder-from-mail').first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.waitForFunction(() => (document.querySelector('#rm-title')?.value ?? '') !== '', null, { timeout: 15000 }).catch(() => undefined);
+    const fromReplyTitle = await ahmed.page.locator('#rm-title').inputValue({ timeout: 5000 }).catch(() => '');
+    await ahmed.page.locator('[data-testid="reminder-form"]:has-text("محمد الشهري")').waitFor({ timeout: 10000 }).catch(() => undefined);
+    const fromReplyPeople = await ahmed.page.locator('[data-testid="reminder-form"]').innerText().catch(() => '');
+    check('«تذكير بموعد» من رد في محادثة بدأتها: الحضور جاهزون والعنوان عنوان الأصل',
+      fromReplyTitle.trim() === subject && fromReplyPeople.includes('محمد الشهري'), `title=${fromReplyTitle.slice(0, 30)} people=${fromReplyPeople.includes('محمد الشهري')}`);
 
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {

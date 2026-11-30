@@ -59,11 +59,25 @@ export default function NewReminderScreen() {
     const byId = new Map(users.map((u) => [String(u.id), u]));
     const load =
       from === 'correspondence'
-        ? api<MailDetail>(`/correspondences/${sourceId}/`).then((d) => ({
-            title: d.content?.subject || d.subject || '',
-            mine: String(d.sender.id) === me,
-            ids: [String(d.sender.id), ...d.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id))],
-          }))
+        ? api<MailDetail>(`/correspondences/${sourceId}/`).then(async (d) => {
+            // I sent something in this conversation (e.g. the original, they replied):
+            // everyone of the opened message and of the original, titled like the original.
+            const peopleOf = (x: MailDetail) => [
+              String(x.sender.id),
+              ...x.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id)),
+            ];
+            const items = [...(d.thread_items ?? [])].sort((a, b) => (a.sent_at || '').localeCompare(b.sent_at || ''));
+            const root = items[0];
+            const mine = String(d.sender.id) === me || items.some((i) => String(i.sender_id) === me);
+            let ids = peopleOf(d);
+            let title = d.content?.subject || d.subject || '';
+            if (root && String(root.id) !== String(d.id)) {
+              title = root.subject || title;
+              const original = await api<MailDetail>(`/correspondences/${root.id}/`).catch(() => null);
+              if (original) ids = [...ids, ...peopleOf(original)];
+            }
+            return { title, mine, ids };
+          })
         : Promise.all([
             api<{ content: { title: string } | null }>(`/announcements/${sourceId}/`),
             api<{ publisher: { id: string }; recipients: { id: string }[] }>(`/announcements/${sourceId}/audience/`),
