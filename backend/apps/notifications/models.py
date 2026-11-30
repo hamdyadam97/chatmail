@@ -40,6 +40,12 @@ class Notification(models.Model):
         ("correspondence_overdue_sender", "مراسلة صادرة متأخرة"),
         ("external_mail", "بريد خارجي"),
         ("login_approval", "طلب دخول من جهاز جديد"),
+        ("reminder_meeting", "تذكير باجتماع"),
+        ("reminder_task", "تذكير بمهمة"),
+        ("reminder_task_overdue", "مهمة تجاوزت موعدها"),
+        ("reminder_note", "تذكير"),
+        ("reminder_assigned", "تذكير جديد لك"),
+        ("reminder_done", "أُنجزت مهمة"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

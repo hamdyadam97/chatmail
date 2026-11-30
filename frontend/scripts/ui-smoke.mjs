@@ -1508,6 +1508,40 @@ async function main() {
       executorSaved && tabShown && stages2 && execPanel && doneBadge && ahmedSees && receipt && executedDb,
       `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
 
+    section('8و) التذكيرات');
+    // أحمد يكلّف محمدًا بمهمة بعد ساعتين، ومحمد يجدها ويعلّمها «تمّت»؛ والإشعار بلا عنوانها.
+    await ahmed.page.goto(`${UI}/reminders`);
+    await ahmed.page.getByTestId('new-reminder').click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.getByRole('button', { name: 'مهمة', exact: true }).click({ timeout: 5000 }).catch(() => undefined);
+    await ahmed.page.fill('#rm-title', 'تسليم كشف الحضور').catch(() => undefined);
+    const due = new Date(Date.now() + 2 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const local = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}T${pad(due.getHours())}:${pad(due.getMinutes())}`;
+    await ahmed.page.fill('#rm-at', local).catch(() => undefined);
+    await ahmed.page.locator('label:has-text("لي أنا") input').uncheck().catch(() => undefined);
+    await ahmed.page.fill('#rm-people', 'محمد').catch(() => undefined);
+    await ahmed.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.locator('h2:has-text("التذكيرات")').click().catch(() => undefined);
+    await ahmed.page.getByTestId('save-reminder').click({ timeout: 10000 }).catch(() => undefined);
+    const reminderSaved = await ahmed.page.locator('[data-testid="reminder-detail"]:has-text("تسليم كشف الحضور")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    if (!reminderSaved) console.log(`    لقطة: ${await shot(ahmed, 'reminder-new')}`);
+    await mohamed2.page.goto(`${UI}/reminders`);
+    const reminderRow = mohamed2.page.locator('[data-testid="reminder-row"]', { hasText: 'تسليم كشف الحضور' });
+    const reminderListed = await reminderRow.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await reminderRow.click({ timeout: 5000 }).catch(() => undefined);
+    await mohamed2.page.getByTestId('reminder-done').click({ timeout: 10000 }).catch(() => undefined);
+    const reminderDone = await mohamed2.page.locator('text=تمّت ✓').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const userReminderDb = await runPython(
+      'from apps.reminders.models import ReminderTarget as T; from apps.notifications.models import Notification as N; ' +
+        't = T.objects.get(user__username="mohamed", reminder__created_by__username="ahmed"); assert t.done_at; ' +
+        'n = N.objects.get(user__username="mohamed", kind="reminder_assigned"); assert "كشف" not in n.title_generic; ' +
+        'assert N.objects.filter(user__username="ahmed", kind="reminder_done").exists()',
+    ).then(() => true).catch(() => false);
+    check('التذكيرات: أحمد يكلّف محمدًا بمهمة، فيجدها محمد ويعلّمها «تمّت» ويُبلَّغ أحمد (والإشعار بلا العنوان)',
+      reminderSaved && reminderListed && reminderDone && userReminderDb,
+      `saved=${reminderSaved} listed=${reminderListed} done=${reminderDone} db=${userReminderDb}`);
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

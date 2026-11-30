@@ -160,5 +160,5 @@ fi
 
 echo "== 8. build + migrate + start"
 DOMAIN="$DOMAIN" bash "$APP/deploy/scripts/deploy.sh"
-systemctl enable --now correspondence-reminders.timer correspondence-backup.timer
+systemctl enable --now correspondence-reminders.timer correspondence-backup.timer correspondence-user-reminders.timer
 echo "Done. Next: create the first administrator — see deploy/README.md §5."

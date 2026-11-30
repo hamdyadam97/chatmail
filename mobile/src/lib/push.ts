@@ -78,6 +78,8 @@ export function routeForUrl(url: string | undefined): string | null {
   if (chat) return `/chat/${chat[1]}`;
   const external = url.match(/^\/mail\/external\/([0-9a-f-]{36})/);
   if (external) return `/external/${external[1]}`;
+  const reminder = url.match(/^\/reminders\/([0-9a-f-]{36})/);
+  if (reminder) return `/reminders/${reminder[1]}`;
   if (url.startsWith('/login-approvals')) return '/login-approvals';
   return '/notifications';
 }

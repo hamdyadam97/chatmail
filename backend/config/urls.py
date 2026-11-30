@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/v1/notifications/", include("apps.notifications.api.urls")),
     path("api/v1/approvals/", include("apps.approvals.api.urls")),
     path("api/v1/announcements/", include("apps.announcements.api.urls")),
+    path("api/v1/reminders/", include("apps.reminders.api.urls")),
     path("api/v1/reports/", include("apps.reports.api.urls")),
     path("api/v1/archive/", include("apps.archive.api.urls")),
     path("api/v1/external-mail/", include("apps.external_mail.api.urls")),

@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature } from 'lucide-react';
+import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature, AlarmClock } from 'lucide-react';
 
 export interface RailItem {
   to: string;
@@ -24,6 +24,7 @@ export const RAIL_ITEMS: RailItem[] = [
   { to: '/chat', label: 'المحادثات', icon: MessagesSquare, match: ['/chat', '/direct-messages', '/group-chats', '/channels'] },
   { to: '/announcements', label: 'التعاميم', icon: Megaphone, match: ['/announcements'] },
   { to: '/approvals', label: 'الموافقات', icon: CheckCheck, match: ['/approvals'] },
+  { to: '/reminders', label: 'التذكيرات', icon: AlarmClock, match: ['/reminders'] },
   { to: '/search', label: 'البحث', icon: Search, match: ['/search'] },
   {
     to: '/admin',
@@ -56,6 +57,7 @@ export const MOBILE_TABS: RailItem[] = [
 
 export const MORE_ITEMS: HubItem[] = [
   { to: '/announcements', label: 'التعاميم', description: 'الواردة وما ينتظر إقرارك', icon: Megaphone },
+  { to: '/reminders', label: 'التذكيرات', description: 'اجتماعات ومهام وتذكيرات لك ولغيرك', icon: AlarmClock },
   { to: '/search', label: 'البحث', description: 'في بريدك ومحادثاتك وتعاميمك', icon: Search },
   { to: '/admin', label: 'الإدارة', description: 'الموظفون والهيكل والتقارير والأرشيف', icon: Building2, adminOnly: true },
   { to: '/settings', label: 'الإعدادات', description: 'الأمان والإشعارات', icon: Settings },

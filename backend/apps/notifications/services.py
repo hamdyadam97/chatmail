@@ -41,6 +41,12 @@ TITLES = {
     "correspondence_overdue_sender": "مراسلة أرسلتها تجاوزت موعد الرد دون رد",
     "external_mail": "وصلك بريد خارجي",
     "login_approval": "طلب دخول من جهاز جديد بانتظار الكود",
+    "reminder_meeting": "تذكير: لديك اجتماع قادم",
+    "reminder_task": "تذكير: مهمة يقترب موعدها",
+    "reminder_task_overdue": "انتهى موعد مهمة — هل أنجزتها؟",
+    "reminder_note": "تذكير",
+    "reminder_assigned": "أُضيف لك تذكير جديد",
+    "reminder_done": "أنجز أحد المكلّفين مهمة حددتها",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -72,6 +78,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/announcements/{ref_id}"
     if ref_type == "external_message" and ref_id:
         return f"/mail/external/{ref_id}"
+    if ref_type == "reminder" and ref_id:
+        return f"/reminders/{ref_id}"
     if ref_type == "login_approval":
         return "/login-approvals"
     return "/notifications"

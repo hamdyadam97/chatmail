@@ -250,6 +250,16 @@ export default function HomeScreen() {
         <Pressable
           onPress={() => {
             tap();
+            router.push('/reminders');
+          }}
+          style={styles.bell}
+          accessibilityLabel="التذكيرات"
+        >
+          <Ionicons name="alarm-outline" size={22} color="#7C3AED" />
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            tap();
             router.push('/notifications');
           }}
           style={styles.bell}

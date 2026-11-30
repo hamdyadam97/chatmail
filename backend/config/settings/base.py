@@ -80,6 +80,7 @@ INSTALLED_APPS = [
     "apps.reports",
     "apps.archive",
     "apps.external_mail",
+    "apps.reminders",
 ]
 
 MIDDLEWARE = [

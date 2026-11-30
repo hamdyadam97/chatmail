@@ -24,6 +24,12 @@ const ICONS: Record<string, IconName> = {
   approval_to_execute: 'cash-outline',
   approval_executed: 'checkmark-done',
   approval_not_executed: 'close-circle-outline',
+  reminder_meeting: 'people-outline',
+  reminder_task: 'clipboard-outline',
+  reminder_task_overdue: 'alarm',
+  reminder_note: 'alarm-outline',
+  reminder_assigned: 'calendar-outline',
+  reminder_done: 'checkmark-done',
   announcement: 'megaphone',
   announcement_reminder: 'megaphone',
   correspondence_due_soon: 'time',
@@ -65,6 +71,7 @@ export default function NotificationsScreen() {
     else if (n.ref_type === 'approval_request' && n.ref_id) router.push(`/approvals/${n.ref_id}`);
     else if (n.ref_type === 'announcement' && n.ref_id) router.push(`/announcements/${n.ref_id}`);
     else if (n.ref_type === 'external_message' && n.ref_id) router.push(`/external/${n.ref_id}`);
+    else if (n.ref_type === 'reminder' && n.ref_id) router.push(`/reminders/${n.ref_id}`);
     else if (n.ref_type === 'login_approval') router.push('/login-approvals');
   };
 

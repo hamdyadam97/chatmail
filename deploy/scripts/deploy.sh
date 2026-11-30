@@ -54,6 +54,8 @@ echo "== frontend build (same-origin API)"
 echo "== systemd units (ours only, refreshed on every update)"
 install -m 0644 "$APP"/deploy/systemd/correspondence-*.service "$APP"/deploy/systemd/correspondence-*.timer /etc/systemd/system/
 systemctl daemon-reload
+# Timers added after the first install are enabled here (idempotent).
+systemctl enable --now correspondence-user-reminders.timer
 
 echo "== nginx site (ours only, refreshed from the template; old copy restored if invalid)"
 SITE=/etc/nginx/sites-available/correspondence

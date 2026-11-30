@@ -78,6 +78,7 @@ export default function AccountScreen() {
             badge={pendingAck}
             onPress={() => router.push('/announcements')}
           />
+          <Item icon="alarm-outline" title="التذكيرات" hint="اجتماعات ومهام لك ولغيرك" onPress={() => router.push('/reminders')} />
         </Group>
 
         <Group>
