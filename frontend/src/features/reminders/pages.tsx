@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, CalendarClock, Check, ClipboardList, Plus, Undo2, Users, XCircle } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
-import { RecipientPicker } from '../correspondence/components';
+import { RecipientPicker, useDirectory } from '../correspondence/components';
+import { correspondenceApi } from '../correspondence/api';
+import { announcementsApi } from '../announcements/api';
+import { useAuth } from '../auth/AuthContext';
 import {
   ALERT_OPTIONS,
   KIND_LABELS,
@@ -79,9 +82,20 @@ function Row({ r }: { r: Reminder }) {
   );
 }
 
+/** «تذكير بموعد» من رسالة أو تعميم: /reminders?new=1&from=correspondence|announcement&id=… */
+type Source = { type: 'correspondence' | 'announcement'; id: string };
+
+function sourceFromUrl(): Source | null {
+  const p = new URLSearchParams(window.location.search);
+  const type = p.get('from');
+  const id = p.get('id');
+  return (type === 'correspondence' || type === 'announcement') && id ? { type, id } : null;
+}
+
 export function RemindersPage() {
   const [box, setBox] = useState<Box>('upcoming');
   const [creating, setCreating] = useState(() => new URLSearchParams(window.location.search).get('new') === '1');
+  const [source] = useState(sourceFromUrl);
   const navigate = useNavigate();
   const { data, isLoading, error } = useQuery({ queryKey: ['reminders', box], queryFn: () => remindersApi.list(box) });
   const tabs: Array<[Box, string]> = [
@@ -100,7 +114,7 @@ export function RemindersPage() {
           </Button>
         )}
       </div>
-      {creating && <NewReminderForm onCancel={() => setCreating(false)} onDone={(id) => navigate(`/reminders/${id}`)} />}
+      {creating && <NewReminderForm source={source} onCancel={() => setCreating(false)} onDone={(id) => navigate(`/reminders/${id}`)} />}
       <div className="flex gap-1 border-b border-gray-200">
         {tabs.map(([k, label]) => (
           <button
@@ -140,8 +154,11 @@ export function RemindersPage() {
 }
 
 /** «تذكير جديد»: النوع، العنوان، الموعد، متى يذكّر، ولمن. */
-function NewReminderForm({ onCancel, onDone }: { onCancel: () => void; onDone: (id: string) => void }) {
+function NewReminderForm({ source, onCancel, onDone }: { source: Source | null; onCancel: () => void; onDone: (id: string) => void }) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const directory = useDirectory();
+  const [prefilled, setPrefilled] = useState<string | null>(null);
   const [kind, setKind] = useState<ReminderKind>('meeting');
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
@@ -171,6 +188,37 @@ function NewReminderForm({ onCancel, onDone }: { onCancel: () => void; onDone: (
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
   });
+  // From a message / announcement: its title, and — for its sender — everyone it went to
+  // (a recipient gets it for themselves; they may add others). Archived people are left out.
+  useEffect(() => {
+    if (!source || prefilled === source.id || !user || !directory.data) return;
+    const me = String(user.id);
+    const active = new Set(directory.data.map((u) => String(u.id)));
+    const keep = (ids: string[]) => [...new Set(ids)].filter((id) => id !== me && active.has(id));
+    setPrefilled(source.id);
+    setKind('meeting');
+    setAlerts([1440, 60]);
+    const load =
+      source.type === 'correspondence'
+        ? correspondenceApi.get(source.id).then((d) => ({
+            title: d.content?.subject ?? '',
+            mine: String(d.sender.id) === me,
+            people: [String(d.sender.id), ...d.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id))],
+          }))
+        : Promise.all([announcementsApi.get(source.id), announcementsApi.audience(source.id)]).then(([a, aud]) => ({
+            title: a.content?.title ?? '',
+            mine: String(aud.publisher.id) === me,
+            people: aud.recipients.map((u) => String(u.id)),
+          }));
+    load
+      .then(({ title: t, mine, people: ids }) => {
+        if (t) setTitle(t);
+        setIncludeMe(true);
+        setPeople(mine ? keep(ids) : []);
+      })
+      .catch(() => undefined);
+  }, [source, prefilled, user, directory.data]);
+
   const toggleAlert = (m: number) => setAlerts((a) => (a.includes(m) ? a.filter((x) => x !== m) : [...a, m]));
   const atLabel = kind === 'meeting' ? 'موعد الاجتماع' : kind === 'task' ? 'موعد إنجاز المهمة' : 'التاريخ والوقت';
 

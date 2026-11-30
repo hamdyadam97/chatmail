@@ -1541,6 +1541,16 @@ async function main() {
     check('التذكيرات: أحمد يكلّف محمدًا بمهمة، فيجدها محمد ويعلّمها «تمّت» ويُبلَّغ أحمد (والإشعار بلا العنوان)',
       reminderSaved && reminderListed && reminderDone && userReminderDb,
       `saved=${reminderSaved} listed=${reminderListed} done=${reminderDone} db=${userReminderDb}`);
+    // «تذكير بموعد» من رسالة أرسلها أحمد: العنوان والمستلمون جاهزون.
+    await ahmed.page.goto(`${UI}/mail/sent`);
+    await ahmed.page.locator(`button:has-text("${subject}")`).first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.getByTestId('reminder-from-mail').first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.waitForFunction(() => (document.querySelector('#rm-title')?.value ?? '') !== '', null, { timeout: 15000 }).catch(() => undefined);
+    const fromMailTitle = await ahmed.page.locator('#rm-title').inputValue({ timeout: 5000 }).catch(() => '');
+    const fromMailPeople = await ahmed.page.locator('[data-testid="reminder-form"]').innerText().catch(() => '');
+    if (!fromMailTitle) console.log(`    لقطة: ${await shot(ahmed, 'reminder-from-mail')}`);
+    check('«تذكير بموعد» من رسالة: العنوان ومستلموها جاهزون في التذكير', fromMailTitle.includes(subject) && fromMailPeople.includes('محمد الشهري'),
+      `title=${Boolean(fromMailTitle)} people=${fromMailPeople.includes('محمد الشهري')}`);
 
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {

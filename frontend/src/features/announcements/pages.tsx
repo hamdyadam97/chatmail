@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, CheckCircle2, Megaphone, Plus, Users } from 'lucide-react';
+import { AlarmClock, BellRing, CheckCircle2, Megaphone, Plus, Users } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
@@ -672,11 +672,24 @@ function Detail({ id }: { id: string }) {
               </p>
             )}
           </div>
-          {a.is_publisher && a.status === 'published' && (
-            <Button variant="outline" size="sm" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>
-              سحب التعميم
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {a.status === 'published' && a.content && (
+              <Link
+                to={`/reminders?new=1&from=announcement&id=${a.id}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-300 px-3 text-sm text-gray-700 hover:bg-gray-50"
+                title={a.is_publisher ? 'تنبيه قبل الموعد يصل لكل مستلمي التعميم' : 'تنبيه لك قبل الموعد'}
+                data-testid="reminder-from-announcement"
+              >
+                <AlarmClock className="h-4 w-4 text-violet-600" />
+                تذكير بموعد
+              </Link>
+            )}
+            {a.is_publisher && a.status === 'published' && (
+              <Button variant="outline" size="sm" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>
+                سحب التعميم
+              </Button>
+            )}
+          </div>
         </div>
         {a.status === 'withdrawn' && (
           <p className="rounded-lg bg-gray-100 p-3 text-sm text-gray-700">

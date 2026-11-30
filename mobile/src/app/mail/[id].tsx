@@ -91,6 +91,7 @@ export default function MailDetailScreen() {
         back
         right={
           <>
+            <IconButton name="alarm-outline" onPress={() => router.push(`/reminders/new?from=correspondence&id=${detail.id}`)} />
             <IconButton name={detail.is_important ? 'star' : 'star-outline'} color={detail.is_important ? colors.gold : colors.navy} onPress={() => void flag({ important: !detail.is_important })} />
             <IconButton name={detail.archived ? 'arrow-undo-outline' : 'archive-outline'} onPress={() => void flag({ archived: !detail.archived })} />
           </>

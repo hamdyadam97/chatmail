@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlarmClock,
   AlertTriangle,
   Archive,
   ArrowRight,
@@ -542,6 +543,18 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
               </button>
             )}
           </>
+        )}
+        {detail.status !== 'draft' && (
+          <button
+            type="button"
+            className={toolbarButton}
+            onClick={() => navigate(`/reminders?new=1&from=correspondence&id=${detail.id}`)}
+            title={isSender ? 'تنبيه قبل الموعد يصل لكل مستلمي الرسالة' : 'تنبيه لك قبل الموعد'}
+            data-testid="reminder-from-mail"
+          >
+            <AlarmClock className="h-4 w-4 text-violet-600" />
+            تذكير بموعد
+          </button>
         )}
         {isSender && detail.status === 'sent' && (
           <button type="button" className={toolbarButton} onClick={() => close.mutate()} disabled={close.isPending}>

@@ -1,12 +1,12 @@
 /** التعميم: يُعلَّم مقروءًا عند الفتح، وزر «أقرّ بالاطلاع» إن طُلب الإقرار. */
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Empty, Header, Loading, T, success } from '@/components/ui';
+import { Button, Empty, Header, IconButton, Loading, T, success } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { announcementsApi, type Announcement } from '@/lib/chat';
 import { fullDate } from '@/lib/format';
@@ -55,7 +55,15 @@ export default function AnnouncementScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title="" back />
+      <Header
+        title=""
+        back
+        right={
+          a.status === 'published' && a.content ? (
+            <IconButton name="alarm-outline" onPress={() => router.push(`/reminders/new?from=announcement&id=${a.id}`)} />
+          ) : undefined
+        }
+      />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: needsAck ? 120 : 40 }}>
         {a.status === 'withdrawn' ? (
           <Empty icon="eye-off-outline" title="سُحب هذا التعميم" hint="لم يعد محتواه متاحًا." />

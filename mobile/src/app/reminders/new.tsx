@@ -3,7 +3,7 @@
  * متى يذكّر، ولمن (لي، و/أو موظفين).
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
@@ -12,7 +12,7 @@ import { Button, ErrorBox, Header, T, success, tap } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { ALERT_OPTIONS, KIND_ICONS, KIND_LABELS, REPEAT_OPTIONS, remindersApi, type Recurrence, type ReminderKind } from '@/lib/reminders';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
-import type { DirectoryUser } from '@/lib/types';
+import type { DirectoryUser, MailDetail } from '@/lib/types';
 import { useAuth } from '@/lib/auth';
 
 const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -46,6 +46,42 @@ export default function NewReminderScreen() {
       .then((d) => setUsers(Array.isArray(d) ? d : d.results ?? []))
       .catch(() => undefined);
   }, []);
+
+  // «تذكير بموعد» من رسالة أو تعميم: العنوان، ولمرسلها كل من وصلته (المستلم: لنفسه فقط).
+  const { from, id: sourceId } = useLocalSearchParams<{ from?: string; id?: string }>();
+  const [prefilled, setPrefilled] = useState(false);
+  useEffect(() => {
+    if (prefilled || !sourceId || !users.length || (from !== 'correspondence' && from !== 'announcement')) return;
+    setPrefilled(true);
+    setKind('meeting');
+    setAlerts([1440, 60]);
+    const me = String(user?.id ?? '');
+    const byId = new Map(users.map((u) => [String(u.id), u]));
+    const load =
+      from === 'correspondence'
+        ? api<MailDetail>(`/correspondences/${sourceId}/`).then((d) => ({
+            title: d.content?.subject || d.subject || '',
+            mine: String(d.sender.id) === me,
+            ids: [String(d.sender.id), ...d.participants.filter((p) => p.kind === 'to' || p.kind === 'cc').map((p) => String(p.user.id))],
+          }))
+        : Promise.all([
+            api<{ content: { title: string } | null }>(`/announcements/${sourceId}/`),
+            api<{ publisher: { id: string }; recipients: { id: string }[] }>(`/announcements/${sourceId}/audience/`),
+          ]).then(([a, aud]) => ({
+            title: a.content?.title ?? '',
+            mine: String(aud.publisher.id) === me,
+            ids: aud.recipients.map((u) => String(u.id)),
+          }));
+    load
+      .then(({ title: t, mine, ids }) => {
+        if (t) setTitle(t);
+        if (mine) {
+          const list = [...new Set(ids)].filter((i) => i !== me).map((i) => byId.get(i)).filter((u): u is DirectoryUser => !!u);
+          setPeople(list);
+        }
+      })
+      .catch(() => undefined);
+  }, [from, sourceId, users, prefilled, user]);
 
   const days = useMemo(
     () =>

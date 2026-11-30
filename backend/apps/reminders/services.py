@@ -23,7 +23,7 @@ from apps.notifications.services import notify
 
 from .models import Reminder, ReminderTarget
 
-MAX_PEOPLE = 200
+MAX_PEOPLE = 1000  # an announcement reaches up to 1000
 MAX_ALERTS = 6
 MAX_ALERT_MINUTES = 30 * 24 * 60
 REPEATS = (15, 30, 60, 120, 180, 360, 720, 1440)
