@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { richChildren } from '@/components/RichText';
 
 import { Avatar, Button, Empty, Header, IconButton, Loading, T, tap } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -185,14 +186,14 @@ function Message({ item, sender, open, onToggle }: { item: ThreadItem; sender: s
       {open && (
         <View style={styles.cardBody}>
           <T style={styles.body} selectable>
-            {item.body}
+            {richChildren(item.body, item.marks)}
           </T>
           {item.forwarded && (
             <View style={styles.quote}>
               <T style={styles.meta}>
                 رسالة محالة من {item.forwarded.sender_name} — {fullDate(item.forwarded.sent_at)}
               </T>
-              <T style={[styles.body, { fontSize: 15 }]}>{item.forwarded.body}</T>
+              <T style={[styles.body, { fontSize: 15 }]}>{richChildren(item.forwarded.body, item.forwarded.marks)}</T>
             </View>
           )}
           {item.attachments.length > 0 && (

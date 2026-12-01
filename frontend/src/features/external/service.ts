@@ -122,6 +122,8 @@ export const externalApi = {
     reply_to_id: string | null;
     /** اسم العرض لكل عنوان (يُحفظ في دفتر العناوين). */
     names?: Record<string, string>;
+    /** تنسيق النص (يخرج HTML بجانب النص). */
+    marks?: { s: number; e: number; t: string }[];
   }) => apiFetch<ExternalSummary>('/external-mail/send/', { method: 'POST', body }),
   /** دفتر العناوين: كل عنوان أرسلتَ إليه يُحفظ تلقائيًا. */
   contacts: () => apiFetch<ExternalContact[]>('/external-mail/contacts/'),

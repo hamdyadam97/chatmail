@@ -1,3 +1,4 @@
+import type { Mark } from '../../shared/lib/richtext';
 /**
  * عقد المراسلات — `/api/v1/correspondences/*` و`/api/v1/attachments/*`.
  * المحتوى يُخزَّن على الخادم مشفّرًا بمفتاحه ويُعاد مفتوحًا للمشاركين فقط
@@ -65,11 +66,14 @@ export interface ForwardedQuote {
   sent_at: string | null;
   subject: string;
   body: string;
+  marks?: Mark[];
 }
 
 export interface CorrespondenceContent {
   subject: string;
   body: string;
+  /** تنسيق النص (نطاقات بجانبه). */
+  marks?: Mark[];
   attachments: AttachmentMeta[];
   forwarded: ForwardedQuote | null;
 }
@@ -84,6 +88,7 @@ export interface ThreadItem {
   unread: boolean;
   subject: string;
   body: string;
+  marks?: Mark[];
   attachments: AttachmentMeta[];
   forwarded: ForwardedQuote | null;
 }
@@ -116,6 +121,7 @@ export interface ComposeBody {
   due_date: string | null;
   subject: string;
   body: string;
+  marks: Mark[];
   attachment_ids: string[];
   client_ref: string;
   /** false = حفظ كمسودة. */
@@ -130,6 +136,7 @@ export interface ReplyBody {
   due_date: string | null;
   subject: string;
   body: string;
+  marks: Mark[];
   attachment_ids: string[];
   to_user_ids?: string[];
   cc_user_ids?: string[];

@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { Avatar, Button, Card, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
+import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
+import type { Rich } from '../../shared/lib/richtext';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { ApprovalPanel } from '../approvals/components';
@@ -120,7 +122,7 @@ function ContentView({ content }: { content: CorrespondenceContent | null }) {
   return (
     <div className="space-y-4">
       {/* نص صريح فقط — لا HTML ولا dangerouslySetInnerHTML (حماية XSS، §21) */}
-      <div className="whitespace-pre-wrap break-words text-sm leading-7 text-gray-800">{content.body || '—'}</div>
+      <RichText className="text-sm leading-7 text-gray-800" text={content.body || '—'} marks={content.body ? content.marks : []} />
       {content.forwarded && (
         <div className="rounded-lg border-s-4 border-gray-300 bg-gray-50 p-4 text-sm">
           <p className="mb-2 text-xs text-gray-500">
@@ -128,7 +130,7 @@ function ContentView({ content }: { content: CorrespondenceContent | null }) {
             {formatDate(content.forwarded.sent_at)}
           </p>
           <p className="font-medium text-gray-800">{content.forwarded.subject}</p>
-          <p className="mt-1 whitespace-pre-wrap break-words text-gray-700">{content.forwarded.body}</p>
+          <RichText className="mt-1 text-gray-700" text={content.forwarded.body} marks={content.forwarded.marks} />
         </div>
       )}
       {content.attachments.length > 0 && (
@@ -160,7 +162,8 @@ function ReplyBox({
 }) {
   const { user } = useAuth();
   const { data: directory } = useDirectory();
-  const [body, setBody] = useState('');
+  const [rich, setRich] = useState<Rich>(EMPTY_RICH);
+  const body = rich.text;
   const [priority, setPriority] = useState<Priority>('normal');
   const [files, setFiles] = useState<File[]>([]);
   const subjectBase = detail.content?.subject || `المراسلة ${detail.reference_number}`;
@@ -197,6 +200,7 @@ function ReplyBox({
       replyToCorrespondence(detail, {
         subject: subjectBase.startsWith('رد:') ? subjectBase : `رد: ${subjectBase}`,
         body,
+        marks: rich.marks,
         priority,
         dueDate: null,
         files,
@@ -222,14 +226,12 @@ function ReplyBox({
         <RecipientPicker id="reply-cc" label="نسخة" value={cc} onChange={setCc} exclude={to} inline />
         <p className="text-xs text-gray-500">من تضيفه هنا يرى هذا الرد وما بعده فقط، لا الرسائل السابقة.</p>
       </div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        rows={5}
-        maxLength={100_000}
+      <RichEditor
+        value={rich}
+        onChange={setRich}
         autoFocus
-        aria-label="نص الرد"
-        className="w-full rounded-lg border border-gray-300 p-3 text-sm leading-7 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100"
+        ariaLabel="نص الرد"
+        className="min-h-[9rem] rounded-lg border border-gray-300 text-sm leading-7 focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-100"
       />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -385,7 +387,7 @@ function Conversation({
             {isOpen && (
               <div className="border-t border-gray-100 px-5 pb-5 pt-4">
                 <ContentView
-                  content={{ subject: item.subject, body: item.body, attachments: item.attachments, forwarded: item.forwarded }}
+                  content={{ subject: item.subject, body: item.body, marks: item.marks, attachments: item.attachments, forwarded: item.forwarded }}
                 />
               </div>
             )}

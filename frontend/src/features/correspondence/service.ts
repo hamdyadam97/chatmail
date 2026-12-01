@@ -9,6 +9,7 @@ import {
   type CorrespondenceDetail,
   type Priority,
 } from './api';
+import type { Mark } from '../../shared/lib/richtext';
 
 export interface ComposeInput {
   to: string[];
@@ -18,6 +19,7 @@ export interface ComposeInput {
   dueDate: string | null;
   subject: string;
   body: string;
+  marks: Mark[];
   /** مرفقات مرفوعة سابقًا (مسودة محفوظة). */
   attachments: AttachmentMeta[];
   /** ملفات جديدة تُرفع الآن. */
@@ -40,6 +42,7 @@ async function bodyOf(input: ComposeInput) {
     due_date: input.dueDate,
     subject: input.subject,
     body: input.body,
+    marks: input.marks,
     attachment_ids: [...input.attachments, ...uploaded].map((a) => a.id),
   };
 }
@@ -62,6 +65,7 @@ export async function saveDraft(id: string, input: ComposeInput, send = false): 
 export interface ReplyInput {
   subject: string;
   body: string;
+  marks: Mark[];
   priority: Priority;
   dueDate: string | null;
   files: File[];
@@ -78,6 +82,7 @@ export async function replyToCorrespondence(parent: CorrespondenceDetail, input:
     due_date: input.dueDate,
     subject: input.subject,
     body: input.body,
+    marks: input.marks,
     attachment_ids: uploaded.map((a) => a.id),
     ...(input.to ? { to_user_ids: input.to, cc_user_ids: input.cc ?? [] } : {}),
   });

@@ -286,6 +286,14 @@ def test_sent_addresses_are_remembered_with_sealed_names(ahmed, user_factory, mo
     api_client.post(f"{API}send/", {"to": ["ahmed.salah@ararhni.com"], "subject": "s2", "body": "b"}, format="json")
     assert calls[1]["to"] == [{"email": "ahmed.salah@ararhni.com", "name": "أحمد صلاح x"}]
     assert ExternalContact.objects.get(address="ahmed.salah@ararhni.com").use_count == 2
+    assert "htmlContent" not in calls[1]  # plain text stays plain
+
+    # formatting ranges go out as escaped HTML beside the text
+    r = api_client.post(f"{API}send/", {"to": ["boss@gmail.com"], "subject": "s3", "body": "عاجل <x>",
+                                        "marks": [{"s": 0, "e": 4, "t": "red"}]}, format="json")
+    assert r.status_code == 201
+    assert calls[2]["textContent"] == "عاجل <x>" and "color:#DC2626" in calls[2]["htmlContent"]
+    assert "&lt;x&gt;" in calls[2]["htmlContent"]
 
     # private to the owner; forgetting removes it
     user_factory("mallory")

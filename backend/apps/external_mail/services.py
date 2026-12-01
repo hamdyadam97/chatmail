@@ -490,8 +490,11 @@ def forget_contact(user, address: str) -> bool:
     return bool(deleted)
 
 
-def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_id=None, names=None) -> ExternalMessage:
+def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_id=None, names=None,
+         marks=None) -> ExternalMessage:
     import requests
+
+    from apps.correspondence import richtext
 
     if not sending_configured():
         raise ValidationError({"detail": "الإرسال الخارجي غير مُعد على هذا الخادم."})
@@ -504,6 +507,8 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
     if not to_list or len(to_list) + len(cc_list) > MAX_RECIPIENTS:
         raise ValidationError({"to": f"من مستلم واحد إلى {MAX_RECIPIENTS} مستلمًا."})
     subject, body = (subject or "").strip()[:998], (body or "")[:MAX_BODY_CHARS]
+    marks = richtext.clean_marks(body, marks)
+    html = richtext.to_html(body, marks) if marks else ""
     if not subject:
         raise ValidationError({"subject": "العنوان مطلوب."})
     since = timezone.now() - timedelta(days=1)
@@ -536,6 +541,8 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         "textContent": body or " ",
         "headers": {"Message-ID": message_id, **headers},
     }
+    if html:
+        payload["htmlContent"] = html
     if cc_list:
         payload["cc"] = [party(a) for a in cc_list]
     if files:
@@ -578,6 +585,7 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
             "subject": subject, "date": timezone.now().isoformat(), "body": body,
             "html_converted": False, "auth": "pass", "attachments": attachments,
             "removed_infected": [], "virus_scan": "off",
+            **({"html": html} if html else {}),
         })
         remember_contacts(user, to_list + cc_list, given)
     log(actor=user, action="external_mail_sent", target_type="external_message", target_id=message.id,

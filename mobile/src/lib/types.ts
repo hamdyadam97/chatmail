@@ -1,3 +1,5 @@
+import type { Mark } from './richtext';
+
 /** أشكال ردود الخادم (نفس عقد الموقع — ملفات api.ts في frontend/src/features). */
 
 export interface User {
@@ -64,12 +66,14 @@ export interface ThreadItem {
   unread: boolean;
   subject: string;
   body: string;
+  /** تنسيق النص (نطاقات بجانبه). */
+  marks?: Mark[];
   attachments: AttachmentMeta[];
-  forwarded: { sender_name: string; subject: string; body: string; sent_at: string | null } | null;
+  forwarded: { sender_name: string; subject: string; body: string; marks?: Mark[]; sent_at: string | null } | null;
 }
 
 export interface MailDetail extends MailSummary {
-  content: { subject: string; body: string; attachments: AttachmentMeta[] } | null;
+  content: { subject: string; body: string; marks?: Mark[]; attachments: AttachmentMeta[] } | null;
   thread_items: ThreadItem[];
 }
 

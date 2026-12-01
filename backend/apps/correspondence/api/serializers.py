@@ -61,6 +61,7 @@ def content_to_dict(content: dict | None, files: dict) -> dict | None:
     return {
         "subject": content.get("subject", ""),
         "body": content.get("body", ""),
+        "marks": content.get("marks", []),
         "attachments": [files[i] for i in content.get("attachments", []) if i in files],
         "forwarded": content.get("forwarded"),
     }
@@ -94,6 +95,8 @@ class _ContentFields(serializers.Serializer):
     body = serializers.CharField(max_length=100_000, required=False, allow_blank=True, default="",
                                  trim_whitespace=False)
     attachment_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
+    # Formatting ranges beside the plain body (validated in richtext.clean_marks).
+    marks = serializers.ListField(child=serializers.DictField(), required=False, default=list, max_length=2000)
 
 
 class ComposeSerializer(_ContentFields):

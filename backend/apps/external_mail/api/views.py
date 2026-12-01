@@ -162,6 +162,7 @@ class SendView(APIView):
             attachments=_decode_attachments(body.get("attachments")),
             reply_to_id=body.get("reply_to_id") or None,
             names=body.get("names") if isinstance(body.get("names"), dict) else None,
+            marks=body.get("marks") or None,
         )
         return Response(services.summary(message), status=HTTP_201_CREATED)
 

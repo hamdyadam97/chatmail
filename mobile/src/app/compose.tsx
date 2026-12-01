@@ -12,6 +12,8 @@ import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { AttachmentMeta, DirectoryUser, MailDetail } from '@/lib/types';
 import { pickFile, uploadAttachment } from '@/lib/upload';
+import { FormatBar, richChildren } from '@/components/RichText';
+import { shiftMarks, toggleMark, type Rich } from '@/lib/richtext';
 
 /** مرفق في المحرر: بلا meta = يُرفع الآن. */
 interface Attached {
@@ -39,7 +41,10 @@ export default function ComposeScreen() {
   const [showCc, setShowCc] = useState(false);
   const [query, setQuery] = useState('');
   const [subject, setSubject] = useState(isReply ? `رد: ${(replySubject ?? '').replace(/^(رد:\s*)+/, '')}` : '');
-  const [body, setBody] = useState('');
+  // النص وتنسيقه (نطاقات بجانبه)، وتحديد المستخدم داخل الخانة.
+  const [rich, setRich] = useState<Rich>({ text: '', marks: [] });
+  const body = rich.text;
+  const [sel, setSel] = useState({ start: 0, end: 0 });
   const [sending, setSending] = useState(false);
   const [files, setFiles] = useState<Attached[]>([]);
   const uploading = files.some((f) => !f.meta);
@@ -94,7 +99,7 @@ export default function ComposeScreen() {
         setCc(ccList);
         setShowCc(ccList.length > 0);
         setSubject(d.content?.subject ?? d.subject ?? '');
-        setBody(d.content?.body ?? '');
+        setRich({ text: d.content?.body ?? '', marks: d.content?.marks ?? [] });
         setFiles((d.content?.attachments ?? []).map((meta) => ({ key: meta.id, name: meta.name, meta })));
       })
       .catch((err) => Alert.alert('تعذر فتح المسودة', errorText(err)));
@@ -122,6 +127,7 @@ export default function ComposeScreen() {
     due_date: null,
     subject: subject.trim(),
     body,
+    marks: rich.marks,
     attachment_ids: attachmentIds,
   });
 
@@ -169,6 +175,7 @@ export default function ComposeScreen() {
             due_date: null,
             subject: subject.trim(),
             body,
+            marks: rich.marks,
             attachment_ids: attachmentIds,
             to_user_ids: to.map((u) => String(u.id)),
             cc_user_ids: cc.map((u) => String(u.id)),
@@ -295,16 +302,25 @@ export default function ComposeScreen() {
             ))}
           </View>
         )}
+        <FormatBar
+          hasSelection={sel.end > sel.start}
+          onApply={(kind) => {
+            const [s, e] = [Math.min(sel.start, sel.end), Math.max(sel.start, sel.end)];
+            if (s < e) setRich((prev) => toggleMark(prev, s, e, kind));
+          }}
+        />
         <TextInput
-          value={body}
-          onChangeText={setBody}
+          onChangeText={(t) => setRich((prev) => shiftMarks(prev, t))}
+          onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
           placeholder="اكتب رسالتك…"
           placeholderTextColor={colors.textMuted}
           multiline
           autoFocus={isReply}
           style={[styles.body, textRight]}
           textAlignVertical="top"
-        />
+        >
+          {richChildren(rich.text, rich.marks)}
+        </TextInput>
       </ScrollView>
     </KeyboardAvoidingView>
   );

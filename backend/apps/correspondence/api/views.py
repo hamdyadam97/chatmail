@@ -88,6 +88,7 @@ def _detail_payload(request, correspondence):
             "unread": str(s.id) in unread,
             "subject": contents[s.id].get("subject", ""),
             "body": contents[s.id].get("body", ""),
+            "marks": contents[s.id].get("marks", []),
             "attachments": [files[i] for i in contents[s.id].get("attachments", []) if i in files],
             "forwarded": contents[s.id].get("forwarded"),
         }
@@ -181,6 +182,7 @@ class CorrespondenceListCreateView(APIView):
             client_ref=data["client_ref"],
             subject=data["subject"],
             body=data["body"],
+            marks=data["marks"],
             attachment_ids=data["attachment_ids"],
             send=data["send"],
         )
@@ -213,6 +215,7 @@ class CorrespondenceDetailView(APIView):
             due_date=data["due_date"],
             subject=data["subject"],
             body=data["body"],
+            marks=data["marks"],
             attachment_ids=data["attachment_ids"],
         )
         return Response(_detail_payload(request, correspondence))
@@ -254,6 +257,7 @@ class ReplyView(APIView):
             client_ref=data["client_ref"],
             subject=data["subject"],
             body=data["body"],
+            marks=data["marks"],
             attachment_ids=data["attachment_ids"],
             to_ids=data["to_user_ids"],
             cc_ids=data["cc_user_ids"],
@@ -286,6 +290,7 @@ class ForwardView(APIView):
             client_ref=data["client_ref"],
             subject=data["subject"],
             body=data["body"],
+            marks=data["marks"],
             attachment_ids=data["attachment_ids"],
             send=data["send"],
             forward_source=source,

@@ -44,6 +44,8 @@ from apps.messaging.services import get_active_membership, message_content, stor
 from apps.notifications.services import notify
 from apps.org.models import EmployeeMembership
 
+from . import richtext
+
 from .models import (
     Correspondence,
     CorrespondenceEvent,
@@ -189,13 +191,17 @@ MAX_SUBJECT = 500
 MAX_BODY = 100_000
 
 
-def build_content(*, subject: str, body: str, attachment_ids, forwarded: dict | None = None) -> dict:
+def build_content(*, subject: str, body: str, attachment_ids, forwarded: dict | None = None,
+                  marks=None) -> dict:
     subject = (subject or "").strip()
     if len(subject) > MAX_SUBJECT:
         raise ValidationError({"subject": f"الحد الأقصى {MAX_SUBJECT} حرف."})
     if len(body or "") > MAX_BODY:
         raise ValidationError({"body": "النص طويل جدًا."})
     content = {"subject": subject, "body": body or "", "attachments": [str(i) for i in attachment_ids]}
+    marks = richtext.clean_marks(body or "", marks)
+    if marks:
+        content["marks"] = marks
     if forwarded:
         content["forwarded"] = forwarded
     return content
@@ -291,6 +297,7 @@ def create_correspondence(
     attachment_ids,
     send: bool,
     forward_source: Correspondence | None = None,
+    marks=None,
 ) -> PrepareResult:
     """New correspondence (or forward): saved as a draft, then sent when
     ``send`` — one call from the compose window."""
@@ -316,12 +323,14 @@ def create_correspondence(
             "subject": source.get("subject", ""),
             "body": source.get("body", ""),
         }
+        if source.get("marks"):
+            forwarded["marks"] = source["marks"]
         # The forward carries the source's attachments too (download rights
         # follow the new binding).
         source_files = [str(i) for i in source.get("attachments", [])]
         attachment_ids = source_files + [str(f.id) for f in files if str(f.id) not in source_files]
     content = build_content(subject=subject, body=body, attachment_ids=[str(i) for i in attachment_ids],
-                            forwarded=forwarded)
+                            forwarded=forwarded, marks=marks)
 
     added_via = "forward" if forward_source is not None else "original"
     with transaction.atomic():
@@ -364,7 +373,7 @@ def create_correspondence(
 
 
 def update_draft(*, requester, correspondence, to_ids, cc_ids, priority, classification, due_date,
-                 subject, body, attachment_ids) -> Correspondence:
+                 subject, body, attachment_ids, marks=None) -> Correspondence:
     if correspondence.sender_id != requester.id:
         raise PermissionDenied("Only the sender can edit this draft.")
     if correspondence.is_sent:
@@ -373,7 +382,7 @@ def update_draft(*, requester, correspondence, to_ids, cc_ids, priority, classif
     _resolve_attachments(requester, attachment_ids)
     previous = correspondence_content(correspondence) or {}
     content = build_content(subject=subject, body=body, attachment_ids=attachment_ids,
-                            forwarded=previous.get("forwarded"))
+                            forwarded=previous.get("forwarded"), marks=marks)
     added_via = "forward" if hasattr(correspondence, "forwarded_from") else "original"
     with transaction.atomic():
         correspondence.priority = priority
@@ -386,7 +395,7 @@ def update_draft(*, requester, correspondence, to_ids, cc_ids, priority, classif
 
 
 def prepare_reply(*, requester, parent, priority, due_date, membership_id, client_ref,
-                  subject, body, attachment_ids, to_ids=None, cc_ids=None) -> PrepareResult:
+                  subject, body, attachment_ids, to_ids=None, cc_ids=None, marks=None) -> PrepareResult:
     """A reply stays in the parent's thread. Without ``to_ids`` its audience
     is the parent's live recipients (reply-all); with it, the sender's edited
     list. Someone added here joins the thread but reads only the items they
@@ -406,7 +415,7 @@ def prepare_reply(*, requester, parent, priority, due_date, membership_id, clien
     membership = resolve_sender_membership(requester, membership_id)
     require_send_permission(requester, membership)
     _resolve_attachments(requester, attachment_ids)
-    content = build_content(subject=subject, body=body, attachment_ids=attachment_ids)
+    content = build_content(subject=subject, body=body, attachment_ids=attachment_ids, marks=marks)
 
     if to_ids is not None:
         recipients = _load_recipients(requester, to_ids, cc_ids or [], [], require_to=True)

@@ -212,6 +212,31 @@ def test_forward_opens_new_thread_carrying_the_source_content(api_client, office
     assert forward(api_client, office["h_o"], root["id"], [office["r2"]]).status_code == 403
 
 
+def test_formatting_marks_travel_with_the_body_and_are_validated(api_client, office):
+    from apps.correspondence import richtext
+
+    body = "مهم: سلّم التقرير اليوم 😀 <b>"
+    marks = [{"s": 0, "e": 3, "t": "red"}, {"s": 0, "e": 3, "t": "b"}, {"s": 5, "e": 99, "t": "hl"}]
+    sent = prepare_and_send(api_client, office["h_s"], [office["r1"]], body=body, marks=marks)
+    seen = _get(api_client, office["h_r1"], sent["id"]).json()
+    assert seen["content"]["body"] == body  # plain text untouched (preview, search)
+    end = richtext.utf16_len(body)
+    assert seen["content"]["marks"] == [{"s": 0, "e": 3, "t": "b"}, {"s": 0, "e": 3, "t": "red"},
+                                        {"s": 5, "e": end, "t": "hl"}]
+    assert seen["thread_items"][0]["marks"] == seen["content"]["marks"]
+    # The forward keeps the source formatting; a reply has its own.
+    fwd = forward(api_client, office["h_r1"], sent["id"], [office["o"]]).json()
+    assert _get(api_client, office["h_o"], fwd["id"]).json()["content"]["forwarded"]["marks"]
+    r = reply(api_client, office["h_r1"], sent["id"], body="تم", marks=[{"s": 0, "e": 2, "t": "green"}])
+    assert r.status_code == 201 and r.json()["content"]["marks"] == [{"s": 0, "e": 2, "t": "green"}]
+    # Unknown kinds or non-integers are refused — no HTML or CSS ever comes from the client.
+    for bad in ([{"s": 0, "e": 2, "t": "style"}], [{"s": "0", "e": 2, "t": "b"}], ["x"]):
+        assert compose(api_client, office["h_s"], [office["r1"]], marks=bad).status_code == 400
+    # E-mail HTML escapes the text and styles only the marked ranges.
+    html = richtext.to_html(body, seen["content"]["marks"])
+    assert "&lt;b&gt;" in html and "<b>" not in html and "color:#DC2626" in html
+
+
 def test_folder_flags_are_per_user(api_client, office):
     sent = prepare_and_send(api_client, office["h_s"], [office["r1"]], [office["r2"]])
     api_client.post(f"{CORR_URL}{sent['id']}/flags/", {"archived": True}, format="json", **office["h_r1"])

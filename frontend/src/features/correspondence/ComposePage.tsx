@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe, Paperclip, Save, Send, Trash2 } from 'lucide-react';
 import { externalApi, fileToBase64, namesOf, type ExternalRecipient } from '../external/service';
 import { Button, Spinner } from '../../shared/ui';
+import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
+import type { Rich } from '../../shared/lib/richtext';
 import { toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import {
@@ -46,7 +48,8 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
   const [classification, setClassification] = useState<Classification>('normal');
   const [dueDate, setDueDate] = useState('');
   const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
+  const [rich, setRich] = useState<Rich>(EMPTY_RICH);
+  const body = rich.text;
   const [files, setFiles] = useState<File[]>([]);
   const [saved, setSaved] = useState<AttachmentMeta[]>([]);
   const [forwardOf, setForwardOf] = useState<CorrespondenceDetail | null>(null);
@@ -68,7 +71,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
             setClassification(draft.classification);
             setDueDate(draft.due_date ?? '');
             setSubject(draft.content?.subject ?? '');
-            setBody(draft.content?.body ?? '');
+            setRich({ text: draft.content?.body ?? '', marks: draft.content?.marks ?? [] });
             setSaved(draft.content?.attachments ?? []);
           }
         }
@@ -110,6 +113,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
     dueDate: dueDate || null,
     subject: subject.trim(),
     body,
+    marks: rich.marks,
     attachments: saved,
     files,
   });
@@ -169,6 +173,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
           cc: extCc.map((r) => r.address),
           subject: subject.trim(),
           body,
+          marks: rich.marks,
           attachments: await Promise.all(
             [...savedFiles, ...files].map(async (f) => ({ name: f.name, mime: f.type || 'application/octet-stream', data: await fileToBase64(f) })),
           ),
@@ -362,14 +367,13 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
         </div>
       )}
 
-      <textarea
+      <RichEditor
         id="body"
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        maxLength={100_000}
+        value={rich}
+        onChange={setRich}
         placeholder="اكتب رسالتك هنا…"
-        aria-label="نص المراسلة"
-        className="min-h-[18rem] w-full flex-1 resize-none border-0 bg-transparent px-4 py-4 text-[15px] leading-7 outline-none placeholder:text-gray-400"
+        ariaLabel="نص المراسلة"
+        className="min-h-[18rem] flex-1 text-[15px] leading-7"
       />
 
       {forwardOf && (
@@ -379,7 +383,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
             {formatDate(forwardOf.sent_at)}
           </p>
           <p className="font-medium">{forwardOf.content?.subject}</p>
-          <p className="mt-1 whitespace-pre-wrap">{forwardOf.content?.body}</p>
+          <RichText className="mt-1" text={forwardOf.content?.body ?? ''} marks={forwardOf.content?.marks} />
           {(forwardOf.content?.attachments.length ?? 0) > 0 && (
             <p className="mt-2 text-xs text-gray-500">تُرسل {forwardOf.content?.attachments.length} مرفق مع الإحالة.</p>
           )}

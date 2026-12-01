@@ -539,6 +539,25 @@ async function main() {
     await option.click();
     await ahmed.page.fill('#subject', subject);
     await ahmed.page.fill('#body', body);
+    // التنسيق: تحديد أول كلمتين ثم «أحمر» و«عريض» — يصلان للمستلم ملوّنين.
+    const redWords = body.split(' ').slice(0, 2).join(' ');
+    const selectStart = (n) => ahmed.page.evaluate((len) => {
+      const root = document.getElementById('body');
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const node = walker.nextNode();
+      const r = document.createRange();
+      r.setStart(node, 0);
+      r.setEnd(node, len);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }, n);
+    await selectStart(redWords.length);
+    await ahmed.page.click('[data-fx-tool="red"]');
+    await selectStart(redWords.length);
+    await ahmed.page.click('[data-fx-tool="b"]');
+    const painted = await ahmed.page.locator('#body span[data-fx]').first().getAttribute('data-fx').catch(() => '');
+    check('المحرر: الكلام المحدد صار أحمر وعريضًا', /red/.test(painted ?? '') && (painted ?? '').split(' ').includes('b'), painted ?? '');
     await ahmed.page.getByRole('button', { name: 'إرسال', exact: true }).click();
     try {
       await ahmed.page.waitForURL(/\/mail\/sent\//, { timeout: 30000 });
@@ -574,6 +593,8 @@ async function main() {
     const bodyLoc = mohamed.page.locator(`text=${body.slice(0, 20)}`);
     await bodyLoc.first().waitFor({ timeout: 20000 }).catch(() => undefined);
     check('mohamed: النص ظاهر في التفاصيل', (await bodyLoc.count()) > 0);
+    const redShown = mohamed.page.locator('span.text-red-600.font-bold', { hasText: body.split(' ').slice(0, 2).join(' ') });
+    check('المستلم يرى الكلام المحدد أحمر عريضًا', await redShown.first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false));
     await mohamed.page.reload();
     await mohamed.page.locator(`text=${body.slice(0, 20)}`).first().waitFor({ timeout: 20000 }).catch(() => undefined);
     check('mohamed: المحتوى باقٍ بعد إعادة التحميل', (await mohamed.page.locator(`text=${body.slice(0, 20)}`).count()) > 0);
@@ -590,7 +611,7 @@ async function main() {
     const replyPeople = mohamed.page.locator('[data-testid="reply-recipients"] button[aria-label="إزالة"]');
     await replyPeople.first().waitFor({ timeout: 10000 }).catch(() => undefined);
     check('الرد: المستلمون معروضون ويمكن تعديلهم', (await replyPeople.count()) > 0);
-    await mohamed.page.fill('textarea[aria-label="نص الرد"]', 'تم الاستلام.');
+    await mohamed.page.fill('[aria-label="نص الرد"]', 'تم الاستلام.');
     await mohamed.page.getByRole('button', { name: 'إرسال الرد', exact: true }).click();
     const cards = mohamed.page.locator('[aria-label="رسائل المحادثة"] article');
     const replied = await mohamed.page
