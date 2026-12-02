@@ -46,6 +46,8 @@ class Notification(models.Model):
         ("reminder_note", "تذكير"),
         ("reminder_assigned", "تذكير جديد لك"),
         ("reminder_done", "أُنجزت مهمة"),
+        ("approval_watch_approved", "اعتُمد طلب أنت نسخة فيه"),
+        ("approval_watch_rejected", "رُفض طلب أنت نسخة فيه"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

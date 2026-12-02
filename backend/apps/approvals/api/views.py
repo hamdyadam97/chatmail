@@ -136,6 +136,8 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         # «يُرسل بعد الاعتماد إلى» (names: directory data), and the letter once sent.
         "deliver_to": _people(req.deliver_to),
         "deliver_cc": _people(req.deliver_cc),
+        # «نسخة للعلم»: follow the request, never decide.
+        "watchers": _people(req.watchers),
         "delivered_correspondence": (
             {"id": str(req.delivered_correspondence_id),
              "reference_number": req.delivered_correspondence.reference_number}
@@ -179,11 +181,17 @@ class ApprovalListCreateView(APIView):
                 .order_by("-created_at")[:200]
             )
         elif box == "received":
-            # Every request I am (or was) an approver of — to find it again after signing.
+            # Every request I am (or was) an approver of — to find it again after
+            # signing — or a CC reader of («نسخة للعلم»، المنفّذ).
+            from django.db.models import Q
+
             from apps.correspondence.services import can_read
 
+            mine = Q(steps__approvers__user=request.user) | Q(
+                correspondence__participants__user=request.user, correspondence__participants__kind="cc",
+            )
             items = [
-                r for r in ApprovalRequest.objects.filter(steps__approvers__user=request.user)
+                r for r in ApprovalRequest.objects.filter(mine)
                 .select_related("correspondence", "requested_by", "workflow").distinct().order_by("-created_at")[:200]
                 if can_read(request.user, r.correspondence)
             ]
@@ -761,6 +769,7 @@ class FileRequestView(APIView):
             filename=upload.name or "",
             deliver_to=id_list("deliver_to"),
             deliver_cc=id_list("deliver_cc"),
+            watchers=id_list("watchers"),
         )
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 

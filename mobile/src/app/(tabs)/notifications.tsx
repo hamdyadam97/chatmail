@@ -24,6 +24,8 @@ const ICONS: Record<string, IconName> = {
   approval_to_execute: 'cash-outline',
   approval_executed: 'checkmark-done',
   approval_not_executed: 'close-circle-outline',
+  approval_watch_approved: 'checkmark-circle-outline',
+  approval_watch_rejected: 'close-circle-outline',
   reminder_meeting: 'people-outline',
   reminder_task: 'clipboard-outline',
   reminder_task_overdue: 'alarm',

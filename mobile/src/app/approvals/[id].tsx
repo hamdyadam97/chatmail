@@ -158,6 +158,12 @@ export default function ApprovalScreen() {
           />
         )}
 
+        {(req.watchers?.length ?? 0) > 0 && (
+          <T style={{ fontSize: font.small, color: colors.textSoft, lineHeight: 22 }}>
+            نسخة للعلم: {req.watchers!.map((u) => u.full_name).join('، ')}
+          </T>
+        )}
+
         {(req.deliver_to?.length ?? 0) > 0 && (
           <Pressable
             disabled={!req.delivered_correspondence}

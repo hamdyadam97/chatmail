@@ -1309,9 +1309,12 @@ async function main() {
     await ahmed.page.selectOption('#req-type', { label: 'طلب عهدة' }).catch(() => undefined);
     await ahmed.page.fill('#req-title', 'لابتوب').catch(() => undefined);
     await ahmed.page.setInputFiles('#req-file', reqPdf).catch(() => undefined);
+    // «نسخة للعلم»: محمد يتابع الطلب من تقديمه.
+    await ahmed.page.fill('#req-watchers', 'محمد').catch(() => undefined);
+    await ahmed.page.locator('[data-testid="watchers-field"] [role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
     // «يُرسل بعد الاعتماد إلى»: سارة.
     await ahmed.page.fill('#deliver-to', 'سارة').catch(() => undefined);
-    await ahmed.page.locator('[role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.locator('[data-testid="deliver-after"] [role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
     await ahmed.page.getByRole('button', { name: 'تقديم الطلب' }).click({ timeout: 10000 }).catch(() => undefined);
     const execFiled = await ahmed.page.waitForURL(/\/approvals\/[0-9a-f-]{36}$/, { timeout: 20000 }).then(() => true).catch(() => false);
     const execReqId = ahmed.page.url().split('/').pop();
@@ -1319,6 +1322,14 @@ async function main() {
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     if (!deliverShown) console.log(`    لقطة: ${await shot(ahmed, 'deliver-info')}`);
     check('طلب جديد: «يُرسل بعد الاعتماد إلى» يُحفظ ويظهر في صفحة الطلب', deliverShown);
+    const watchShown = await ahmed.page.locator('[data-testid="watchers-info"]:has-text("محمد الشهري")').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    const watcherReads = await runPython(
+      'from apps.accounts.models import User; from apps.approvals.models import ApprovalRequest as R; ' +
+        'from apps.correspondence.services import can_read; ' +
+        `r = R.objects.get(id=${JSON.stringify(execReqId)}); m = User.objects.get(username="mohamed"); ` +
+        'assert r.watchers == [str(m.id)] and can_read(m, r.correspondence)',
+    ).then(() => true).catch(() => false);
+    check('«نسخة للعلم»: يظهر في الطلب، والمنسوخ يفتحه من تقديمه', watchShown && watcherReads, `shown=${watchShown} reads=${watcherReads}`);
     await archivist.page.goto(`${UI}/approvals`);
     const execChip = await archivist.page.locator(`a[href$="${execReqId}"] [data-testid="awaiting-manager-chip"]`)
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -1340,6 +1351,11 @@ async function main() {
         'assert r.status == "rejected" and [s.status for s in r.steps.order_by("step_order")] == ["skipped", "rejected"]',
     ).then(() => true).catch(() => false);
     if (!(execChip && earlyBox && execDone && execDb)) console.log(`    لقطة: ${await shot(archivist, 'exec-direct')}`);
+    const watchNotified = await runPython(
+      'from apps.notifications.models import Notification as N; ' +
+        `assert N.objects.filter(kind="approval_watch_rejected", user__username="mohamed", ref_id=${JSON.stringify(execReqId)}).exists()`,
+    ).then(() => true).catch(() => false);
+    check('«نسخة للعلم»: يُبلَّغ بالنتيجة (رُفض)', watchNotified);
     check('المدير التنفيذي: يرى الطلب فورًا «بانتظار المدير المباشر» ويرفضه مباشرة (تُتخطى خطوة المدير)',
       execFiled && execChip && earlyBox && execDone && execDb, `filed=${execFiled} chip=${execChip} box=${earlyBox} done=${execDone} db=${execDb}`);
 

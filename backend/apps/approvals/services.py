@@ -771,8 +771,35 @@ def clean_delivery(requester, to_ids, cc_ids) -> tuple[list[str], list[str]]:
     return to, cc
 
 
+def clean_watchers(requester, ids, approvers) -> list[str]:
+    """«نسخة للعلم»: active employees, not the requester, not an approver (they read it anyway)."""
+    import uuid as _uuid
+
+    out = []
+    for v in ids or []:
+        try:
+            u = str(_uuid.UUID(str(v)))
+        except ValueError:
+            raise ValidationError({"watchers": "موظف غير صالح."})
+        if u not in out and u != str(requester.id) and u not in approvers:
+            out.append(u)
+    if len(out) > MAX_DELIVER:
+        raise ValidationError({"watchers": f"حتى {MAX_DELIVER} موظفًا."})
+    active = {str(u) for u in User.objects.filter(id__in=out, is_active=True).values_list("id", flat=True)}
+    if active != set(out):
+        raise ValidationError({"watchers": "موظف غير موجود أو مؤرشف."})
+    return out
+
+
+def notify_watchers(req, kind, actor=None) -> None:
+    """The final outcome reaches «نسخة للعلم» (fixed titles, no content)."""
+    ids = [w for w in req.watchers or [] if w != str(req.requested_by_id)]
+    if ids:
+        notify(ids, kind, ref_type="approval_request", ref_id=req.id, actor=actor)
+
+
 def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, filename: str,
-                 deliver_to=None, deliver_cc=None) -> ApprovalRequest:
+                 deliver_to=None, deliver_cc=None, watchers=None) -> ApprovalRequest:
     """«طلب جديد»: the document goes as a correspondence to every approver of
     the request type (so they can read it), then the approval runs on it."""
     import uuid as _uuid
@@ -801,13 +828,14 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
     if not approvers:
         raise ValidationError({"workflow_id": "أنت المعتمد الوحيد لهذا النوع — لا يعتمد أحد طلبه بنفسه."})
     deliver_to, deliver_cc = clean_delivery(requester, deliver_to, deliver_cc)
+    watchers = clean_watchers(requester, watchers, approvers)
 
     pdf = signing.to_pdf(data)
     base_name = (filename or "طلب").rsplit(".", 1)[0][:150]
     stored = store_blob(requester, pdf, name=f"{base_name}.pdf", mime="application/pdf")
     with transaction.atomic():
         result = create_correspondence(
-            requester=requester, to_ids=approvers, cc_ids=[], bcc_ids=[], priority="normal",
+            requester=requester, to_ids=approvers, cc_ids=watchers, bcc_ids=[], priority="normal",
             classification="normal", due_date=None, membership_id=membership.id, client_ref=_uuid.uuid4(),
             subject=f"{workflow.name}: {title}", body=note or "", attachment_ids=[str(stored.id)], send=True,
         )
@@ -815,8 +843,8 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
         req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id)
         req.source_file = stored
         req.page_count = signing.page_count(pdf)
-        req.deliver_to, req.deliver_cc = deliver_to, deliver_cc
-        req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc"])
+        req.deliver_to, req.deliver_cc, req.watchers = deliver_to, deliver_cc, watchers
+        req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc", "watchers"])
     return req
 
 
@@ -831,6 +859,8 @@ def _advance(req, step, decision) -> None:
         req.save(update_fields=["status", "decided_at"])
         kind = "approval_rejected" if decision.decision == "rejected" else "approval_returned"
         notify([req.requested_by_id], kind, ref_type="approval_request", ref_id=req.id, actor=decision.approver)
+        if decision.decision == "rejected":
+            notify_watchers(req, "approval_watch_rejected", decision.approver)
         return
     approved_slots = step.decisions.filter(decision="approved", round=req.round).count()
     if step.step_type == "all" and approved_slots < step.approvers.count():
@@ -853,6 +883,7 @@ def _advance(req, step, decision) -> None:
     req.decided_at = now
     req.save(update_fields=["status", "decided_at"])
     notify([req.requested_by_id], "approval_approved", ref_type="approval_request", ref_id=req.id, actor=decision.approver)
+    notify_watchers(req, "approval_watch_approved", decision.approver)
     deliver(req, decision)
     hand_to_executor(req, decision.approver)
 

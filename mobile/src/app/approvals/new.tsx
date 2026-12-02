@@ -28,6 +28,7 @@ export default function NewRequestScreen() {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<Picked | null>(null);
   const [deliverTo, setDeliverTo] = useState<DirectoryUser[]>([]);
+  const [watchers, setWatchers] = useState<DirectoryUser[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +71,7 @@ export default function NewRequestScreen() {
     setBusy(true);
     setError(null);
     try {
-      const req = await fileRequest({ workflowId: typeId, title: title.trim(), note: note.trim(), file, deliverTo: deliverTo.map((u) => String(u.id)) });
+      const req = await fileRequest({ workflowId: typeId, title: title.trim(), note: note.trim(), file, deliverTo: deliverTo.map((u) => String(u.id)), watchers: watchers.map((u) => String(u.id)) });
       success();
       router.replace(`/approvals/${req.id}`);
     } catch (err) {
@@ -140,6 +141,12 @@ export default function NewRequestScreen() {
             <Source icon="document-outline" label="ملف PDF" onPress={pdf} />
           </View>
         )}
+
+        <T style={styles.label}>نسخة للعلم (اختياري)</T>
+        <T style={{ fontSize: font.tiny + 1, color: colors.textMuted, lineHeight: 19 }}>
+          يصلهم الطلب من الآن ويتابعون أين وصل، ويُبلَّغون بالنتيجة. لا يعتمدون ولا يرفضون.
+        </T>
+        <PeoplePicker value={watchers} onChange={setWatchers} />
 
         <T style={styles.label}>يُرسل بعد الاعتماد إلى (اختياري)</T>
         <T style={{ fontSize: font.tiny + 1, color: colors.textMuted, lineHeight: 19 }}>

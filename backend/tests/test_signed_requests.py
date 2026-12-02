@@ -430,6 +430,43 @@ def test_requester_removes_an_approver_who_then_no_longer_sees_it(api_client, us
     assert api_client.get(f"{API}?box=pending_mine", **h["sr_exec"]).json()[0]["id"] == req["id"]
 
 
+def test_requester_copies_people_for_information(api_client, user_factory, org):
+    """«نسخة للعلم» (user decision 2026-12-02): people the requester chooses
+    follow the request from filing — read it and its file, see where it is,
+    hear the final outcome — and never decide."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.notifications.models import Notification
+
+    h = org["h"]
+    watcher = make_employee(user_factory, "sr_watch", org["emp"].memberships.first().branch)
+    h["sr_watch"] = auth(api_client, "sr_watch")
+    post = lambda watchers: api_client.post(f"{API}file-request/", {  # noqa: E731
+        "workflow_id": org["wf"]["id"], "title": "صرف", "watchers": watchers,
+        "file": SimpleUploadedFile("a.jpg", _scan(), content_type="image/jpeg")}, format="multipart", **h["sr_emp"])
+    assert post(["not-a-uuid"]).status_code == 400
+    # an approver in the list is dropped (they read it anyway); so is the requester
+    r = post([str(watcher.id), str(org["bm"].id), str(org["emp"].id)])
+    assert r.status_code == 201, r.content
+    req = r.json()
+    assert [w["id"] for w in req["watchers"]] == [str(watcher.id)]
+    # they read it (request, correspondence, file) and find it in «وصلتني»
+    seen = api_client.get(f"{API}{req['id']}/", **h["sr_watch"])
+    assert seen.status_code == 200 and seen.json()["my_slot"] is None
+    assert _download(api_client, h["sr_watch"], req["source_file"]["id"]).status_code == 200
+    assert req["id"] in [x["id"] for x in api_client.get(f"{API}?box=received", **h["sr_watch"]).json()]
+    assert api_client.get(f"{API}?box=pending_mine", **h["sr_watch"]).json() == []
+    # they never decide
+    assert api_client.post(f"{API}{req['id']}/decide/", {"decision": "rejected"}, format="json",
+                           **h["sr_watch"]).status_code in (400, 403)
+    # the outcome reaches them with a fixed title
+    assert api_client.post(f"{API}{req['id']}/decide/", {"decision": "rejected", "note": "لا"}, format="json",
+                           **h["sr_bm"]).status_code == 201
+    assert Notification.objects.filter(user=watcher, kind="approval_watch_rejected", ref_id=req["id"]).exists()
+    # an outsider still cannot read it
+    assert api_client.get(f"{API}{req['id']}/", **h["sr_out"]).status_code == 403
+
+
 def test_cancelled_request_stays_listed_for_its_approvers_only(api_client, org):
     h = org["h"]
     rid = _file(api_client, org).json()["id"]

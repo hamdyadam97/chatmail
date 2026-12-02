@@ -119,6 +119,9 @@ class ApprovalRequest(models.Model):
     # these people from the final approver, the requester in CC.
     deliver_to = models.JSONField(default=list, blank=True)
     deliver_cc = models.JSONField(default=list, blank=True)
+    # «نسخة للعلم» (chosen by the requester when filing): CC readers of the
+    # request correspondence from the start — they follow it, never decide.
+    watchers = models.JSONField(default=list, blank=True)
     delivered_correspondence = models.ForeignKey(
         "correspondence.Correspondence", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

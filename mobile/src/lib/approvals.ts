@@ -42,6 +42,8 @@ export interface ApprovalRequest {
   can_withdraw?: boolean;
   deliver_to?: UserRef[];
   deliver_cc?: UserRef[];
+  /** «نسخة للعلم»: يتابعون الطلب ولا يقررون. */
+  watchers?: UserRef[];
   delivered_correspondence?: { id: string; reference_number: string | null } | null;
   /** المنفّذ بعد الاعتماد: approved = بانتظار التنفيذ، completed = منفَّذ. */
   executor?: UserRef | null;
@@ -159,6 +161,7 @@ export async function fileRequest(input: {
   note: string;
   file: { uri: string; name: string; mime: string };
   deliverTo?: string[];
+  watchers?: string[];
 }): Promise<ApprovalRequest> {
   const send = async () => {
     const form = new FormData();
@@ -166,6 +169,7 @@ export async function fileRequest(input: {
     form.append('title', input.title);
     form.append('note', input.note);
     for (const id of input.deliverTo ?? []) form.append('deliver_to', id);
+    for (const id of input.watchers ?? []) form.append('watchers', id);
     // React Native: {uri, name, type} يرفع الملف من مساره المحلي.
     form.append('file', { uri: input.file.uri, name: input.file.name, type: input.file.mime } as unknown as Blob);
     return fetch(`${API_BASE}/approvals/file-request/`, { method: 'POST', headers: await authHeaders(), body: form });

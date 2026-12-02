@@ -466,9 +466,10 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
   const [file, setFile] = useState<File | null>(null);
   const [deliverTo, setDeliverTo] = useState<string[]>([]);
   const [deliverCc, setDeliverCc] = useState<string[]>([]);
+  const [watchers, setWatchers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const submit = useMutation({
-    mutationFn: () => approvalsApi.fileRequest({ workflow_id: typeId, title, note, file: file!, deliver_to: deliverTo, deliver_cc: deliverCc }),
+    mutationFn: () => approvalsApi.fileRequest({ workflow_id: typeId, title, note, file: file!, deliver_to: deliverTo, deliver_cc: deliverCc, watchers }),
     onSuccess: (r) => onDone(r.id),
     onError: (err) => setError(toUserMessage(err, 'تعذر تقديم الطلب')),
   });
@@ -508,6 +509,13 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
         />
+      </div>
+      <div className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3" data-testid="watchers-field">
+        <p className="text-sm font-medium text-gray-800">نسخة للعلم (اختياري)</p>
+        <p className="text-xs text-gray-500">
+          يصلهم الطلب من الآن ويتابعون أين وصل، ويُبلَّغون بالنتيجة. لا يعتمدون ولا يرفضون.
+        </p>
+        <RecipientPicker id="req-watchers" label="نسخة" value={watchers} onChange={setWatchers} />
       </div>
       <div className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3" data-testid="deliver-after">
         <p className="text-sm font-medium text-gray-800">يُرسل بعد الاعتماد إلى (اختياري)</p>
@@ -767,6 +775,11 @@ function ApprovalDetail({ id }: { id: string }) {
           onRemove={isRequester ? (uid, name) => setRemovingUser({ id: uid, name }) : undefined}
           removing={removeApprover.isPending ? removeApprover.variables : null}
         />
+        {(request.watchers?.length ?? 0) > 0 && (
+          <p className="text-sm text-gray-600" data-testid="watchers-info">
+            نسخة للعلم: {request.watchers!.map((u) => u.full_name).join('، ')}
+          </p>
+        )}
         {(request.deliver_to?.length ?? 0) > 0 && (
           <div className="rounded-lg border border-sky-100 bg-sky-50/60 p-3 text-sm" data-testid="deliver-info">
             {request.delivered_correspondence ? (

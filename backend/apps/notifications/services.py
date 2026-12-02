@@ -47,6 +47,8 @@ TITLES = {
     "reminder_note": "تذكير",
     "reminder_assigned": "أُضيف لك تذكير جديد",
     "reminder_done": "أنجز أحد المكلّفين مهمة حددتها",
+    "approval_watch_approved": "اعتُمد طلب أنت نسخة فيه للعلم",
+    "approval_watch_rejected": "رُفض طلب أنت نسخة فيه للعلم",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

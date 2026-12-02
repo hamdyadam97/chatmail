@@ -27,6 +27,8 @@ const INVALIDATES: Record<string, string[][]> = {
   approval_to_execute: [['approvals']],
   approval_executed: [['approvals']],
   approval_not_executed: [['approvals']],
+  approval_watch_approved: [['approvals']],
+  approval_watch_rejected: [['approvals']],
   reminder_meeting: [['reminders']],
   reminder_task: [['reminders']],
   reminder_task_overdue: [['reminders']],

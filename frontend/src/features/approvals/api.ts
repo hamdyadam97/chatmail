@@ -122,6 +122,8 @@ export interface ApprovalRequest {
   /** «يُرسل بعد الاعتماد إلى»: يصلهم الخطاب المعتمد من آخر معتمد، ومقدّمه نسخة. */
   deliver_to?: UserRef[];
   deliver_cc?: UserRef[];
+  /** «نسخة للعلم»: يتابعون الطلب من تقديمه ولا يقررون. */
+  watchers?: UserRef[];
   delivered_correspondence?: { id: string; reference_number: string | null } | null;
   /** المنفّذ بعد الاعتماد (من نوع الطلب): approved = بانتظار التنفيذ، completed = منفَّذ. */
   executor?: UserRef | null;
@@ -251,13 +253,14 @@ export const approvalsApi = {
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */
   requestTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/request-types/'),
-  fileRequest: (body: { workflow_id: string; title: string; note: string; file: File; deliver_to?: string[]; deliver_cc?: string[] }) => {
+  fileRequest: (body: { workflow_id: string; title: string; note: string; file: File; deliver_to?: string[]; deliver_cc?: string[]; watchers?: string[] }) => {
     const form = new FormData();
     form.append('workflow_id', body.workflow_id);
     form.append('title', body.title);
     form.append('note', body.note);
     for (const id of body.deliver_to ?? []) form.append('deliver_to', id);
     for (const id of body.deliver_cc ?? []) form.append('deliver_cc', id);
+    for (const id of body.watchers ?? []) form.append('watchers', id);
     form.append('file', body.file, body.file.name);
     return rawFetch('/approvals/file-request/', { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
