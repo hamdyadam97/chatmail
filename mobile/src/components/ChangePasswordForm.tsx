@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 
 import { Button, ErrorBox, Field, Header, T, success } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -24,6 +24,16 @@ export function ChangePasswordForm({ back, forced }: { back?: boolean; forced?: 
       await api('/auth/password/change/', { method: 'POST', body: { old_password: oldPassword, new_password: next } });
       success();
       setDone(true);
+      if (forced) {
+        // يؤكد قبل فتح التطبيق أن الجديدة هي كلمة الدخول من الآن (موظفون كانوا يعودون للمؤقتة).
+        Alert.alert(
+          'تم تغيير كلمة المرور',
+          'من الآن ادخل دائمًا بكلمة المرور الجديدة التي اخترتها.\nكلمة المرور المؤقتة لم تعد تعمل.',
+          [{ text: 'فهمت، متابعة', onPress: () => void reloadUser() }],
+          { cancelable: false },
+        );
+        return;
+      }
       await reloadUser();
       if (back) router.back();
     } catch (err) {
@@ -38,9 +48,14 @@ export function ChangePasswordForm({ back, forced }: { back?: boolean; forced?: 
       <Header title="تغيير كلمة المرور" back={back} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }} keyboardShouldPersistTaps="handled">
         {forced && (
-          <T style={{ color: colors.textSoft, fontSize: font.small, lineHeight: 22 }}>
-            دخلت بكلمة مرور مؤقتة. اختر كلمة مرور جديدة خاصة بك للمتابعة.
-          </T>
+          <View style={{ backgroundColor: colors.goldSoft, borderRadius: 12, padding: 12, gap: 4 }}>
+            <T style={{ color: colors.text, fontSize: font.small, lineHeight: 22 }}>
+              دخلت بكلمة مرور مؤقتة. اختر كلمة مرور جديدة خاصة بك للمتابعة.
+            </T>
+            <T style={{ color: colors.goldText, fontSize: font.small, lineHeight: 22, fontWeight: '700' }}>
+              انتبه: الكلمة الجديدة هي التي ستدخل بها دائمًا من الآن، والمؤقتة لن تعمل بعد ذلك.
+            </T>
+          </View>
         )}
         <Field icon="lock-open-outline" placeholder="كلمة المرور الحالية" secure value={oldPassword} onChangeText={setOld} />
         <Field icon="lock-closed-outline" placeholder="كلمة المرور الجديدة" secure value={next} onChangeText={setNext} />

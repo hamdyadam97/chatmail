@@ -317,8 +317,12 @@ function NameEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: ()
   );
 }
 
-function EmployeeDetail({ user, onClose, onChanged }: { user: ManagedUser; onClose: () => void; onChanged: () => void }) {
+function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUser; onClose: () => void; onChanged: () => void }) {
   const queryClient = useQueryClient();
+  // بعد الأرشفة يخرج الموظف من قائمة «النشطين» فلا تصل نسخته المحدّثة من القائمة؛
+  // نحفظ حالته هنا حتى تُظهر النافذة «مؤرشف» وزر «إرجاع من الأرشيف» فورًا.
+  const [state, setState] = useState<Pick<ManagedUser, 'is_active' | 'deactivated_at'> | null>(null);
+  const user: ManagedUser = state ? { ...listed, ...state } : listed;
   const { data: memberships } = useQuery({ queryKey: ['admin', 'memberships', user.id], queryFn: () => adminApi.memberships(user.id) });
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [temp, setTemp] = useState<string | null>(null);
@@ -347,9 +351,11 @@ function EmployeeDetail({ user, onClose, onChanged }: { user: ManagedUser; onClo
         }
         case 'activate':
           await adminApi.setActive(user.id, true);
+          setState({ is_active: true, deactivated_at: null });
           return setMessage({ tone: 'ok', text: 'أُرجع الموظف من الأرشيف — يدخل ويستقبل من جديد.' });
         case 'deactivate':
           await adminApi.setActive(user.id, false, reason);
+          setState({ is_active: false, deactivated_at: new Date().toISOString() });
           setMode('none');
           return setMessage({ tone: 'ok', text: 'أُرشف الموظف: لا يدخل ولا يُراسَل، ورسائله السابقة باقية.' });
         case 'delete': {
@@ -541,7 +547,7 @@ function EmployeeDetail({ user, onClose, onChanged }: { user: ManagedUser; onClo
               «المؤرشفون» وتستطيع إرجاعه.
             </p>
             <div className="flex justify-end">
-              <Button size="sm" variant="danger" onClick={() => action.mutate('deactivate')}>
+              <Button size="sm" variant="danger" loading={action.isPending && action.variables === 'deactivate'} onClick={() => action.mutate('deactivate')}>
                 <ShieldOff className="h-4 w-4" />
                 تأكيد الأرشفة
               </Button>

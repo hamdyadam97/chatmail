@@ -427,6 +427,10 @@ async function main() {
     await admin.page.getByRole('button', { name: 'أرشفة الموظف' }).click({ timeout: 10000 }).catch(() => undefined);
     await admin.page.getByRole('button', { name: 'تأكيد الأرشفة' }).click({ timeout: 10000 }).catch(() => undefined);
     const archivedMsg = await admin.page.locator('text=أُرشف الموظف').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    // النافذة نفسها تتحدث فورًا: «مؤرشف» وزر الإرجاع بدل «أرشفة الموظف» (كانت تبقى «نشط»).
+    const dialogUpdated = await admin.page.getByRole('button', { name: 'إرجاع من الأرشيف' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false)
+      && !(await admin.page.getByRole('button', { name: 'أرشفة الموظف' }).isVisible().catch(() => false));
+    check('الموظفون: بعد الأرشفة تعرض النافذة «مؤرشف» وزر الإرجاع فورًا', dialogUpdated);
     await closeDialog();
     await admin.page.locator('select[aria-label="الحالة"]').selectOption('inactive').catch(() => undefined);
     // The previous list stays on screen while the filtered one loads: wait for the archived row itself.
@@ -1145,6 +1149,26 @@ async function main() {
         'assert u.check_password("Riyadh#Branch2026") and u.optional_email == "khaled@example.com"',
     ).then(() => true).catch(() => false);
     check('حسابي: حفظ البريد وتغيير كلمة المرور من الصفحة', emailSaved && pwChanged && newWorks, `email=${emailSaved} pw=${pwChanged} db=${newWorks}`);
+
+    // أول دخول بكلمة مؤقتة: الشاشة تقول إن الجديدة هي كلمة الدخول من الآن، وتؤكد بعد الحفظ،
+    // ولا يُطلب من الخادم شيء خلفها (الخادم يرفضه — أي 403 يظهر خطأ في الكونسول).
+    await runPython(
+      'from apps.accounts.models import User; u = User(username="temp.first", full_name="موظف جديد", must_change_password=True); ' +
+        'u.set_password("Temp#Pass4821"); u.save()',
+    );
+    const fresh = await newDevice(browser, 'temp.first', 'Temp#Pass4821');
+    const warned = await fresh.page.locator('text=ستدخل بها دائمًا').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await fresh.page.fill('#old-password', 'Temp#Pass4821').catch(() => undefined);
+    await fresh.page.fill('#new-password', 'Lamp#Noor7319').catch(() => undefined);
+    await fresh.page.fill('#confirm-password', 'Lamp#Noor7319').catch(() => undefined);
+    await fresh.page.getByRole('button', { name: 'حفظ كلمة المرور الجديدة' }).click({ timeout: 10000 }).catch(() => undefined);
+    const confirmed = await fresh.page.locator('[data-testid="password-changed"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    await fresh.page.getByRole('button', { name: 'فهمت، متابعة' }).click({ timeout: 10000 }).catch(() => undefined);
+    const shellOpen = await fresh.page.locator('nav[aria-label="الأقسام"]').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    check('أول دخول: تحذير «ستدخل بها دائمًا» ثم تأكيد التغيير ثم يفتح النظام بلا أخطاء',
+      warned && confirmed && shellOpen && fresh.page.errors.length === 0,
+      `warn=${warned} confirm=${confirmed} shell=${shellOpen} errors=${fresh.page.errors.join(' | ')}`);
+    await fresh.context.close();
 
     section('8ج) طلب بتوقيع (صرف)');
     // المسؤول يعرّف النوع: مدير الفرع ثم مدير النظام.

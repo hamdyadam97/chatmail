@@ -1,9 +1,27 @@
 """DRF authentication: Bearer JWT access tokens."""
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from .models import User
 from .tokens import TokenError, decode_access_token
+
+# An account still on its temporary password (must_change_password) reaches
+# only these until it picks its own (user decision 2026-12-03) — the clients
+# already lock the screen; the server now refuses the rest too.
+PASSWORD_CHANGE_ALLOWED_PREFIXES = (
+    "/api/v1/auth/",  # password change, logout, refresh, support, app version
+    "/api/v1/notifications/push/",  # device push (un)registration — no content
+)
+PASSWORD_CHANGE_ALLOWED_EXACT = ("/api/v1/users/me/",)
+
+
+def password_change_allows(path: str) -> bool:
+    return path in PASSWORD_CHANGE_ALLOWED_EXACT or path.startswith(PASSWORD_CHANGE_ALLOWED_PREFIXES)
+
+
+class PasswordChangeRequired(PermissionDenied):
+    default_detail = "غيّر كلمة المرور المؤقتة أولًا."
+    default_code = "password_change_required"
 
 
 class JWTAuthentication(BaseAuthentication):
@@ -30,4 +48,6 @@ class JWTAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Unknown user.")
         if not user.is_active:
             raise AuthenticationFailed("User account is inactive.")
+        if user.must_change_password and not password_change_allows(request.path):
+            raise PasswordChangeRequired()
         return (user, payload)

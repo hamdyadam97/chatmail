@@ -18,7 +18,8 @@ interface AuthContextValue {
   verifyMfa: (mfaToken: string, otp: string) => Promise<LoginResult>;
   submitLoginCode: (approvalToken: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
-  changeOwnPassword: (oldPassword: string, newPassword: string) => Promise<void>;
+  changeOwnPassword: (oldPassword: string, newPassword: string, opts?: { keepForcedScreen?: boolean }) => Promise<void>;
+  finishPasswordChange: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -89,14 +90,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const changeOwnPassword = useCallback(async (oldPassword: string, newPassword: string) => {
-    await authApi.changePassword(oldPassword, newPassword);
+  const finishPasswordChange = useCallback(() => {
     setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
   }, []);
 
+  /** `keepForcedScreen`: the forced screen stays up to confirm the change
+   *  (the user then closes it with finishPasswordChange). */
+  const changeOwnPassword = useCallback(
+    async (oldPassword: string, newPassword: string, opts?: { keepForcedScreen?: boolean }) => {
+      await authApi.changePassword(oldPassword, newPassword);
+      if (!opts?.keepForcedScreen) finishPasswordChange();
+    },
+    [finishPasswordChange],
+  );
+
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, verifyMfa, submitLoginCode, logout, changeOwnPassword }),
-    [status, user, login, verifyMfa, submitLoginCode, logout, changeOwnPassword],
+    () => ({ status, user, login, verifyMfa, submitLoginCode, logout, changeOwnPassword, finishPasswordChange }),
+    [status, user, login, verifyMfa, submitLoginCode, logout, changeOwnPassword, finishPasswordChange],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

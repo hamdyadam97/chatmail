@@ -93,6 +93,15 @@ export function AppShell() {
     navigate('/login', { replace: true });
   };
 
+  // على كلمة مرور مؤقتة: لا يُركَّب شيء من النظام خلف شاشة التغيير (الخادم يرفضه أصلًا).
+  if (user?.must_change_password) {
+    return (
+      <div className="h-[100dvh] bg-gray-50">
+        <MustChangePasswordModal onLogout={handleLogout} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-gray-50">
       {/* شريط الأقسام — يمين الشاشة في RTL (الشاشات الكبيرة) */}
@@ -184,7 +193,6 @@ export function AppShell() {
         <MobileTabs pathname={pathname} />
       </div>
 
-      {user?.must_change_password && <MustChangePasswordModal />}
     </div>
   );
 }

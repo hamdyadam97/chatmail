@@ -78,6 +78,31 @@ def test_password_change_requires_old_password(api_client, user_factory):
     assert response.status_code == 400
 
 
+def test_temporary_password_reaches_only_the_change(api_client, user_factory):
+    """On a temporary password the server refuses everything but the change
+    (and login plumbing) — not only the clients' locked screen."""
+    from apps.accounts.models import User
+
+    user = user_factory("tempuser")
+    User.objects.filter(id=user.id).update(must_change_password=True)
+    access = _login_access(api_client, "tempuser")
+    headers = auth_headers(access)
+
+    assert api_client.get("/api/v1/users/me/", **headers).status_code == 200
+    blocked = api_client.get("/api/v1/notifications/", **headers)
+    assert blocked.status_code == 403
+    assert "كلمة المرور" in str(blocked.json())
+    assert api_client.get("/api/v1/users/", **headers).status_code == 403
+
+    changed = api_client.post(
+        CHANGE_URL, {"old_password": DEFAULT_PASSWORD, "new_password": "FinePassw0rd!7"}, format="json", **headers
+    )
+    assert changed.status_code == 200
+    user.refresh_from_db()
+    assert user.must_change_password is False
+    assert api_client.get("/api/v1/notifications/", **headers).status_code == 200
+
+
 def test_changed_password_is_argon2id(api_client, user_factory):
     user = user_factory("hasher")
     access = _login_access(api_client, "hasher")
