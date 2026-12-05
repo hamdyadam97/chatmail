@@ -138,6 +138,7 @@ def purge(user: User) -> dict:
         user.username = f"deleted.{user.id.hex[:12]}"
         user.first_name, user.last_name = PURGED_FIRST, PURGED_LAST
         user.full_name = f"{PURGED_FIRST} {PURGED_LAST}"
+        user.honorific, user.position = None, None
         user.phone, user.optional_email, user.notify_email = "", None, ""
         user.set_unusable_password()
         user.is_active, user.must_change_password = False, False

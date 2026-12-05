@@ -10,7 +10,8 @@ import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
 
-const unit = (u: DirectoryUser) => u.primary_membership?.branch || u.primary_membership?.institute || '';
+const unit = (u: DirectoryUser) =>
+  [u.position, u.primary_membership?.branch || u.primary_membership?.institute].filter(Boolean).join(' · ');
 
 let cache: DirectoryUser[] | null = null;
 

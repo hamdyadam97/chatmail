@@ -165,7 +165,7 @@ def send(approval: LoginApproval, to: str, request) -> None:
         return
     user = approval.user
     code = code_of(approval)
-    name = user.full_name or user.username
+    name = user.shown_name
     with transaction.atomic():
         if to == "self":
             if not self_destinations(user)["sessions"]:

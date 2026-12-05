@@ -318,7 +318,7 @@ def create_correspondence(
         source = correspondence_content(forward_source) or {}
         forwarded = {
             "reference_number": forward_source.reference_number,
-            "sender_name": forward_source.sender.full_name,
+            "sender_name": forward_source.sender.shown_name,
             "sent_at": forward_source.sent_at.isoformat() if forward_source.sent_at else None,
             "subject": source.get("subject", ""),
             "body": source.get("body", ""),

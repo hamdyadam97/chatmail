@@ -1,12 +1,14 @@
-/** مكان الموظف بجوار اسمه: الفرع، وإلا المعهد. */
+/** بجوار اسمه: «المنصب · الفرع» — المنصب إن وُجد، ثم الفرع وإلا المعهد. */
 export function unitLabel(u: {
+  position?: string | null;
   branch?: string | null;
   institute?: string | null;
   primary_membership?: { branch?: string | null; institute?: string | null } | null;
 } | null | undefined): string {
   if (!u) return '';
   const m = u.primary_membership;
-  return u.branch ?? m?.branch ?? u.institute ?? m?.institute ?? '';
+  const place = u.branch ?? m?.branch ?? u.institute ?? m?.institute ?? '';
+  return [u.position, place].filter(Boolean).join(' · ');
 }
 
 /** «الاسم الكامل — الفرع» للنص المسطّح. */

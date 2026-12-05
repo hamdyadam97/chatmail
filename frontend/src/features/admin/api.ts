@@ -48,12 +48,36 @@ function managedQuery(params: ManagedFilters): URLSearchParams {
   return s;
 }
 
+export interface TitleRef {
+  id: string;
+  name: string;
+}
+
+/** «honorifics» = الألقاب قبل الاسم، «positions» = المناصب بعده. */
+export type TitleKind = 'honorifics' | 'positions';
+
+export interface TitleItem extends TitleRef {
+  sort_order: number;
+  /** كم موظفًا يحمله. */
+  people: number;
+}
+
+export interface TitleList {
+  items: TitleItem[];
+  can_edit: boolean;
+}
+
 export interface ManagedUser {
   id: string;
   username: string;
   first_name: string;
   last_name: string;
+  /** الاسم المجرد (للتعديل والفرز). */
   full_name: string;
+  /** ما يراه الناس: اللقب + الاسم. */
+  display_name?: string;
+  honorific?: TitleRef | null;
+  position?: TitleRef | null;
   phone: string;
   optional_email: string | null;
   /** إيميل التنبيهات الخارجي (فارغ = لا إيميلات). */
@@ -152,6 +176,18 @@ export const adminApi = {
   /** الاسم الذي يراه الجميع = الاسم الأول + اسم العائلة. */
   rename: (id: string, firstName: string, lastName: string) =>
     apiFetch<unknown>(`/users/${id}/`, { method: 'PATCH', body: { first_name: firstName, last_name: lastName } }),
+  /** اللقب والمنصب من قائمتي المدير (null = بلا). */
+  setTitles: (id: string, body: { honorific_id?: string | null; position_id?: string | null }) =>
+    apiFetch<unknown>(`/users/${id}/`, { method: 'PATCH', body }),
+  titles: (kind: TitleKind) => apiFetch<TitleList>(`/users/titles/${kind}/`),
+  addTitle: (kind: TitleKind, name: string) =>
+    apiFetch<TitleList>(`/users/titles/${kind}/`, { method: 'POST', body: { name } }),
+  renameTitle: (kind: TitleKind, id: string, name: string) =>
+    apiFetch<TitleList>(`/users/titles/${kind}/${id}/`, { method: 'PATCH', body: { name } }),
+  reorderTitles: (kind: TitleKind, ids: string[]) =>
+    apiFetch<TitleList>(`/users/titles/${kind}/`, { method: 'PUT', body: { ids } }),
+  deleteTitle: (kind: TitleKind, id: string) =>
+    apiFetch<TitleList>(`/users/titles/${kind}/${id}/`, { method: 'DELETE' }),
   setNotifyEmail: (id: string, address: string) =>
     apiFetch<unknown>(`/users/${id}/`, { method: 'PATCH', body: { notify_email: address } }),
   setActive: (id: string, isActive: boolean, reason = '') =>

@@ -38,7 +38,7 @@ def item_to_dict(c: Correspondence, *, with_content: bool) -> dict:
         "correspondence_id": str(c.id),
         "reference_number": c.reference_number,
         "sent_at": c.sent_at.isoformat() if c.sent_at else None,
-        "sender": c.sender.full_name or c.sender.username,
+        "sender": c.sender.shown_name,
         "institute": membership.institute.name if membership and membership.institute_id else None,
         "priority": c.priority,
         "reply_to_id": str(c.reply_to_id) if c.reply_to_id else None,

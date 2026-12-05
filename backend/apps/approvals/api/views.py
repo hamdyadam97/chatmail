@@ -37,7 +37,7 @@ class DecisionThrottle(SimpleRateThrottle):
 
 
 def _user_ref(user) -> dict:
-    return {"id": str(user.id), "full_name": user.full_name, "username": user.username}
+    return {"id": str(user.id), "full_name": user.shown_name, "username": user.username}
 
 
 def _decision_dict(d) -> dict:
@@ -607,8 +607,8 @@ def _named(selector: dict) -> dict:
         return selector
     from apps.accounts.models import User
 
-    u = User.objects.filter(id=selector["user"]).only("full_name", "username").first()
-    return {**selector, "name": (u.full_name or u.username) if u else "موظف غير موجود"}
+    u = User.objects.filter(id=selector["user"]).only("display_name", "full_name", "username").first()
+    return {**selector, "name": u.shown_name if u else "موظف غير موجود"}
 
 
 def _workflow_dict(w) -> dict:

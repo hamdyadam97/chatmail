@@ -19,7 +19,7 @@ from ..models import Appointment
 def _user_ref(u) -> dict | None:
     if u is None:
         return None
-    return {"id": str(u.id), "full_name": u.full_name, "username": u.username}
+    return {"id": str(u.id), "full_name": u.shown_name, "username": u.username}
 
 
 def _job(user) -> str:
@@ -28,8 +28,9 @@ def _job(user) -> str:
     m = (EmployeeMembership.objects.select_related("branch").filter(user=user, is_primary=True)
          .order_by("-started_on").first())
     if m is None:
-        return ""
-    parts = [m.job_title, m.branch.name if m.branch_id else ""]
+        return user.position.name if user.position_id else ""
+    position = user.position.name if user.position_id else m.job_title
+    parts = [position, m.branch.name if m.branch_id else ""]
     return " · ".join(p for p in parts if p)
 
 

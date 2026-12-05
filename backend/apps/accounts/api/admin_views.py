@@ -62,6 +62,9 @@ def managed_user_dict(u: User) -> dict:
         "first_name": u.first_name,
         "last_name": u.last_name,
         "full_name": u.full_name,
+        "display_name": u.shown_name,
+        "honorific": {"id": str(u.honorific_id), "name": u.honorific.name} if u.honorific_id else None,
+        "position": {"id": str(u.position_id), "name": u.position.name} if u.position_id else None,
         "phone": u.phone,
         "optional_email": u.optional_email,
         "notify_email": u.notify_email,
@@ -193,6 +196,7 @@ class ManagedUsersView(APIView):
                     distinct=True,
                 )
             )
+            .select_related("honorific", "position")
             .prefetch_related("memberships__institute", "memberships__branch", "memberships__department")
             .order_by("full_name", "username")
         )
@@ -519,7 +523,7 @@ class ManagedUsersPdfView(APIView):
         by_branch: dict[tuple, list] = {}
         for u in qs.iterator(chunk_size=500):
             m = next((m for m in u.memberships.all() if m.is_primary), None)
-            row = [u.full_name or u.username, employees_pdf.workplace(m), employees_pdf.sign_in_state(u)]
+            row = [u.shown_name, employees_pdf.workplace(m), employees_pdf.sign_in_state(u)]
             if announcement is not None:
                 row.append(employees_pdf.announcement_state(states.get(u.id)))
             rows.append(row)
@@ -542,7 +546,7 @@ class ManagedUsersPdfView(APIView):
             lines.append(f"الدخول: {self.LOGIN_LABELS[login]}")
         if announcement is not None:
             ack = request.query_params.get("ack", "")
-            pub = announcement.publisher.full_name or announcement.publisher.username
+            pub = announcement.publisher.shown_name
             lines.append(f"التعميم: {announcement.reference_number} — {pub}"
                          + (f" — {self.ACK_LABELS[ack]}" if ack in self.ACK_LABELS else ""))
         if len(groups) > 1:
@@ -574,6 +578,7 @@ class ManagedUsersExportView(APIView):
 
         qs = (
             filtered_managed_users(request)
+            .select_related("honorific", "position")
             .prefetch_related("memberships__institute", "memberships__branch", "memberships__department")
             .order_by("full_name", "username")
         )
@@ -582,7 +587,7 @@ class ManagedUsersExportView(APIView):
         ws.title = "الموظفون"
         ws.sheet_view.rightToLeft = True
         # Same first columns as the import template, so the file can be re-imported.
-        header = ["الاسم", "اسم المستخدم", "الفرع", "المعهد", "القسم", "المسمى الوظيفي", "الجوال",
+        header = ["الاسم", "اسم المستخدم", "الفرع", "المعهد", "القسم", "اللقب", "المنصب", "الجوال",
                   "البريد الإلكتروني", "الحالة", "آخر دخول", "تاريخ الإنشاء"]
         announcement = announcement_filter(request)
         states = {}
@@ -603,7 +608,7 @@ class ManagedUsersExportView(APIView):
             values = [
                 u.full_name or f"{u.first_name} {u.last_name}".strip(), u.username,
                 m.branch.name if m and m.branch_id else "", m.institute.name if m else "",
-                m.department.name if m and m.department_id else "", m.job_title if m else "",
+                m.department.name if m and m.department_id else "", u.honorific.name if u.honorific_id else "", u.position_label,
                 u.phone or "", u.optional_email or "", state,
                 timezone.localtime(u.last_login_at).strftime("%Y-%m-%d %H:%M") if u.last_login_at else "",
                 timezone.localtime(u.created_at).strftime("%Y-%m-%d"),

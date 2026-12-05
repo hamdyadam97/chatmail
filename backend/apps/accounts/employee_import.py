@@ -3,7 +3,8 @@
 
 Columns (first sheet, by header): الاسم، and اسم المستخدم or البريد الإلكتروني
 (the username is the part before "@"; the e-mail is not stored), optional
-الفرع، المعهد، ملاحظة. Each account gets a temporary password (the shared
+الفرع، المعهد، ملاحظة، اللقب، المنصب (both by their name in the
+administrator's lists; an unknown one stops that row). Each account gets a temporary password (the shared
 NEW_ACCOUNT_TEMP_PASSWORD when set and acceptable, otherwise a random one),
 must change it at first login, a primary membership in its branch and the
 employee role there. Rows are skipped, with the reason, when the username is
@@ -27,11 +28,12 @@ from apps.authorization.services import grant_default_role
 from apps.org.models import Branch, EmployeeMembership, Institute
 from apps.textsearch import normalize
 
-from .models import User
+from .models import Honorific, Position, User
 from .password_policy import generate_temp_password, validate_password_policy
 
 NAME, USERNAME, EMAIL, BRANCH, INSTITUTE, NOTE = "الاسم", "اسم المستخدم", "البريد الإلكتروني", "الفرع", "المعهد", "ملاحظة"
-TEMPLATE_HEADER = [NAME, USERNAME, BRANCH, INSTITUTE, NOTE]
+HONORIFIC, POSITION = "اللقب", "المنصب"
+TEMPLATE_HEADER = [NAME, USERNAME, HONORIFIC, POSITION, BRANCH, INSTITUTE, NOTE]
 MAX_ROWS = 3000
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 GENDER_SUFFIX = re.compile(r"\s*[—–-]\s*(رجال|نساء)\s*$")
@@ -86,7 +88,8 @@ def read_records(fileobj) -> list[dict]:
     header = [str(h or "").strip() for h in next(rows, ())]
     if NAME not in header or (USERNAME not in header and EMAIL not in header):
         raise ImportError_(f"الصف الأول يجب أن يحوي عمود «{NAME}» وعمود «{USERNAME}» أو «{EMAIL}».")
-    idx = {h: header.index(h) for h in (NAME, USERNAME, EMAIL, BRANCH, INSTITUTE, NOTE) if h in header}
+    idx = {h: header.index(h) for h in (NAME, USERNAME, EMAIL, BRANCH, INSTITUTE, NOTE, HONORIFIC, POSITION)
+           if h in header}
 
     records = []
     for r in rows:
@@ -98,7 +101,8 @@ def read_records(fileobj) -> list[dict]:
         if not username and not get(NAME):
             continue
         records.append({"name": get(NAME), "username": username.lower(), "branch": get(BRANCH),
-                        "institute": get(INSTITUTE), "note": get(NOTE)})
+                        "institute": get(INSTITUTE), "note": get(NOTE),
+                        "honorific": " ".join(get(HONORIFIC).split()), "position": " ".join(get(POSITION).split())})
         if len(records) > MAX_ROWS:
             raise ImportError_(f"الملف أكبر من الحد ({MAX_ROWS} صف).")
     if not records:
@@ -120,6 +124,8 @@ def plan(records, *, include_test=False, create_branches=False, allowed=None):
     branches = {_key(b.name): b for b in Branch.objects.select_related("institute")}
     institutes = {_key(i.name): i for i in Institute.objects.all()}
     new_branches: dict[str, Branch] = {}
+    honorifics = {h.name: h for h in Honorific.objects.all()}
+    positions = {p.name: p for p in Position.objects.all()}
     out, done = [], set()
     for rec in records:
         u, status, branch = rec["username"], "", None
@@ -133,6 +139,10 @@ def plan(records, *, include_test=False, create_branches=False, allowed=None):
             status = "مكرر في الملف"
         elif "تجربة" in rec["note"] and not include_test:
             status = "حساب تجربة — لم يُستورد"
+        elif rec.get("honorific") and rec["honorific"] not in honorifics:
+            status = "اللقب غير موجود في القائمة"
+        elif rec.get("position") and rec["position"] not in positions:
+            status = "المنصب غير موجود في القائمة"
         elif "مكرر محتمل" in rec["note"] and not rec["branch"]:
             status = "مكرر محتمل بلا فرع — لم يُستورد"
         elif rec["branch"]:
@@ -149,7 +159,9 @@ def plan(records, *, include_test=False, create_branches=False, allowed=None):
         if not status:
             status = CREATE if branch else CREATE_NO_BRANCH
             done.add(u)
-        out.append({**rec, "status": status, "branch_obj": branch})
+        out.append({**rec, "status": status, "branch_obj": branch,
+                    "honorific_obj": honorifics.get(rec.get("honorific") or ""),
+                    "position_obj": positions.get(rec.get("position") or "")})
     return out, new_branches
 
 
@@ -204,6 +216,7 @@ def apply(rows, new_branches, *, admin, via, request_ctx=None) -> int:
             parts = (p["name"] or "").split()  # first word + family (the rest)
             user = User(username=p["username"], first_name=parts[0] if parts else "", last_name=" ".join(parts[1:]),
                         full_name=p["name"] or p["username"],
+                        honorific=p.get("honorific_obj"), position=p.get("position_obj"),
                         must_change_password=True, password_changed_at=timezone.now())
             user.set_password(password)
             user.save()
@@ -232,7 +245,7 @@ def template_workbook():
     ws.title = "الموظفون"
     ws.sheet_view.rightToLeft = True
     ws.append(TEMPLATE_HEADER)
-    ws.append(["أحمد محمد العتيبي", "a.alotaibi", "فرع الرياض", "", ""])
-    for col, width in zip("ABCDE", (30, 24, 30, 30, 24)):
+    ws.append(["أحمد محمد العتيبي", "a.alotaibi", "أ.", "موظف", "فرع الرياض", "", ""])
+    for col, width in zip("ABCDEFG", (30, 24, 10, 22, 30, 30, 24)):
         ws.column_dimensions[col].width = width
     return wb

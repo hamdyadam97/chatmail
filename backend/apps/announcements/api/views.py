@@ -16,7 +16,7 @@ from ..models import Announcement, AnnouncementRecipient
 
 
 def _user_ref(u) -> dict:
-    return {"id": str(u.id), "full_name": u.full_name, "username": u.username}
+    return {"id": str(u.id), "full_name": u.shown_name, "username": u.username}
 
 
 def _target_label(a) -> dict:

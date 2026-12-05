@@ -22,3 +22,6 @@ frontend/.vite/
 
 # Spikes build output
 spikes/**/target/
+
+# Explainer video workspace (screenshots, renders, node_modules)
+video/

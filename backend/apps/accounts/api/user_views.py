@@ -6,6 +6,7 @@ participation (correspondence / chat / announcement rows), never from
 anything set here.
 """
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -16,7 +17,7 @@ from rest_framework.views import APIView
 from apps.audit.services import log, primary_org_scope, request_context
 from apps.authorization.services import grant_default_role, has_permission
 
-from ..models import User
+from ..models import Honorific, Position, User
 from ..password_policy import generate_temp_password, validate_password_policy
 from .serializers import (
     AdminUserCreateSerializer,
@@ -105,7 +106,7 @@ class MyProfileView(APIView):
         return {
             "id": str(user.id),
             "username": user.username,
-            "full_name": user.full_name,
+            "full_name": user.shown_name,
             "first_name": user.first_name,
             "last_name": user.last_name,
             "phone": user.phone,
@@ -175,8 +176,10 @@ class UserDirectoryView(APIView):
     def get(self, request):
         users = (
             User.objects.filter(is_active=True)
+            .select_related("position")
             .prefetch_related("memberships__institute", "memberships__branch", "memberships__department")
-            .order_by("full_name", "username")
+            # Senior positions first (the admin's order), then by name.
+            .order_by(F("position__sort_order").asc(nulls_last=True), "full_name", "username")
         )
         return Response(DirectoryUserSerializer(users, many=True).data)
 
@@ -286,6 +289,25 @@ class UserDetailView(APIView):
                     target_id=target.id,
                     org_scope=primary_org_scope(request.user),
                     **request_context(request),
+                )
+
+        for field, model in (("honorific", Honorific), ("position", Position)):
+            if f"{field}_id" not in data:
+                continue
+            wanted = data[f"{field}_id"]
+            if wanted is not None and not model.objects.filter(id=wanted).exists():
+                raise ValidationError({f"{field}_id": "غير موجود في القائمة."})
+            if wanted != getattr(target, f"{field}_id"):
+                setattr(target, f"{field}_id", wanted)
+                target.save(update_fields=[field, "updated_at"])
+                log(
+                    actor=request.user,
+                    action=f"user_{field}_set",
+                    target_type="user",
+                    target_id=target.id,
+                    org_scope=primary_org_scope(request.user),
+                    **request_context(request),
+                    metadata={"set": wanted is not None},
                 )
 
         if "notify_email" in data:

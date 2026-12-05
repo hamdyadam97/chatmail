@@ -27,7 +27,8 @@ function clientRef(): string {
   return `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`;
 }
 
-const unit = (u: DirectoryUser) => u.primary_membership?.branch || u.primary_membership?.institute || '';
+const unit = (u: DirectoryUser) =>
+  [u.position, u.primary_membership?.branch || u.primary_membership?.institute].filter(Boolean).join(' · ');
 
 export default function ComposeScreen() {
   const { replyTo, subject: replySubject, draftId } = useLocalSearchParams<{ replyTo?: string; subject?: string; draftId?: string }>();

@@ -28,7 +28,7 @@ def test_directory_exposes_only_basic_fields(api_client, user_factory, institute
     entries = response.json()
     assert len(entries) == 2
     entry = next(e for e in entries if e["username"] == "dir_user")
-    assert set(entry.keys()) == {"id", "full_name", "username", "primary_membership"}
+    assert set(entry.keys()) == {"id", "full_name", "username", "position", "primary_membership"}
     assert entry["primary_membership"]["institute"] == "الأهلي"
     assert entry["primary_membership"]["branch"] == "فرع الرياض"
     assert entry["primary_membership"]["job_title"] == "محاسب"

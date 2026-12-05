@@ -11,6 +11,32 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
 from django.db import models
 
 
+class Honorific(models.Model):
+    """A title shown before names: أ. · د. · أ.د. · م. … (the administrator's list)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=40, unique=True)
+    sort_order = models.PositiveIntegerField(default=100)
+
+    class Meta:
+        db_table = "honorifics"
+        ordering = ["sort_order", "name"]
+
+
+class Position(models.Model):
+    """A position shown after names: الوكيل العام · المدير التنفيذي … Its order
+    sets who comes first in people lists. Display only: it grants nothing —
+    permissions come from roles (apps.authorization)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80, unique=True)
+    sort_order = models.PositiveIntegerField(default=100)
+
+    class Meta:
+        db_table = "positions"
+        ordering = ["sort_order", "name"]
+
+
 class UserManager(BaseUserManager):
     def create_user(self, username, password=None, **extra_fields):
         if not username:
@@ -60,6 +86,14 @@ class User(AbstractBaseUser):
     # Permanently deleted (accounts.deletion.purge): an empty shell kept only so
     # what the employee sent stays readable to its recipients as «موظف محذوف».
     purged_at = models.DateTimeField(null=True, blank=True)
+    # Title shown before the name (د. / م. …) and position (المدير التنفيذي …),
+    # both from lists the administrator keeps (user decision 2026-12-05).
+    honorific = models.ForeignKey("accounts.Honorific", null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name="+")
+    position = models.ForeignKey("accounts.Position", null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    # What everyone sees: title + name (kept in step by save()).
+    display_name = models.CharField(max_length=300, blank=True, default="")
 
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS: list = []
@@ -72,10 +106,35 @@ class User(AbstractBaseUser):
     class Meta:
         db_table = "users"
 
+    def compose_display_name(self) -> str:
+        """«د. خالد الدوسري»: the title (if any) before the name. `full_name`
+        stays the bare name, so sorting and search are by the name itself."""
+        name = self.full_name or self.get_full_name() or self.username
+        label = self.honorific.name if self.honorific_id else ""
+        return f"{label} {name}".strip() if label else name
+
     def save(self, *args, **kwargs):
         if not self.full_name:
             self.full_name = self.get_full_name() or self.username
+        self.display_name = self.compose_display_name()
+        fields = kwargs.get("update_fields")
+        if fields is not None and "display_name" not in fields and \
+                {"full_name", "honorific", "first_name", "last_name", "username"} & set(fields):
+            kwargs["update_fields"] = [*fields, "display_name"]
         super().save(*args, **kwargs)
+
+    @property
+    def shown_name(self) -> str:
+        """The name to put in front of people (title + name)."""
+        return self.display_name or self.full_name or self.username
+
+    @property
+    def position_label(self) -> str:
+        """The position chosen from the list, else the free-text job title of the primary membership."""
+        if self.position_id:
+            return self.position.name
+        m = next((m for m in self.memberships.all() if m.is_primary), None)
+        return m.job_title if m else ""
 
     def get_full_name(self):
         return " ".join(part for part in [self.first_name, self.last_name] if part).strip()

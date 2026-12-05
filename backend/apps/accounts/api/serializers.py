@@ -32,6 +32,8 @@ class PasswordChangeSerializer(serializers.Serializer):
 class PublicUserSerializer(serializers.ModelSerializer):
     """Minimal user shape returned by login / users:me."""
 
+    full_name = serializers.CharField(source="shown_name", read_only=True)
+
     class Meta:
         model = User
         fields = ["id", "username", "full_name", "must_change_password"]
@@ -48,11 +50,14 @@ class PrimaryMembershipSerializer(serializers.Serializer):
 class DirectoryUserSerializer(serializers.ModelSerializer):
     """Directory entry: basic fields + primary membership summary ONLY."""
 
+    # Title + name («د. خالد الدوسري»); the position goes beside it.
+    full_name = serializers.CharField(source="shown_name", read_only=True)
+    position = serializers.CharField(source="position_label", read_only=True)
     primary_membership = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "full_name", "username", "primary_membership"]
+        fields = ["id", "full_name", "username", "position", "primary_membership"]
         read_only_fields = fields
 
     def get_primary_membership(self, obj):
@@ -142,6 +147,9 @@ class AdminUserUpdateSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     # Where notifications are also e-mailed (blank = off).
     notify_email = serializers.EmailField(required=False, allow_blank=True)
+    # From the administrator's lists (null = none).
+    honorific_id = serializers.UUIDField(required=False, allow_null=True)
+    position_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_first_name(self, value):
         if not value.strip():

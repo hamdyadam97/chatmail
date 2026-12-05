@@ -609,7 +609,7 @@ def compliance(announcement) -> dict:
             {
                 "user": {
                     "id": str(r.user_id),
-                    "full_name": r.user.full_name,
+                    "full_name": r.user.shown_name,
                     "username": r.user.username,
                     "branch": units.get(str(r.user_id), {}).get("branch"),
                     "institute": units.get(str(r.user_id), {}).get("institute"),

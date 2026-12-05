@@ -362,7 +362,14 @@ function Conversation({
               <Avatar name={sender} size={isOpen ? 'lg' : 'md'} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className={cn('text-gray-900', item.unread ? 'font-bold' : 'font-semibold')}>{sender}</span>
+                  <span className="min-w-0">
+                    <span className={cn('text-gray-900', item.unread ? 'font-bold' : 'font-semibold')}>{sender}</span>
+                    {isOpen && detail.people_roles?.[item.sender_id] && (
+                      <span className="block text-xs text-gray-500" data-testid="sender-role">
+                        {detail.people_roles[item.sender_id]}
+                      </span>
+                    )}
+                  </span>
                   <span className="flex items-center gap-2 text-xs text-gray-500">
                     <span dir="ltr" className="font-mono">
                       {item.reference_number}
@@ -618,7 +625,12 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
             <Avatar name={detail.sender.full_name || detail.sender.username} size="lg" />
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-semibold text-gray-900">{detail.sender.full_name}</span>
+                <span className="min-w-0">
+                  <span className="font-semibold text-gray-900">{detail.sender.full_name}</span>
+                  {detail.people_roles?.[detail.sender.id] && (
+                    <span className="block text-xs text-gray-500">{detail.people_roles[detail.sender.id]}</span>
+                  )}
+                </span>
                 <span className="text-xs text-gray-500">
                   {detail.sent_at ? formatDate(detail.sent_at) : `أُنشئت ${formatDate(detail.created_at)}`}
                 </span>

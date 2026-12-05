@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature, AlarmClock, CalendarDays } from 'lucide-react';
+import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature, AlarmClock, CalendarDays, Award } from 'lucide-react';
 
 export interface RailItem {
   to: string;
@@ -75,6 +75,7 @@ export interface HubItem {
 
 export const ADMIN_ITEMS: HubItem[] = [
   { to: '/employees', label: 'الموظفون', description: 'الحسابات والعضويات والنقل', icon: Contact },
+  { to: '/titles', label: 'الألقاب والمناصب', description: 'د. · م. … قبل الاسم، والمنصب بعده', icon: Award },
   { to: '/institutes', label: 'المعاهد', description: 'رموز المعاهد في الأرقام المرجعية', icon: Building2 },
   { to: '/branches', label: 'الفروع', description: 'فروع كل معهد', icon: Network },
   { to: '/departments', label: 'الأقسام', description: 'شجرة الأقسام', icon: FolderTree },

@@ -97,6 +97,8 @@ export interface CorrespondenceDetail extends CorrespondenceSummary {
   content: CorrespondenceContent | null;
   forwarded_from_reference: string | null;
   thread_items: ThreadItem[];
+  /** تحت كل اسم: «المنصب · الفرع» (معرّف المستخدم ← النص). */
+  people_roles?: Record<string, string>;
 }
 
 export interface Page<T> {

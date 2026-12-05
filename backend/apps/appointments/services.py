@@ -327,7 +327,7 @@ def _make_reminder(appt):
     from apps.reminders import services as reminders
 
     title = f"{KIND_LABELS.get(appt.kind, 'موعد')}: {subject_of(appt)}"[:200]
-    details = f"موعد بين {appt.host.full_name or appt.host.username} و{appt.requester.full_name or appt.requester.username}"
+    details = f"موعد بين {appt.host.shown_name} و{appt.requester.shown_name}"
     r = reminders.create(appt.host, {"kind": "meeting", "title": title, "details": details, "at": appt.start_at,
                                      "alerts": [1440, 60]},
                          user_ids=[appt.requester_id], include_me=True, notify_others=False)

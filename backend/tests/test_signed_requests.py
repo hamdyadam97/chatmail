@@ -373,7 +373,7 @@ def test_type_signed_by_a_named_employee_goes_to_that_person_only(api_client, us
     # a second executive exists — a role step would ask both; a named step asks one
     other = make_employee(user_factory, "sr_exec2", org["emp"].memberships.first().branch)
     assign_role(other, "executive")
-    User.objects.filter(id=org["ex"].id).update(full_name="وسام أبوخضر")
+    User.objects.filter(id=org["ex"].id).update(full_name="وسام أبوخضر", display_name="وسام أبوخضر")
     wf = api_client.post(f"{API}workflows/", {"name": "طلب إجازة", "signable": True, "steps": [
         {"type": "any", "approver_selectors": [{"user": str(org["ex"].id)}]}]}, format="json", **h["sr_admin"])
     assert wf.status_code == 201, wf.content

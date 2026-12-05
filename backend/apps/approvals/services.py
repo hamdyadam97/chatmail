@@ -650,13 +650,13 @@ def verify_signature(user, code: str) -> dict:
     return {
         "valid": True,
         "code": code,
-        "signer": d.approver.full_name or d.approver.username,
-        "on_behalf_of": (d.slot_user.full_name or d.slot_user.username) if d.delegation_id else None,
+        "signer": d.approver.shown_name,
+        "on_behalf_of": d.slot_user.shown_name if d.delegation_id else None,
         "signed_at": d.decided_at.isoformat(),
         "page": d.signed_page,
         "request_type": r.workflow.name if r.workflow_id else None,
         "reference_number": r.correspondence.reference_number,
-        "requested_by": r.requested_by.full_name or r.requested_by.username,
+        "requested_by": r.requested_by.shown_name,
         "request_status": r.status,
         # The document was replaced after this signature (a later round): an older copy.
         "superseded": d.round != r.round,
@@ -704,13 +704,14 @@ def _sign(req, user, delegation, page, code, position=None) -> None:
     base_pdf = read_blob(req.signed_file or req.source_file)
     width, height = signing.page_size(base_pdf, page)
     at = signing.place(width, height, _taken_boxes(req, page, width, height, on_page), position)
-    role = _role_label(user)
+    # Under the signature: the position from the admin's list, else the role.
+    role = user.position.name if user.position_id else _role_label(user)
     if delegation is not None:
-        role = f"بالتفويض عن {delegation.delegator.full_name}"
+        role = f"بالتفويض عن {delegation.delegator.shown_name}"
     when = timezone.localtime().strftime("%Y-%m-%d %H:%M")
     reference = req.correspondence.reference_number or ""
     pdf = signing.stamp(
-        base_pdf, signature_png=signature_png(user), name=user.full_name or user.username,
+        base_pdf, signature_png=signature_png(user), name=user.shown_name,
         role=role, when=when, reference=reference, page=page, at=at, code=code,
     )
     stored = store_blob(user, pdf, name=f"{reference or 'طلب'} - موقّع.pdf", mime="application/pdf")
@@ -1017,7 +1018,7 @@ def executor_summary(user) -> dict:
     for r in items:
         counts[stage_of(user, r)] += 1
         p = people.setdefault(str(r.requested_by_id), {"id": str(r.requested_by_id),
-                                                        "full_name": r.requested_by.full_name, "count": 0})
+                                                        "full_name": r.requested_by.shown_name, "count": 0})
         p["count"] += 1
     return {
         "total": len(items),

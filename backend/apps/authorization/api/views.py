@@ -85,7 +85,7 @@ class AssignmentReadSerializer(serializers.ModelSerializer):
     user = serializers.CharField(source="user.username")
     role = serializers.CharField(source="role.code")
     role_name = serializers.CharField(source="role.name_ar")
-    full_name = serializers.CharField(source="user.full_name")
+    full_name = serializers.CharField(source="user.shown_name")
 
     class Meta:
         model = UserRoleAssignment

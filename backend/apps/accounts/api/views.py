@@ -346,7 +346,7 @@ class LoginApprovalListView(APIView):
             {
                 "id": str(a.id),
                 "mine": a.user_id == request.user.id,
-                "user": {"id": str(a.user_id), "full_name": a.user.full_name, "username": a.user.username},
+                "user": {"id": str(a.user_id), "full_name": a.user.shown_name, "username": a.user.username},
                 "device_label": a.device_label,
                 "ip": a.ip,
                 "code": login_approval.code_of(a),

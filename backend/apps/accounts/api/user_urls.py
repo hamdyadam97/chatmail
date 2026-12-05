@@ -1,7 +1,7 @@
 """URL routes for /api/v1/users/."""
 from django.urls import path
 
-from . import admin_views, user_views
+from . import admin_views, titles_views, user_views
 
 urlpatterns = [
     path("me/", user_views.MeView.as_view(), name="users-me"),
@@ -10,6 +10,8 @@ urlpatterns = [
     path("managed/", admin_views.ManagedUsersView.as_view(), name="users-managed"),
     path("managed/export/", admin_views.ManagedUsersExportView.as_view(), name="users-managed-export"),
     path("managed/export/pdf/", admin_views.ManagedUsersPdfView.as_view(), name="users-managed-export-pdf"),
+    path("titles/<str:kind>/", titles_views.TitleListView.as_view(), name="users-titles"),
+    path("titles/<str:kind>/<uuid:item_id>/", titles_views.TitleDetailView.as_view(), name="users-title-detail"),
     path("import/", admin_views.EmployeeImportView.as_view(), name="users-import"),
     path("import/template/", admin_views.EmployeeImportTemplateView.as_view(), name="users-import-template"),
     path("<uuid:user_id>/memberships/", admin_views.MembershipsView.as_view(), name="user-memberships"),

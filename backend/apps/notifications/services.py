@@ -122,7 +122,7 @@ def notify(user_ids, kind: str, *, ref_type: str = "", ref_id=None, actor=None) 
         ids,
         kind=kind,
         title=TITLES[kind],
-        body=f"من {actor.full_name or actor.username}" if actor is not None else "",
+        body=f"من {actor.shown_name}" if actor is not None else "",
         url=app_url(ref_type, ref_id),
         tag=f"{kind}:{ref_id}" if ref_id else kind,
     )
@@ -143,7 +143,7 @@ def _email_forward(user_ids, kind: str, ref_type: str, ref_id, actor) -> None:
     targets = User.objects.filter(id__in=user_ids, is_active=True).exclude(notify_email="").values_list("notify_email", flat=True)
     if not targets:
         return
-    actor_name = (actor.full_name or actor.username) if actor is not None else ""
+    actor_name = actor.shown_name if actor is not None else ""
     subject, text, html = email.notification_email(TITLES[kind], actor_name, app_url(ref_type, ref_id))
     for address in targets:
         email.send_email([address], subject, text, html)

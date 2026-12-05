@@ -49,7 +49,7 @@ def _row(entry: AuditLog) -> dict:
         "id": entry.id,
         "created_at": entry.created_at.isoformat(),
         "action": entry.action,
-        "actor": {"id": str(actor.id), "username": actor.username, "full_name": actor.full_name} if actor else None,
+        "actor": {"id": str(actor.id), "username": actor.username, "full_name": actor.shown_name} if actor else None,
         "actor_device_id": str(entry.actor_device_id) if entry.actor_device_id else None,
         "target_type": entry.target_type,
         "target_id": str(entry.target_id) if entry.target_id else None,

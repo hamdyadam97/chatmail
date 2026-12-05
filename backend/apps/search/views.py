@@ -45,7 +45,7 @@ def _correspondence(user, q):
         if matches(q, c.reference_number or "", content.get("subject", ""), content.get("body", ""), c.sender.full_name):
             yield {
                 "kind": "correspondence", "id": str(c.id), "title": content.get("subject") or "(بلا عنوان)",
-                "snippet": _snippet(content.get("body", ""), q), "meta": f"{c.reference_number} — {c.sender.full_name}",
+                "snippet": _snippet(content.get("body", ""), q), "meta": f"{c.reference_number} — {c.sender.shown_name}",
                 "date": c.sent_at.isoformat() if c.sent_at else None, "link": f"/mail/inbox/{c.id}",
             }
 
@@ -81,7 +81,7 @@ def _announcements(user, q):
         if content and matches(q, a.reference_number or "", content.get("title", ""), content.get("body", "")):
             yield {
                 "kind": "announcement", "id": str(a.id), "title": content.get("title", ""),
-                "snippet": _snippet(content.get("body", ""), q), "meta": f"{a.reference_number} — {a.publisher.full_name}",
+                "snippet": _snippet(content.get("body", ""), q), "meta": f"{a.reference_number} — {a.publisher.shown_name}",
                 "date": a.published_at.isoformat() if a.published_at else None, "link": f"/announcements/{a.id}",
             }
 

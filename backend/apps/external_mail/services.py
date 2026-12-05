@@ -534,8 +534,8 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         return {"email": a, **({"name": name_of(a)} if name_of(a) else {})}
 
     payload = {
-        "sender": {"name": user.full_name or user.username, "email": address},
-        "replyTo": {"email": address, "name": user.full_name or user.username},
+        "sender": {"name": user.shown_name, "email": address},
+        "replyTo": {"email": address, "name": user.shown_name},
         "to": [party(a) for a in to_list],
         "subject": subject,
         "textContent": body or " ",
@@ -579,7 +579,7 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         attachments = _store_attachments(user, message, files)
         _seal_content(message, {
             "v": 1, "kind": "external", "direction": "out",
-            "from": {"name": user.full_name or user.username, "address": address},
+            "from": {"name": user.shown_name, "address": address},
             "to": [{"name": name_of(a), "address": a} for a in to_list],
             "cc": [{"name": name_of(a), "address": a} for a in cc_list],
             "subject": subject, "date": timezone.now().isoformat(), "body": body,

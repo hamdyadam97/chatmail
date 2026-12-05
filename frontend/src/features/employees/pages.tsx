@@ -317,6 +317,57 @@ function NameEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: ()
   );
 }
 
+const PICK = 'h-10 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm';
+
+/** اللقب قبل الاسم والمنصب بعده — من قائمتي «الألقاب والمناصب». للعرض فقط. */
+function TitleEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: () => void; onError: (e: unknown) => void }) {
+  const { data: honorifics } = useQuery({ queryKey: ['admin', 'titles', 'honorifics'], queryFn: () => adminApi.titles('honorifics') });
+  const { data: positions } = useQuery({ queryKey: ['admin', 'titles', 'positions'], queryFn: () => adminApi.titles('positions') });
+  const [honorific, setHonorific] = useState(user.honorific?.id ?? '');
+  const [position, setPosition] = useState(user.position?.id ?? '');
+  const changed = honorific !== (user.honorific?.id ?? '') || position !== (user.position?.id ?? '');
+  const save = useMutation({
+    mutationFn: () => adminApi.setTitles(user.id, { honorific_id: honorific || null, position_id: position || null }),
+    onSuccess: onSaved,
+    onError,
+  });
+  const label = honorifics?.items.find((h) => h.id === honorific)?.name;
+  const pos = positions?.items.find((p) => p.id === position)?.name;
+  const job = user.memberships.find((m) => m.is_primary)?.job_title;
+  const name = user.full_name || user.username;
+  return (
+    <form
+      className="grid grid-cols-1 items-end gap-3 rounded-lg border border-gray-200 p-3 md:grid-cols-[1fr_1fr_auto]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+      data-testid="title-editor"
+    >
+      <div>
+        <label htmlFor="edit-honorific" className="mb-1 block text-sm font-medium text-gray-700">اللقب</label>
+        <select id="edit-honorific" className={PICK} value={honorific} onChange={(e) => setHonorific(e.target.value)}>
+          <option value="">بلا لقب</option>
+          {honorifics?.items.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="edit-position" className="mb-1 block text-sm font-medium text-gray-700">المنصب</label>
+        <select id="edit-position" className={PICK} value={position} onChange={(e) => setPosition(e.target.value)}>
+          <option value="">{job ? `بلا منصب (يظهر: ${job})` : 'بلا منصب'}</option>
+          {positions?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+      <Button type="submit" size="sm" disabled={!changed} loading={save.isPending}>
+        حفظ اللقب والمنصب
+      </Button>
+      <p className="text-xs text-gray-500 md:col-span-3">
+        يظهر للناس: <strong className="text-gray-800" data-testid="title-preview">{[label, name].filter(Boolean).join(' ')}{(pos || job) ? ` — ${pos || job}` : ''}</strong>
+      </p>
+    </form>
+  );
+}
+
 function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUser; onClose: () => void; onChanged: () => void }) {
   const queryClient = useQueryClient();
   // بعد الأرشفة يخرج الموظف من قائمة «النشطين» فلا تصل نسخته المحدّثة من القائمة؛
@@ -389,7 +440,7 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
   });
 
   return (
-    <Modal title={user.full_name || user.username} onClose={onClose} wide>
+    <Modal title={user.display_name || user.full_name || user.username} onClose={onClose} wide>
       <div className="space-y-5">
         <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-3">
           <p><span className="text-gray-500">المستخدم: </span><span dir="ltr">{user.username}</span></p>
@@ -403,6 +454,15 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
           user={user}
           onSaved={() => {
             setMessage({ tone: 'ok', text: 'حُفظ الاسم — يظهر للجميع بهذا الشكل مع فرعه.' });
+            refresh();
+            void queryClient.invalidateQueries({ queryKey: ['directory-users'] });
+          }}
+          onError={fail}
+        />
+        <TitleEditor
+          user={user}
+          onSaved={() => {
+            setMessage({ tone: 'ok', text: 'حُفظ اللقب والمنصب — يظهران مع اسمه في كل مكان.' });
             refresh();
             void queryClient.invalidateQueries({ queryKey: ['directory-users'] });
           }}

@@ -13,7 +13,7 @@ PREVIEW_CHARS = 160
 
 
 def _user_ref(user) -> dict:
-    return {"id": str(user.id), "full_name": user.full_name, "username": user.username}
+    return {"id": str(user.id), "full_name": user.shown_name, "username": user.username}
 
 
 def participant_to_dict(p) -> dict:
@@ -74,7 +74,26 @@ def correspondence_detail(c: Correspondence, my_row, participants, files: dict, 
     forwarding = getattr(c, "forwarded_from", None)
     data["forwarded_from_reference"] = forwarding.source.reference_number if forwarding else None
     data["thread_items"] = thread_items
+    data["people_roles"] = people_roles([c.sender_id, *(p.user_id for p in participants)])
     return data
+
+
+def people_roles(user_ids) -> dict:
+    """Under each name: «المدير التنفيذي · فرع الرياض» — the position from the
+    administrator's list (else the free-text job title) and the branch."""
+    from apps.accounts.models import User
+    from apps.org.models import EmployeeMembership
+
+    ids = list(dict.fromkeys(user_ids))
+    positions = dict(User.objects.filter(id__in=ids, position__isnull=False).values_list("id", "position__name"))
+    out = {}
+    for m in (EmployeeMembership.objects.filter(user_id__in=ids, is_primary=True)
+              .select_related("branch", "institute").order_by("started_on")):
+        unit = m.branch.name if m.branch_id else m.institute.name
+        out[m.user_id] = " · ".join(x for x in (positions.get(m.user_id) or m.job_title, unit) if x)
+    for uid, name in positions.items():
+        out.setdefault(uid, name)
+    return {str(k): v for k, v in out.items() if v}
 
 
 def event_to_dict(e) -> dict:

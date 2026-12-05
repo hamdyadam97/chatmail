@@ -326,7 +326,7 @@ def _push_chat_message(conversation, sender) -> None:
     others = list(
         conversation.active_members().exclude(user=sender).values_list("user_id", flat=True)
     )
-    name = sender.full_name or sender.username
+    name = sender.shown_name
     push.push_to_users(
         others,
         kind="new_message",

@@ -13,7 +13,7 @@ from ..models import Reminder
 
 
 def _user_ref(u) -> dict:
-    return {"id": str(u.id), "full_name": u.full_name, "username": u.username}
+    return {"id": str(u.id), "full_name": u.shown_name, "username": u.username}
 
 
 def reminder_dict(r: Reminder, viewer) -> dict:

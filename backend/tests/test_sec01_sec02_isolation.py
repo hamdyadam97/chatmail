@@ -62,7 +62,7 @@ def test_sys_admin_user_responses_still_basic_only(api_client, workplace, branch
 
     detail = api_client.get(f"{USERS_URL}{employee.id}/", **auth_headers(access))
     assert detail.status_code == 200
-    assert set(detail.json().keys()) == {"id", "full_name", "username", "primary_membership"}
+    assert set(detail.json().keys()) == {"id", "full_name", "username", "position", "primary_membership"}
 
     directory = api_client.get(USERS_URL, **auth_headers(access))
     blob = directory.content.decode()

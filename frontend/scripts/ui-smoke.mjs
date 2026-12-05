@@ -519,6 +519,14 @@ async function main() {
     const notifyStored = await runPython("from apps.accounts.models import User; "
       + "assert User.objects.get(username='salma.imp').notify_email == 'salma.boss@outside.example'").then(() => true).catch(() => false);
     check('الموظفون: إيميل التنبيهات الخارجي يُحفظ', notifySaved && notifyStored);
+    // اللقب والمنصب من قائمتي المدير: «د. سلمى …» ويظهر المنصب بجوار الاسم.
+    await admin.page.selectOption('#edit-honorific', { label: 'د.' }).catch(() => undefined);
+    await admin.page.selectOption('#edit-position', { label: 'المدير الإقليمي' }).catch(() => undefined);
+    const titlePreview = await admin.page.locator('[data-testid="title-preview"]').innerText({ timeout: 5000 }).catch(() => '');
+    await admin.page.getByRole('button', { name: 'حفظ اللقب والمنصب' }).click({ timeout: 5000 }).catch(() => undefined);
+    const titlesSaved = await admin.page.locator('text=حُفظ اللقب والمنصب').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    check('الموظفون: اختيار اللقب والمنصب يُحفظ', titlesSaved && titlePreview.startsWith('د. سلمى') && titlePreview.includes('المدير الإقليمي'),
+      titlePreview);
     await admin.page.locator('[role="dialog"] button[aria-label="إغلاق"]').first().click({ timeout: 5000 }).catch(() => undefined);
     await ahmed.page.goto(`${UI}/mail/inbox`);
     await ahmed.page.click('button:has-text("رسالة جديدة")');
@@ -526,6 +534,19 @@ async function main() {
     const salmaOpt = ahmed.page.locator('[role="listbox"] [role="option"]:has-text("سلمى المعدّلة")').first();
     const shownOk = (await salmaOpt.innerText({ timeout: 10000 }).catch(() => '')).includes('فرع الرياض');
     check('الموظفون: تعديل الاسم الأول والعائلة يظهر للناس مع الفرع', splitOk && renamed && shownOk);
+    const salmaText = await salmaOpt.innerText({ timeout: 5000 }).catch(() => '');
+    check('المستلم يظهر باللقب والمنصب: «د. سلمى … — المدير الإقليمي · الفرع»',
+      salmaText.includes('د. سلمى') && salmaText.includes('المدير الإقليمي'), salmaText);
+    await ahmed.page.keyboard.press('Escape').catch(() => undefined);
+
+    // صفحة «الألقاب والمناصب»: إضافة منصب جديد يظهر في القائمة.
+    await admin.page.goto(`${UI}/titles`);
+    await admin.page.fill('[data-testid="title-add-positions"]', 'مستشار قانوني').catch(() => undefined);
+    await admin.page.locator('[data-testid="titles-positions"] button:has-text("إضافة")').click({ timeout: 5000 }).catch(() => undefined);
+    const posAdded = await admin.page.locator('[data-testid="titles-positions"] li:has-text("مستشار قانوني")')
+      .waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    const seeded = await admin.page.locator('[data-testid="titles-honorifics"] li:has-text("أ.د.")').count();
+    check('الألقاب والمناصب: القائمتان وإضافة منصب', posAdded && seeded > 0);
 
     section('2) مراسلة عبر الواجهة');
     const subject = `اختبار واجهة ${Date.now()}`;

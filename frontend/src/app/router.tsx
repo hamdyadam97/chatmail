@@ -8,6 +8,7 @@ import { ApprovalsPages } from '../features/approvals/pages';
 import { AnnouncementsPages } from '../features/announcements/pages';
 import { EmployeesPages } from '../features/employees/pages';
 import { OrgPages } from '../features/org/pages';
+import { TitlesPage } from '../features/employees/TitlesPage';
 import { RolesPages } from '../features/roles/pages';
 import { ReportsPages } from '../features/reports/pages';
 import { NotificationsPages } from '../features/notifications/pages';
@@ -78,6 +79,7 @@ export const router = createBrowserRouter([
 
       { path: 'admin', element: <AdminHub /> },
       { path: 'employees', element: <EmployeesPages.Employees /> },
+      { path: 'titles', element: <TitlesPage /> },
       { path: 'institutes', element: <OrgPages.Institutes /> },
       { path: 'branches', element: <OrgPages.Branches /> },
       { path: 'departments', element: <OrgPages.Departments /> },

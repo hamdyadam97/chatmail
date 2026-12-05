@@ -35,6 +35,8 @@ export interface DirectoryUser {
   id: number | string;
   full_name?: string;
   username?: string;
+  /** المنصب (من قائمة المدير) أو المسمى الوظيفي. */
+  position?: string;
   primary_membership?: { institute: string; branch: string | null; department: string | null } | null;
 }
 
