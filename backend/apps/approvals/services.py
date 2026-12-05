@@ -724,7 +724,7 @@ def _sign(req, user, delegation, page, code, position=None) -> None:
     req.save(update_fields=["signed_file", "signature_count", "page_signatures", "signature_boxes"])
 
 
-MAX_REQUEST_FILE_BYTES = 15 * 1024 * 1024
+MAX_REQUEST_FILE_BYTES = 25 * 1024 * 1024  # ≤ nginx client_max_body_size (26m)
 
 
 def request_types(user) -> list[ApprovalWorkflow]:
@@ -837,7 +837,7 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
     if not title:
         raise ValidationError({"title": "اكتب عنوان الطلب."})
     if not data or len(data) > MAX_REQUEST_FILE_BYTES:
-        raise ValidationError({"file": "أرفق ملف الطلب (حتى 15 م.ب)."})
+        raise ValidationError({"file": "أرفق ملف الطلب (حتى 25 م.ب)."})
     membership = resolve_sender_membership(requester, None)
     approvers = type_approvers(workflow, requester, membership)
     if not approvers:
@@ -1143,7 +1143,7 @@ def execute(user, req, *, note: str = "", data: bytes | None = None, filename: s
     stored = None
     if data:
         if len(data) > MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
         name = (filename or "إيصال")[:200]
         mime = "application/pdf" if data[:4] == b"%PDF" else (
             "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else None
@@ -1395,7 +1395,7 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
         if not is_signed_request(req):
             raise ValidationError({"file": "استبدال الملف للطلبات المقدّمة بملف فقط."})
         if len(data) > MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
         from apps.correspondence.services import store_blob
 
         from . import signing

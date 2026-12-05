@@ -13,7 +13,8 @@ from pathlib import Path
 
 from rest_framework.exceptions import ValidationError
 
-MAX_PAGES = 50
+# Long requests (contracts, files with attachments) are normal (user decision 2026-12-05).
+MAX_PAGES = 500
 MAX_SIGNATURE_BYTES = 5 * 1024 * 1024  # the web page shrinks phone photos before sending
 FONT_PATH = Path(__file__).resolve().parent / "fonts" / "Amiri-Regular.ttf"
 

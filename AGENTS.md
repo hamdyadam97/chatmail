@@ -189,6 +189,7 @@ cd frontend && npm run test:ui          # الواجهة الحقيقية في E
   - **السجل والتدقيق:** حدثان في سجل الطلب `presigned` و`disputed` (`step_order=0`). في التدقيق `approval_filed_presigned` (فيه `signer_id`) و`approval_presigned_disputed` (فيه `was_executed`)، بلا محتوى.
   - **الويب:** `NewRequest` (حالة الطلب، ومن وقّعه، وزر «رفع للتنفيذ»)، و`PresignedBox` في صفحة الطلب، ومربع التفعيل في `RequestTypesPage`.
   - **التطبيق:** `app/approvals/new.tsx` و`[id].tsx` بنفس الاختيار والصندوق وزر «لم أوقّعه» (تحديث OTA).
+- تم (2026-12-05، طلب المستخدم): **حد صفحات الطلب صار 500 بدل 50** (`signing.MAX_PAGES`)، وحجم الملف **25 م.ب** بدل 15 (`MAX_REQUEST_FILE_BYTES`، أقل من `client_max_body_size 26m` في nginx). ختم توقيع على ملف من 500 صفحة يأخذ نحو ثلث ثانية. **378 اختبارًا**.
   - **الاختبارات:** **377 اختبارًا** (منها 4 في `test_presigned_requests.py`). ui-smoke على Chrome فيه 3 فحوص جديدة نجحت، وتوقف عند شاشة التوقيع (فشل Chrome المعروف).
 
 ## قرارات افتراضية معتمدة (قابلة للرجوع)

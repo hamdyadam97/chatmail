@@ -566,3 +566,25 @@ def test_signature_photo_ignores_table_edge_and_shadow_lines():
     out = Image.open(io.BytesIO(clean_signature(buf.getvalue())))
     # just the signature (~220×230), not the table or the shadow's edge
     assert out.width < 300 and out.height < 300
+
+
+def test_long_requests_are_accepted():
+    """More than 50 pages is normal (user decision 2026-12-05): up to 500."""
+    import io as _io
+
+    from pypdf import PdfWriter
+    from rest_framework.exceptions import ValidationError
+
+    from apps.approvals import signing
+
+    def blank(n):
+        w = PdfWriter()
+        for _ in range(n):
+            w.add_blank_page(width=595, height=842)
+        out = _io.BytesIO()
+        w.write(out)
+        return out.getvalue()
+
+    assert signing.page_count(signing.to_pdf(blank(120))) == 120
+    with pytest.raises(ValidationError):
+        signing.to_pdf(blank(signing.MAX_PAGES + 1))

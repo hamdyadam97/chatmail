@@ -345,7 +345,7 @@ class ResubmitView(APIView):
             raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
         upload = request.FILES.get("file")
         if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
         req = services.resubmit(
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
@@ -407,7 +407,7 @@ class ExecuteView(APIView):
             raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
         upload = request.FILES.get("file")
         if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
         req = services.execute(
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
@@ -792,7 +792,7 @@ class FileRequestView(APIView):
         if upload is None:
             raise ValidationError({"file": "أرفق ملف الطلب."})
         if upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 15 م.ب."})
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
         def id_list(key):
             # multipart: repeated fields or one comma-separated value
             values = request.data.getlist(key) if hasattr(request.data, "getlist") else request.data.get(key) or []
