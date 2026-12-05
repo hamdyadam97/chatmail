@@ -30,6 +30,13 @@ export type NotificationKind =
   | 'reminder_note'
   | 'reminder_assigned'
   | 'reminder_done'
+  | 'appointment_requested'
+  | 'appointment_confirmed'
+  | 'appointment_declined'
+  | 'appointment_proposed'
+  | 'appointment_proposal_rejected'
+  | 'appointment_cancelled'
+  | 'appointment_expired'
   | 'device_alert'
   | 'announcement'
   | 'announcement_reminder'
@@ -71,6 +78,7 @@ export function notificationTarget(n: AppNotification): string {
   if (n.ref_type === 'announcement' && n.ref_id) return `/announcements/${n.ref_id}`;
   if (n.ref_type === 'external_message' && n.ref_id) return `/mail/external/${n.ref_id}`;
   if (n.ref_type === 'reminder' && n.ref_id) return `/reminders/${n.ref_id}`;
+  if (n.ref_type === 'appointment' && n.ref_id) return `/appointments/${n.ref_id}`;
   if (n.ref_type === 'login_approval') return '/login-approvals';
   return '/notifications';
 }

@@ -48,6 +48,13 @@ class Notification(models.Model):
         ("reminder_done", "أُنجزت مهمة"),
         ("approval_watch_approved", "اعتُمد طلب أنت نسخة فيه"),
         ("approval_watch_rejected", "رُفض طلب أنت نسخة فيه"),
+        ("appointment_requested", "طلب موعد"),
+        ("appointment_confirmed", "تأكيد موعد"),
+        ("appointment_declined", "اعتذار عن موعد"),
+        ("appointment_proposed", "اقتراح وقت آخر لموعد"),
+        ("appointment_proposal_rejected", "رفض الوقت المقترح"),
+        ("appointment_cancelled", "إلغاء موعد"),
+        ("appointment_expired", "انتهاء مهلة طلب موعد"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

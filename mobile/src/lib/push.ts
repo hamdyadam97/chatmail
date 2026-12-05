@@ -80,6 +80,8 @@ export function routeForUrl(url: string | undefined): string | null {
   if (external) return `/external/${external[1]}`;
   const reminder = url.match(/^\/reminders\/([0-9a-f-]{36})/);
   if (reminder) return `/reminders/${reminder[1]}`;
+  const appointment = url.match(/^\/appointments\/([0-9a-f-]{36})/);
+  if (appointment) return `/appointments/${appointment[1]}`;
   if (url.startsWith('/login-approvals')) return '/login-approvals';
   return '/notifications';
 }

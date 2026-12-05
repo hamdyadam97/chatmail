@@ -79,6 +79,7 @@ export default function AccountScreen() {
             onPress={() => router.push('/announcements')}
           />
           <Item icon="alarm-outline" title="التذكيرات" hint="اجتماعات ومهام لك ولغيرك" onPress={() => router.push('/reminders')} />
+          <Item icon="calendar-outline" title="المواعيد" hint="اطلب موعدًا مع مدير، أو رد على طلبات مواعيدك" onPress={() => router.push('/appointments')} />
         </Group>
 
         <Group>

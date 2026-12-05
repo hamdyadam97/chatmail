@@ -49,6 +49,13 @@ TITLES = {
     "reminder_done": "أنجز أحد المكلّفين مهمة حددتها",
     "approval_watch_approved": "اعتُمد طلب أنت نسخة فيه للعلم",
     "approval_watch_rejected": "رُفض طلب أنت نسخة فيه للعلم",
+    "appointment_requested": "طلب موعد جديد بانتظار ردك",
+    "appointment_confirmed": "تم تأكيد موعد",
+    "appointment_declined": "اعتُذر عن موعد طلبته",
+    "appointment_proposed": "اقتُرح وقت آخر لموعد طلبته — بانتظار ردك",
+    "appointment_proposal_rejected": "رُفض الوقت الذي اقترحته لموعد",
+    "appointment_cancelled": "أُلغي موعد",
+    "appointment_expired": "انتهت مهلة طلب موعد دون تأكيد",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -82,6 +89,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/mail/external/{ref_id}"
     if ref_type == "reminder" and ref_id:
         return f"/reminders/{ref_id}"
+    if ref_type == "appointment" and ref_id:
+        return f"/appointments/{ref_id}"
     if ref_type == "login_approval":
         return "/login-approvals"
     return "/notifications"

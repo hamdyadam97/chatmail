@@ -22,6 +22,7 @@ import { RequestTypesPage } from '../features/approvals/RequestTypesPage';
 import { VerifySignaturePage } from '../features/approvals/VerifySignaturePage';
 import { HomePage } from '../features/home/HomePage';
 import { RemindersPage, ReminderDetailPage } from '../features/reminders/pages';
+import { AppointmentsPage, AppointmentDetailPage } from '../features/appointments/pages';
 
 /** تحويل يحافظ على ?query (روابط المسودات/الإحالة/البحث القديمة). */
 function Redirect({ to }: { to: string }) {
@@ -72,6 +73,8 @@ export const router = createBrowserRouter([
       { path: 'search', element: <SearchPage /> },
       { path: 'reminders', element: <RemindersPage /> },
       { path: 'reminders/:id', element: <ReminderDetailPage /> },
+      { path: 'appointments', element: <AppointmentsPage /> },
+      { path: 'appointments/:id', element: <AppointmentDetailPage /> },
 
       { path: 'admin', element: <AdminHub /> },
       { path: 'employees', element: <EmployeesPages.Employees /> },

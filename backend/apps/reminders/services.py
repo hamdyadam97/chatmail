@@ -130,7 +130,8 @@ def _clean(data) -> dict:
             "repeat_minutes": repeat, "recurrence": recurrence}
 
 
-def create(creator, data, *, user_ids, include_me: bool) -> Reminder:
+def create(creator, data, *, user_ids, include_me: bool, notify_others: bool = True) -> Reminder:
+    """`notify_others=False`: the caller already told them (a confirmed appointment)."""
     clean = _clean(data)
     ids = list(dict.fromkeys(str(u) for u in user_ids or []))
     if include_me and str(creator.id) not in ids:
@@ -153,7 +154,7 @@ def create(creator, data, *, user_ids, include_me: bool) -> Reminder:
         first = next_time(r, now)
         ReminderTarget.objects.bulk_create([ReminderTarget(reminder=r, user_id=u, next_at=first) for u in ids])
         others = [u for u in ids if u != str(creator.id)]
-        if others:
+        if others and notify_others:
             notify(others, "reminder_assigned", ref_type="reminder", ref_id=r.id, actor=creator)
     log(actor=creator, action="reminder_created", target_type="reminder", target_id=r.id,
         metadata={"kind": r.kind, "people": len(ids), "self": str(creator.id) in ids})

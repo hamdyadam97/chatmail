@@ -1170,6 +1170,35 @@ async function main() {
       `warn=${warned} confirm=${confirmed} shell=${shellOpen} errors=${fresh.page.errors.join(' | ')}`);
     await fresh.context.close();
 
+    section('8ب-2) المواعيد');
+    // المدير يفتح أوقات الاستقبال (كل الأيام)، ahmed يطلب من المتاح، والمدير يؤكد فيصير تذكير اجتماع للاثنين.
+    await manager.page.goto(`${UI}/appointments?tab=settings`);
+    await manager.page.locator('[data-testid="appt-settings"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.locator('[data-testid="appt-enabled"]').check().catch(() => undefined);
+    for (const d of ['6', '0', '1', '2', '3', '4', '5']) await manager.page.locator(`[data-testid="appt-day-${d}"]`).check().catch(() => undefined);
+    await manager.page.locator('[data-testid="appt-save"]').click().catch(() => undefined);
+    const hoursSaved = await manager.page.locator('text=يستطيع الموظفون طلب مواعيد').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    check('المواعيد: المدير يفعّل أوقات الاستقبال', hoursSaved);
+
+    await ahmed.page.goto(`${UI}/appointments?tab=book`);
+    await ahmed.page.locator('[data-testid="appt-hosts"] button').first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.locator('[data-testid="appt-kind-visit"]').click({ timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.fill('#appt-subject', 'مناقشة خطة التدريب').catch(() => undefined);
+    await ahmed.page.locator('[data-testid="appt-slots"] button').first().click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.locator('[data-testid="appt-send"]').click({ timeout: 10000 }).catch(() => undefined);
+    const booked = await ahmed.page.locator('[data-testid="appt-sent"]').getByText('تم الحجز، في انتظار التأكيد').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    check('المواعيد: الموظف يختار من الأوقات المتاحة → «تم الحجز، في انتظار التأكيد»', booked);
+
+    await manager.page.goto(`${UI}/appointments?tab=incoming`);
+    await manager.page.locator('[data-testid="appt-row"]').filter({ hasText: 'مناقشة خطة التدريب' }).first().click({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.locator('[data-testid="appt-confirm"]').click({ timeout: 10000 }).catch(() => undefined);
+    const confirmedChip = await manager.page.locator('[data-testid="appt-detail"]').getByText('مؤكد', { exact: true }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    const reminderMade = await runPython(
+      'from apps.appointments.models import Appointment; a = Appointment.objects.get(status="confirmed"); ' +
+        'assert a.reminder and a.reminder.kind == "meeting" and a.reminder.targets.count() == 2',
+    ).then(() => true).catch(() => false);
+    check('المواعيد: المدير يؤكد من «طلبات لي» → تذكير اجتماع للاثنين', confirmedChip && reminderMade, `chip=${confirmedChip} reminder=${reminderMade}`);
+
     section('8ج) طلب بتوقيع (صرف)');
     // المسؤول يعرّف النوع: مدير الفرع ثم مدير النظام.
     await admin.page.goto(`${UI}/request-types`);
