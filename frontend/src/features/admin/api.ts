@@ -65,6 +65,8 @@ export interface TitleItem extends TitleRef {
 export interface TitleList {
   items: TitleItem[];
   can_edit: boolean;
+  /** كم شخصًا بلا لقب / بلا منصب بعد. */
+  unset: number;
 }
 
 export interface ManagedUser {
@@ -186,6 +188,18 @@ export const adminApi = {
     apiFetch<TitleList>(`/users/titles/${kind}/${id}/`, { method: 'PATCH', body: { name } }),
   reorderTitles: (kind: TitleKind, ids: string[]) =>
     apiFetch<TitleList>(`/users/titles/${kind}/`, { method: 'PUT', body: { ids } }),
+  /** هذا اللقب/المنصب لكل من ليس له واحد بعد (من له يبقى كما هو). */
+  fillUnset: (kind: TitleKind, id: string) =>
+    apiFetch<TitleList & { count: number }>(`/users/titles/${kind}/${id}/fill-unset/`, { method: 'POST' }),
+  /** تعيين جماعي: للمحددين، أو لكل نتائج فلتر القائمة. القيمة null = إزالة، والمفتاح الغائب = بلا تغيير. */
+  bulkTitles: (
+    filters: ManagedFilters,
+    body: { ids?: string[]; all?: boolean; honorific_id?: string | null; position_id?: string | null },
+  ) =>
+    apiFetch<{ changed: Partial<Record<TitleKind, number>> }>(`/users/managed/bulk-titles/?${managedQuery(filters).toString()}`, {
+      method: 'POST',
+      body,
+    }),
   deleteTitle: (kind: TitleKind, id: string) =>
     apiFetch<TitleList>(`/users/titles/${kind}/${id}/`, { method: 'DELETE' }),
   setNotifyEmail: (id: string, address: string) =>

@@ -7,6 +7,7 @@ Renaming or deleting a title rewrites the stored display names of its people.
 """
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .models import Honorific, Position, User
@@ -122,6 +123,41 @@ def remove(user, kind: str, item_id) -> int:
             u.save(update_fields=[field, "updated_at"])
         item.delete()
     return len(holders)
+
+
+def field_of(kind: str) -> str:
+    return "honorific" if model_for(kind) is Honorific else "position"
+
+
+def set_many(users, kind: str, item) -> int:
+    """Give `item` (None = clear) to every user in `users` (a queryset).
+    One pass, display names kept in step. Returns how many changed."""
+    field = field_of(kind)
+    now = timezone.now()
+    changed = []
+    with transaction.atomic():
+        for u in users.exclude(**{f"{field}_id": item.id if item else None}).select_related("honorific"):
+            setattr(u, field, item)
+            u.display_name = u.compose_display_name()
+            u.updated_at = now
+            changed.append(u)
+        User.objects.bulk_update(changed, [field, "display_name", "updated_at"], batch_size=500)
+    return len(changed)
+
+
+def unset_users(kind: str):
+    """Everyone (not deleted) still without a title / a position."""
+    return User.objects.filter(**{f"{field_of(kind)}__isnull": True}, purged_at__isnull=True)
+
+
+def fill_unset(user, kind: str, item_id) -> int:
+    """The one-click start: this entry for everyone who has none yet.
+    People who already have one keep theirs."""
+    _require_edit(user)
+    item = model_for(kind).objects.filter(id=item_id).first()
+    if item is None:
+        raise ValidationError({"id": "غير موجود."})
+    return set_many(unset_users(kind), kind, item)
 
 
 def items(kind: str) -> list[dict]:

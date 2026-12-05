@@ -548,6 +548,29 @@ async function main() {
     const seeded = await admin.page.locator('[data-testid="titles-honorifics"] li:has-text("أ.د.")').count();
     check('الألقاب والمناصب: القائمتان وإضافة منصب', posAdded && seeded > 0);
 
+    // «لكل من بلا منصب»: «موظف» للكل بضغطة، ومن له منصب (سلمى) يبقى كما هو.
+    const staffRow = admin.page.locator('[data-testid="titles-positions"] li').filter({ hasText: /^موظف/ }).first();
+    await staffRow.locator('[data-testid="title-fill-positions"]').click({ timeout: 10000 }).catch(() => undefined);
+    await staffRow.locator('[data-testid="title-fill-confirm-positions"]').click({ timeout: 5000 }).catch(() => undefined);
+    const filledNote = await admin.page.locator('[data-testid="title-notice-positions"]').innerText({ timeout: 10000 }).catch(() => '');
+    const filledDb = await runPython("from apps.accounts.models import User; "
+      + "assert not User.objects.filter(position__isnull=True, purged_at__isnull=True).exists(); "
+      + "assert User.objects.get(username='salma.imp').position.name == 'المدير الإقليمي'").then(() => true).catch(() => false);
+    check('الألقاب والمناصب: «لكل من بلا منصب» بضغطة ومن له منصب يبقى', filledNote.includes('موظف') && filledDb, filledNote);
+
+    // تحديد جماعي في قائمة الموظفين: «مدير فرع» للمحدد.
+    await admin.page.goto(`${UI}/employees`);
+    await admin.page.locator('tbody tr').filter({ hasText: 'salma.imp' }).first().locator('[data-testid="row-check"]')
+      .check({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'لقب ومنصب للمحددين' }).click({ timeout: 5000 }).catch(() => undefined);
+    await admin.page.selectOption('#bulk-position', { label: 'مدير فرع' }).catch(() => undefined);
+    await admin.page.locator('[data-testid="bulk-titles"] button[type="submit"]').click({ timeout: 5000 }).catch(() => undefined);
+    const bulkMsg = await admin.page.locator('[data-testid="bulk-titles-result"]').innerText({ timeout: 10000 }).catch(() => '');
+    const bulkDb = await runPython("from apps.accounts.models import User; "
+      + "assert User.objects.get(username='salma.imp').position.name == 'مدير فرع'").then(() => true).catch(() => false);
+    check('الموظفون: لقب ومنصب للمحددين دفعة واحدة', bulkMsg.includes('تغيّر 1') && bulkDb, bulkMsg);
+    await admin.page.getByRole('button', { name: 'إغلاق' }).first().click({ timeout: 5000 }).catch(() => undefined);
+
     section('2) مراسلة عبر الواجهة');
     const subject = `اختبار واجهة ${Date.now()}`;
     const body = 'نص سري لا يراه غير أطرافه — سطر ثانٍ للتأكد.';

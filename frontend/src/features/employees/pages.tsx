@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { externalApi } from '../external/service';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Contact, Download, FileSpreadsheet, FileText, KeyRound, LogOut, Plus, Search, ShieldOff, Trash2, UserCheck, UserX, Globe, Mail } from 'lucide-react';
+import { Award, Contact, Download, FileSpreadsheet, FileText, KeyRound, LogOut, Plus, Search, ShieldOff, Trash2, UserCheck, UserX, Globe, Mail } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { ApiError, toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
@@ -11,6 +11,7 @@ import {
   EMPLOYMENT_LABELS,
   unitLabel,
   type EmploymentType,
+  type ManagedFilters,
   type ManagedUser,
   type UnitChoice,
 } from '../admin/api';
@@ -365,6 +366,103 @@ function TitleEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: (
         يظهر للناس: <strong className="text-gray-800" data-testid="title-preview">{[label, name].filter(Boolean).join(' ')}{(pos || job) ? ` — ${pos || job}` : ''}</strong>
       </p>
     </form>
+  );
+}
+
+/** لقب/منصب لمجموعة: المحددون، أو كل نتائج الفلتر الحالي. «بلا تغيير» يترك الحقل كما هو. */
+function BulkTitles({
+  filters,
+  selected,
+  total,
+  onClose,
+  onDone,
+}: {
+  filters: ManagedFilters;
+  selected: string[];
+  total: number;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { data: honorifics } = useQuery({ queryKey: ['admin', 'titles', 'honorifics'], queryFn: () => adminApi.titles('honorifics') });
+  const { data: positions } = useQuery({ queryKey: ['admin', 'titles', 'positions'], queryFn: () => adminApi.titles('positions') });
+  const [scope, setScope] = useState<'selected' | 'all'>(selected.length ? 'selected' : 'all');
+  const [honorific, setHonorific] = useState('keep');
+  const [position, setPosition] = useState('keep');
+  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const count = scope === 'selected' ? selected.length : total;
+  const pick = (v: string) => (v === 'none' ? null : v);
+  const save = useMutation({
+    mutationFn: () =>
+      adminApi.bulkTitles(filters, {
+        ...(scope === 'selected' ? { ids: selected } : { all: true }),
+        ...(honorific !== 'keep' ? { honorific_id: pick(honorific) } : {}),
+        ...(position !== 'keep' ? { position_id: pick(position) } : {}),
+      }),
+    onSuccess: (r) => {
+      const n = Math.max(r.changed.honorifics ?? 0, r.changed.positions ?? 0);
+      setResult(n ? `تم — تغيّر ${n} موظف.` : 'لا تغيير — كانوا عليه بالفعل.');
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  return (
+    <Modal title="اللقب والمنصب لمجموعة" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          save.mutate();
+        }}
+        data-testid="bulk-titles"
+      >
+        <fieldset className="space-y-2 text-sm">
+          <legend className="mb-1 font-medium text-gray-700">على من؟</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-scope" checked={scope === 'selected'} disabled={!selected.length} onChange={() => setScope('selected')} />
+            المحددون في القائمة ({selected.length})
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-scope" checked={scope === 'all'} onChange={() => setScope('all')} data-testid="bulk-scope-all" />
+            كل نتائج البحث والفلتر الحالي ({total})
+          </label>
+        </fieldset>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div>
+            <label htmlFor="bulk-honorific" className="mb-1 block text-sm font-medium text-gray-700">اللقب</label>
+            <select id="bulk-honorific" className={PICK} value={honorific} onChange={(e) => setHonorific(e.target.value)}>
+              <option value="keep">بلا تغيير</option>
+              <option value="none">إزالة اللقب</option>
+              {honorifics?.items.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="bulk-position" className="mb-1 block text-sm font-medium text-gray-700">المنصب</label>
+            <select id="bulk-position" className={PICK} value={position} onChange={(e) => setPosition(e.target.value)}>
+              <option value="keep">بلا تغيير</option>
+              <option value="none">إزالة المنصب</option>
+              {positions?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+        </div>
+        <p className="text-xs text-gray-500">
+          يُطبَّق على من تديرهم فقط. لإعطاء لقب لكل من بلا لقب دون المساس بمن له لقب، استخدم «لكل من بلا لقب» في صفحة «الألقاب والمناصب».
+        </p>
+        {result && <p className="text-sm text-emerald-700" data-testid="bulk-titles-result">{result}</p>}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {result ? 'إغلاق' : 'إلغاء'}
+          </Button>
+          {!result && (
+            <Button type="submit" disabled={!count || (honorific === 'keep' && position === 'keep')} loading={save.isPending}>
+              تطبيق على {count} موظف
+            </Button>
+          )}
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -752,6 +850,7 @@ export function Employees() {
   const [deleting, setDeleting] = useState<ManagedUser | null>(null);
   const [checked, setChecked] = useState<Map<string, ManagedUser>>(new Map());
   const [bulk, setBulk] = useState(false);
+  const [bulkTitles, setBulkTitles] = useState(false);
   const { user: me } = useAuth();
   const canDelete = (u: ManagedUser) => (me?.show_admin || !u.last_login_at) && String(me?.id) !== u.id;
   const toggle = (u: ManagedUser, on: boolean) =>
@@ -802,6 +901,10 @@ export function Employees() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-gray-900">الموظفون</h2>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setBulkTitles(true)} data-testid="bulk-titles-open">
+            <Award className="h-4 w-4" />
+            لقب ومنصب لمجموعة
+          </Button>
           <Button variant="outline" onClick={() => setImporting(true)}>
             <FileSpreadsheet className="h-4 w-4" />
             استيراد من Excel
@@ -922,10 +1025,16 @@ export function Employees() {
           {checked.size > 0 && (
             <div className="flex flex-wrap items-center gap-3 border-b border-red-100 bg-red-50/60 px-4 py-2 text-sm" data-testid="bulk-bar">
               <span className="font-medium text-gray-800">محدد: {checked.size}</span>
-              <Button size="sm" variant="danger" onClick={() => setBulk(true)}>
-                <Trash2 className="h-4 w-4" />
-                حذف المحددين
+              <Button size="sm" variant="outline" onClick={() => setBulkTitles(true)}>
+                <Award className="h-4 w-4" />
+                لقب ومنصب للمحددين
               </Button>
+              {[...checked.values()].some(canDelete) && (
+                <Button size="sm" variant="danger" onClick={() => setBulk(true)}>
+                  <Trash2 className="h-4 w-4" />
+                  حذف المحددين
+                </Button>
+              )}
               <button type="button" className="text-xs text-gray-500 hover:underline" onClick={() => setChecked(new Map())}>
                 إلغاء التحديد
               </button>
@@ -936,15 +1045,13 @@ export function Employees() {
               <tr>
                 <th className="w-10 px-2 py-2">
                   {(() => {
-                    const pageDeletable = data.results.filter(canDelete);
-                    const all = pageDeletable.length > 0 && pageDeletable.every((u) => checked.has(u.id));
+                    const all = data.results.every((u) => checked.has(u.id));
                     return (
                       <input
                         type="checkbox"
                         aria-label="تحديد كل الصفحة"
-                        disabled={!pageDeletable.length}
                         checked={all}
-                        onChange={(e) => pageDeletable.forEach((u) => toggle(u, e.target.checked))}
+                        onChange={(e) => data.results.forEach((u) => toggle(u, e.target.checked))}
                         className="h-4 w-4 accent-red-600"
                       />
                     );
@@ -964,19 +1071,18 @@ export function Employees() {
                 return (
                   <tr key={u.id} onClick={() => setSelected(u)} className={cn('cursor-pointer border-t border-gray-100 hover:bg-gray-50', checked.has(u.id) && 'bg-red-50/40')}>
                     <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      {canDelete(u) && (
-                        <input
-                          type="checkbox"
-                          aria-label={`تحديد ${u.username}`}
-                          data-testid="row-check"
-                          checked={checked.has(u.id)}
-                          onChange={(e) => toggle(u, e.target.checked)}
-                          className="h-4 w-4 accent-red-600"
-                        />
-                      )}
+                      <input
+                        type="checkbox"
+                        aria-label={`تحديد ${u.username}`}
+                        data-testid="row-check"
+                        checked={checked.has(u.id)}
+                        onChange={(e) => toggle(u, e.target.checked)}
+                        className="h-4 w-4 accent-red-600"
+                      />
                     </td>
                     <td className="px-4 py-2">
-                      <div className="font-medium text-gray-900">{u.full_name || u.username}</div>
+                      <div className="font-medium text-gray-900">{u.display_name || u.full_name || u.username}</div>
+                      {u.position && <div className="text-xs text-gray-600">{u.position.name}</div>}
                       <div className="text-xs text-gray-500" dir="ltr">{u.username}</div>
                     </td>
                     <td className="px-4 py-2 text-gray-700">
@@ -1039,7 +1145,7 @@ export function Employees() {
       {importing && <ImportEmployees onClose={() => setImporting(false)} onDone={refresh} />}
       {bulk && (
         <BulkDelete
-          users={[...checked.values()]}
+          users={[...checked.values()].filter(canDelete)}
           onClose={() => setBulk(false)}
           onDone={(deleted) => {
             setChecked((prev) => {
@@ -1048,6 +1154,19 @@ export function Employees() {
               return next;
             });
             void refresh();
+          }}
+        />
+      )}
+      {bulkTitles && (
+        <BulkTitles
+          filters={filters}
+          selected={[...checked.keys()]}
+          total={data?.count ?? 0}
+          onClose={() => setBulkTitles(false)}
+          onDone={() => {
+            void refresh();
+            void queryClient.invalidateQueries({ queryKey: ['admin', 'titles'] });
+            void queryClient.invalidateQueries({ queryKey: ['directory-users'] });
           }}
         />
       )}

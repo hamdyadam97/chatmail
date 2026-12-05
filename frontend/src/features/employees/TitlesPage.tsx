@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { Button, Card, Input, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { adminApi, type TitleItem, type TitleKind, type TitleList } from '../admin/api';
@@ -30,7 +30,11 @@ function Row({
   onMove,
   onRename,
   onDelete,
+  unset,
+  onFill,
 }: {
+  unset: number;
+  onFill: () => void;
   kind: TitleKind;
   item: TitleItem;
   first: boolean;
@@ -44,8 +48,10 @@ function Row({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [confirming, setConfirming] = useState(false);
+  const [filling, setFilling] = useState(false);
+  const none = kind === 'honorifics' ? 'لقب' : 'منصب';
   return (
-    <li className="flex items-center gap-2 py-2" data-testid={`title-row-${kind}`}>
+    <li className="flex flex-wrap items-center gap-2 py-2" data-testid={`title-row-${kind}`}>
       {editing ? (
         <form
           className="flex flex-1 items-center gap-2"
@@ -69,7 +75,31 @@ function Row({
           <p className="text-xs text-gray-500">{META[kind].example(item.name)} · {item.people ? `${item.people} موظف` : 'لا أحد بعد'}</p>
         </div>
       )}
-      {canEdit && !editing && (
+      {canEdit && !editing && unset > 0 && (
+        filling ? (
+          <span className="flex shrink-0 items-center gap-1">
+            <Button size="sm" loading={busy} onClick={() => { onFill(); setFilling(false); }} data-testid={`title-fill-confirm-${kind}`}>
+              تأكيد: «{item.name}» لـ{unset} موظف
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setFilling(false)}>
+              تراجع
+            </Button>
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => setFilling(true)}
+            title={`أعطِ «${item.name}» لكل من ليس له ${none} — من له ${none} يبقى كما هو`}
+            data-testid={`title-fill-${kind}`}
+          >
+            <Users className="h-4 w-4" />
+            لكل من بلا {none}
+          </Button>
+        )
+      )}
+      {canEdit && !editing && !filling && (
         <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="ghost" disabled={first || busy} onClick={() => onMove(-1)} aria-label="لأعلى">
             <ArrowUp className="h-4 w-4" />
@@ -106,6 +136,7 @@ function TitleListCard({ kind }: { kind: TitleKind }) {
   const { data, isLoading, error } = useQuery({ queryKey: key, queryFn: () => adminApi.titles(kind) });
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const done = (list: TitleList) => {
     qc.setQueryData(key, list);
     setMessage(null);
@@ -151,6 +182,15 @@ function TitleListCard({ kind }: { kind: TitleKind }) {
               onMove={(dir) => move(i, dir)}
               onRename={(n) => op.mutate(() => adminApi.renameTitle(kind, item.id, n))}
               onDelete={() => op.mutate(() => adminApi.deleteTitle(kind, item.id))}
+              unset={data?.unset ?? 0}
+              onFill={() =>
+                op.mutate(() =>
+                  adminApi.fillUnset(kind, item.id).then((r) => {
+                    setNotice(`أُعطي «${item.name}» لـ${r.count} موظف.`);
+                    return r;
+                  }),
+                )
+              }
             />
           ))}
         </ul>
@@ -180,6 +220,12 @@ function TitleListCard({ kind }: { kind: TitleKind }) {
         </form>
       )}
       {data && !canEdit && <p className="text-xs text-gray-500">تعديل القائمة لمدير الحسابات المركزي فقط.</p>}
+      {data && data.unset > 0 && (
+        <p className="text-xs text-amber-700">
+          {data.unset} موظف بلا {kind === 'honorifics' ? 'لقب' : 'منصب'} بعد — زر «لكل من بلا …» يعطيهم الاختيار بضغطة، ومن له واحد يبقى كما هو.
+        </p>
+      )}
+      {notice && <p className="text-sm text-emerald-700" data-testid={`title-notice-${kind}`}>{notice}</p>}
       {message && <p className="text-sm text-red-600">{message}</p>}
     </Card>
   );

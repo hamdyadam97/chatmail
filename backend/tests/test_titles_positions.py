@@ -127,3 +127,43 @@ def test_import_reads_title_and_position(api_client, people, tmp_path, branch_a,
     template = api_client.get(f"{USERS}import/template/", **people["h_admin"])
     header = next(openpyxl.load_workbook(io.BytesIO(template.content)).active.iter_rows(values_only=True))
     assert "اللقب" in header and "المنصب" in header
+
+
+def test_one_click_for_everyone_without_and_bulk_by_filter(api_client, people, user_factory, branch_a, branch_b):
+    dr, ustaz = Honorific.objects.get(name="د."), Honorific.objects.get(name="أ.")
+    branch_mgr = Position.objects.get(name="مدير فرع")
+    emp, other = people["emp"], people["other"]
+    faw = make_employee(user_factory, "tt_faw", branch_b)
+    api_client.patch(f"{USERS}{emp.id}/", {"honorific_id": str(dr.id)}, format="json", **people["h_admin"])
+
+    listing = api_client.get(f"{USERS}titles/honorifics/", **people["h_admin"]).json()
+    without = listing["unset"]
+    assert without >= 3
+    # Only the central manager fills everyone.
+    assert api_client.post(f"{USERS}titles/honorifics/{ustaz.id}/fill-unset/",
+                           **people["h_scoped"]).status_code == 403
+    filled = api_client.post(f"{USERS}titles/honorifics/{ustaz.id}/fill-unset/", **people["h_admin"]).json()
+    assert filled["count"] == without and filled["unset"] == 0
+    emp.refresh_from_db(); other.refresh_from_db()
+    assert emp.honorific_id == dr.id  # kept his own
+    assert other.display_name == f"أ. {other.full_name}"
+    assert AuditLog.objects.get(action="honorifics_filled").metadata == {"count": without}
+
+    # Bulk by the list filter: a branch-scoped manager reaches only his branch.
+    r = api_client.post(f"{USERS}managed/bulk-titles/?status=all", {"all": True, "position_id": str(branch_mgr.id)},
+                        format="json", **people["h_scoped"])
+    assert r.status_code == 200
+    faw.refresh_from_db(); other.refresh_from_db()
+    assert faw.position_id is None and other.position_id == branch_mgr.id
+    # By ticked ids; null clears.
+    r = api_client.post(f"{USERS}managed/bulk-titles/", {"ids": [str(other.id)], "honorific_id": None},
+                        format="json", **people["h_admin"])
+    assert r.json()["changed"] == {"honorifics": 1}
+    other.refresh_from_db()
+    assert other.honorific_id is None and other.display_name == other.full_name
+    assert api_client.post(f"{USERS}managed/bulk-titles/", {"ids": ["x"], "honorific_id": None}, format="json",
+                           **people["h_admin"]).status_code == 400
+    assert api_client.post(f"{USERS}managed/bulk-titles/", {"ids": [str(other.id)]}, format="json",
+                           **people["h_admin"]).status_code == 400
+    assert api_client.post(f"{USERS}managed/bulk-titles/", {"all": True, "honorific_id": None}, format="json",
+                           **people["h_emp"]).status_code == 403
