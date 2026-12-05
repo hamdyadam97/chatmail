@@ -179,6 +179,8 @@ export default function ApprovalScreen() {
           </Pressable>
         )}
 
+        {req.presigned_by && <PresignedBox request={req} onDone={(r) => setReq(r)} />}
+
         {req.executor && (req.status === 'approved' || req.status === 'completed') && (
           <View style={[styles.notice, { flexDirection: row, backgroundColor: req.status === 'completed' ? colors.successSoft : colors.navySoft }]}>
             <Ionicons
@@ -357,6 +359,55 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
 }
 
 /** المنفّذ (مثل المحاسب): «تم التنفيذ» بملاحظة وإيصال اختياريين، أو «تعذّر التنفيذ» بالسبب. */
+/** رُفع «معتمدًا وموقّعًا مسبقًا»: من ذُكر أنه وقّعه، و«لم أوقّعه» له وحده. */
+function PresignedBox({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
+  const [busy, setBusy] = useState(false);
+  const signer = request.presigned_by!.full_name;
+  const dispute = () =>
+    Alert.alert('لم أوقّعه', `سيتوقف الطلب ولا يُنفَّذ، ويُبلَّغ مقدّمه والمنفّذ.`, [
+      { text: 'تراجع', style: 'cancel' },
+      {
+        text: 'لم أوقّعه',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            onDone(await approvalsApi.dispute(request.id, ''));
+            success();
+          } catch (err) {
+            Alert.alert('تعذرت العملية', errorText(err));
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  if (request.presigned_disputed_at) {
+    return (
+      <View style={[styles.notice, { flexDirection: row, backgroundColor: colors.dangerSoft }]}>
+        <Ionicons name="alert-circle" size={22} color={colors.danger} />
+        <T style={{ flex: 1, fontSize: font.small, lineHeight: 22, color: colors.danger }}>
+          رُفع على أنه موقّع من {signer}، وأفاد أنه لم يوقّعه
+          {request.status === 'completed' ? ' — وكان قد نُفّذ قبل ذلك.' : ' — أُوقف الطلب ولا يُنفَّذ.'}
+        </T>
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.card, { backgroundColor: colors.navySoft }]}>
+      <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+        <Ionicons name="create-outline" size={22} color={colors.navy} />
+        <T style={{ flex: 1, fontSize: font.small, lineHeight: 22 }}>
+          معتمد خارج النظام — موقّع من {signer} بحسب مقدّم الطلب. راجع التوقيع في الملف قبل التنفيذ.
+        </T>
+      </View>
+      {request.can_dispute && (
+        <Button title="لم أوقّعه" icon="close-circle-outline" variant="danger" loading={busy} onPress={dispute} />
+      )}
+    </View>
+  );
+}
+
 function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [mode, setMode] = useState<'done' | 'blocked'>('done');
   const [note, setNote] = useState('');

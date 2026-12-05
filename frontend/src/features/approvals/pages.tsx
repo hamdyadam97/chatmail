@@ -467,13 +467,26 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
   const [deliverTo, setDeliverTo] = useState<string[]>([]);
   const [deliverCc, setDeliverCc] = useState<string[]>([]);
   const [watchers, setWatchers] = useState<string[]>([]);
+  // «معتمد وموقّع مسبقًا»: من وقّعه (من معتمدي النوع) — يذهب للمنفّذ مباشرة.
+  const [presigned, setPresigned] = useState(false);
+  const [signer, setSigner] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const chosen = types?.find((t) => t.id === typeId);
+  const signers = chosen?.presigned_signers ?? [];
+  const isPresigned = presigned && signers.length > 0;
   const submit = useMutation({
-    mutationFn: () => approvalsApi.fileRequest({ workflow_id: typeId, title, note, file: file!, deliver_to: deliverTo, deliver_cc: deliverCc, watchers }),
+    mutationFn: () =>
+      approvalsApi.fileRequest({
+        workflow_id: typeId,
+        title,
+        note,
+        file: file!,
+        watchers,
+        ...(isPresigned ? { presigned_by: signer } : { deliver_to: deliverTo, deliver_cc: deliverCc }),
+      }),
     onSuccess: (r) => onDone(r.id),
     onError: (err) => setError(toUserMessage(err, 'تعذر تقديم الطلب')),
   });
-  const chosen = types?.find((t) => t.id === typeId);
   return (
     <Card className="space-y-3 p-5" data-testid="new-request">
       <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
@@ -497,7 +510,42 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
           <Input id="req-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: صرف مستلزمات مكتبية" />
         </div>
       </div>
-      {chosen && (
+      {chosen && signers.length > 0 && (
+        <fieldset className="space-y-2 rounded-lg border border-gray-200 p-3 text-sm" data-testid="presigned-field">
+          <legend className="px-1 font-medium text-gray-800">حالة الطلب</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="req-presigned" checked={!presigned} onChange={() => setPresigned(false)} />
+            يحتاج اعتماد — يمر على {chosen.steps.length} خطوة ويوقّع كل معتمد على الملف
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="req-presigned" checked={presigned} onChange={() => setPresigned(true)} data-testid="presigned-yes" />
+            معتمد وموقّع مسبقًا — يذهب إلى {chosen.executor?.full_name ?? 'المنفّذ'} للتنفيذ مباشرة
+          </label>
+          {presigned && (
+            <div className="space-y-1 ps-6">
+              <Label htmlFor="req-signer">من وقّعه؟</Label>
+              <select
+                id="req-signer"
+                value={signer}
+                onChange={(e) => setSigner(e.target.value)}
+                className="h-10 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm md:w-80"
+              >
+                <option value="">اختر…</option>
+                {signers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-amber-700">
+                يصله إشعار بأن الطلب رُفع على أنه موقّع منه، ويستطيع أن يرد «لم أوقّعه» فيتوقف الطلب. ارفع الملف وعليه التوقيع
+                ظاهرًا ليراجعه المنفّذ.
+              </p>
+            </div>
+          )}
+        </fieldset>
+      )}
+      {chosen && !isPresigned && signers.length === 0 && (
         <p className="text-xs text-gray-500">يمر الطلب على {chosen.steps.length} خطوة اعتماد، وكل معتمد يوقّع على الملف.</p>
       )}
       <div>
@@ -517,6 +565,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
         </p>
         <RecipientPicker id="req-watchers" label="نسخة" value={watchers} onChange={setWatchers} />
       </div>
+      {!isPresigned && (
       <div className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3" data-testid="deliver-after">
         <p className="text-sm font-medium text-gray-800">يُرسل بعد الاعتماد إلى (اختياري)</p>
         <p className="text-xs text-gray-500">
@@ -528,6 +577,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
           <RecipientPicker id="deliver-cc" label="نسخة" value={deliverCc} onChange={setDeliverCc} />
         </div>
       </div>
+      )}
       <div>
         <Label htmlFor="req-note">ملاحظة (اختياري)</Label>
         <textarea id="req-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="w-full rounded-lg border border-gray-300 p-2 text-sm" />
@@ -537,8 +587,13 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
         <Button size="sm" variant="outline" onClick={onCancel}>
           إلغاء
         </Button>
-        <Button size="sm" disabled={!typeId || !title.trim() || !file} loading={submit.isPending} onClick={() => submit.mutate()}>
-          تقديم الطلب
+        <Button
+          size="sm"
+          disabled={!typeId || !title.trim() || !file || (isPresigned && !signer)}
+          loading={submit.isPending}
+          onClick={() => submit.mutate()}
+        >
+          {isPresigned ? 'رفع للتنفيذ' : 'تقديم الطلب'}
         </Button>
       </div>
     </Card>
@@ -770,6 +825,7 @@ function ApprovalDetail({ id }: { id: string }) {
           </div>
         )}
 
+        {request.presigned_by && <PresignedBox request={request} onDone={() => void refresh()} />}
         <StepsView
           request={request}
           onRemove={isRequester ? (uid, name) => setRemovingUser({ id: uid, name }) : undefined}
@@ -1032,6 +1088,60 @@ function NoteField({ value, onChange, label }: { value: string; onChange: (v: st
 }
 
 /** المنفّذ (مثل المحاسب): «تم التنفيذ» بملاحظة وإيصال اختياريين، أو «تعذّر التنفيذ» بالسبب. */
+/** رُفع «معتمدًا وموقّعًا مسبقًا»: من ذُكر أنه وقّعه، و«لم أوقّعه» له وحده. */
+function PresignedBox({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const dispute = useMutation({
+    mutationFn: () => approvalsApi.dispute(request.id, note.trim()),
+    onSuccess: () => {
+      setOpen(false);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذرت العملية')),
+  });
+  const signer = request.presigned_by!.full_name;
+  if (request.presigned_disputed_at) {
+    return (
+      <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="presigned-box">
+        رُفع على أنه موقّع من {signer}، وأفاد {signer} أنه لم يوقّعه ({formatDate(request.presigned_disputed_at)})
+        {request.status === 'completed' ? ' — وكان قد نُفّذ قبل ذلك.' : ' — أُوقف الطلب ولا يُنفَّذ.'}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 text-sm text-violet-900" data-testid="presigned-box">
+      <p>
+        <strong>معتمد خارج النظام</strong> — موقّع من {signer} بحسب مقدّم الطلب. لم يمر بخطوات اعتماد هنا؛ راجع التوقيع في الملف
+        قبل التنفيذ.
+      </p>
+      {request.can_dispute &&
+        (open ? (
+          <div className="space-y-2">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة (اختياري)" />
+            <div className="flex gap-2">
+              <Button size="sm" variant="danger" loading={dispute.isPending} onClick={() => dispute.mutate()} data-testid="dispute-confirm">
+                تأكيد: لم أوقّعه — أوقف الطلب
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+                تراجع
+              </Button>
+            </div>
+            {error && <p className="text-red-600">{error}</p>}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>ذُكر أنك وقّعت هذا الطلب. إن لم توقّعه:</span>
+            <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="dispute-open">
+              لم أوقّعه
+            </Button>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);

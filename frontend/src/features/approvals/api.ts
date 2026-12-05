@@ -40,7 +40,7 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed';
+  | 'executed' | 'not_executed' | 'presigned' | 'disputed';
 
 export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
@@ -132,6 +132,12 @@ export interface ApprovalRequest {
   execution_blocked_at?: string | null;
   /** إيصال التنفيذ (اختياري). */
   execution_file?: FileRef | null;
+  /** رُفع «موقّعًا مسبقًا» خارج النظام — موقّع من هذا الشخص بحسب مقدّم الطلب. */
+  presigned_by?: UserRef | null;
+  /** الموقّع المذكور أفاد «لم أوقّعه». */
+  presigned_disputed_at?: string | null;
+  /** أنا الموقّع المذكور: «لم أوقّعه». */
+  can_dispute?: boolean;
 }
 
 export interface FileRef {
@@ -160,6 +166,10 @@ export interface WorkflowTemplate {
   signable?: boolean;
   /** «بعد الاعتماد يُنفّذه». */
   executor?: UserRef | null;
+  /** «يقبل طلبات موقّعة مسبقًا»: تذهب للمنفّذ مباشرة. */
+  allow_presigned?: boolean;
+  /** في «طلب جديد»: من يمكن ذكره موقّعًا (معتمدو النوع لي). */
+  presigned_signers?: UserRef[];
   steps: Array<{ step_order: number; type: 'all' | 'any'; approver_selectors: Array<Record<string, string>> }>;
 }
 
@@ -235,7 +245,11 @@ export const approvalsApi = {
     signable: true;
     steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
     executor_id?: string | null;
+    allow_presigned?: boolean;
   }) => apiFetch<WorkflowTemplate>('/approvals/workflows/', { method: 'POST', body }),
+  /** «لم أوقّعه»: الموقّع المذكور لطلب رُفع موقّعًا مسبقًا. */
+  dispute: (id: string, note: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/dispute/`, { method: 'POST', body: { note } }),
   withdraw: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
   /** تعليق على الطلب، أو رد على ملاحظة في سجله. */
   comment: (id: string, text: string, replyTo?: string | null) =>
@@ -249,11 +263,22 @@ export const approvalsApi = {
       name: string;
       steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
       executor_id?: string | null;
+      allow_presigned?: boolean;
     },
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */
   requestTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/request-types/'),
-  fileRequest: (body: { workflow_id: string; title: string; note: string; file: File; deliver_to?: string[]; deliver_cc?: string[]; watchers?: string[] }) => {
+  fileRequest: (body: {
+    workflow_id: string;
+    title: string;
+    note: string;
+    file: File;
+    deliver_to?: string[];
+    deliver_cc?: string[];
+    watchers?: string[];
+    /** موقّع مسبقًا من هذا المعتمد: يذهب للمنفّذ مباشرة. */
+    presigned_by?: string | null;
+  }) => {
     const form = new FormData();
     form.append('workflow_id', body.workflow_id);
     form.append('title', body.title);
@@ -261,6 +286,7 @@ export const approvalsApi = {
     for (const id of body.deliver_to ?? []) form.append('deliver_to', id);
     for (const id of body.deliver_cc ?? []) form.append('deliver_cc', id);
     for (const id of body.watchers ?? []) form.append('watchers', id);
+    if (body.presigned_by) form.append('presigned_by', body.presigned_by);
     form.append('file', body.file, body.file.name);
     return rawFetch('/approvals/file-request/', { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
@@ -328,4 +354,6 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   comment: 'علّق',
   executed: 'نفّذ الطلب ✓',
   not_executed: 'تعذّر عليه التنفيذ',
+  presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
+  disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
 };

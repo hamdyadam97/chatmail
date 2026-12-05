@@ -49,6 +49,8 @@ TITLES = {
     "reminder_done": "أنجز أحد المكلّفين مهمة حددتها",
     "approval_watch_approved": "اعتُمد طلب أنت نسخة فيه للعلم",
     "approval_watch_rejected": "رُفض طلب أنت نسخة فيه للعلم",
+    "approval_presigned": "رُفع طلب على أنه موقّع منك — راجعه، وإن لم توقّعه فاضغط «لم أوقّعه»",
+    "approval_disputed": "أفاد الموقّع المذكور أنه لم يوقّع طلبًا — أُوقف الطلب",
     "appointment_requested": "طلب موعد جديد بانتظار ردك",
     "appointment_confirmed": "تم تأكيد موعد",
     "appointment_declined": "اعتُذر عن موعد طلبته",

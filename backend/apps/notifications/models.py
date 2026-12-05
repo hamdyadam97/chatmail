@@ -48,6 +48,8 @@ class Notification(models.Model):
         ("reminder_done", "أُنجزت مهمة"),
         ("approval_watch_approved", "اعتُمد طلب أنت نسخة فيه"),
         ("approval_watch_rejected", "رُفض طلب أنت نسخة فيه"),
+        ("approval_presigned", "رُفع طلب على أنه موقّع منك"),
+        ("approval_disputed", "أفاد الموقّع أنه لم يوقّع طلبًا"),
         ("appointment_requested", "طلب موعد"),
         ("appointment_confirmed", "تأكيد موعد"),
         ("appointment_declined", "اعتذار عن موعد"),

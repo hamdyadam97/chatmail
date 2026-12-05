@@ -39,6 +39,10 @@ class ApprovalWorkflow(models.Model):
     executor = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # «يقبل طلبات موقّعة مسبقًا» (user decision 2026-12-05): a request already
+    # signed on paper goes straight to the executor; the named signer is told
+    # and may answer «لم أوقّعه». Off unless the administrator turns it on.
+    allow_presigned = models.BooleanField(default=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="approval_workflows"
     )
@@ -135,6 +139,13 @@ class ApprovalRequest(models.Model):
         "correspondence.StoredFile", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     execution_blocked_at = models.DateTimeField(null=True, blank=True)
+    # Filed as already signed (outside the system), by whom per the requester —
+    # no steps; it starts approved. If that person answers «لم أوقّعه» the
+    # request stops (rejected) and this records when.
+    presigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    presigned_disputed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "approval_requests"
@@ -256,6 +267,9 @@ class ApprovalEvent(models.Model):
         # After approval: the executor carried it out, or could not (with the reason).
         ("executed", "تم التنفيذ"),
         ("not_executed", "تعذّر التنفيذ"),
+        # Filed as already signed outside the system, and the named signer's «لم أوقّعه».
+        ("presigned", "رُفع موقّعًا مسبقًا"),
+        ("disputed", "أفاد الموقّع أنه لم يوقّع"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

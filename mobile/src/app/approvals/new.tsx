@@ -29,6 +29,9 @@ export default function NewRequestScreen() {
   const [file, setFile] = useState<Picked | null>(null);
   const [deliverTo, setDeliverTo] = useState<DirectoryUser[]>([]);
   const [watchers, setWatchers] = useState<DirectoryUser[]>([]);
+  // «معتمد وموقّع مسبقًا»: من وقّعه — يذهب للمنفّذ مباشرة.
+  const [presigned, setPresigned] = useState(false);
+  const [signer, setSigner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,12 +69,23 @@ export default function NewRequestScreen() {
     }
   };
 
+  const chosen = types?.find((t) => t.id === typeId);
+  const signers = chosen?.presigned_signers ?? [];
+  const isPresigned = presigned && signers.length > 0;
+
   const submit = async () => {
-    if (!typeId || !file) return;
+    if (!typeId || !file || (isPresigned && !signer)) return;
     setBusy(true);
     setError(null);
     try {
-      const req = await fileRequest({ workflowId: typeId, title: title.trim(), note: note.trim(), file, deliverTo: deliverTo.map((u) => String(u.id)), watchers: watchers.map((u) => String(u.id)) });
+      const req = await fileRequest({
+        workflowId: typeId,
+        title: title.trim(),
+        note: note.trim(),
+        file,
+        watchers: watchers.map((u) => String(u.id)),
+        ...(isPresigned ? { presignedBy: signer } : { deliverTo: deliverTo.map((u) => String(u.id)) }),
+      });
       success();
       router.replace(`/approvals/${req.id}`);
     } catch (err) {
@@ -105,6 +119,7 @@ export default function NewRequestScreen() {
                 onPress={() => {
                   tap();
                   setTypeId(t.id);
+                  setSigner(null);
                 }}
                 style={[styles.type, typeId === t.id && styles.typeActive]}
               >
@@ -112,6 +127,42 @@ export default function NewRequestScreen() {
               </Pressable>
             ))}
           </View>
+        )}
+
+        {signers.length > 0 && (
+          <>
+            <T style={styles.label}>حالة الطلب</T>
+            <View style={{ gap: 8 }}>
+              <Choice active={!presigned} label="يحتاج اعتماد — يوقّع المعتمدون على الملف" onPress={() => setPresigned(false)} />
+              <Choice
+                active={presigned}
+                label={`معتمد وموقّع مسبقًا — يذهب إلى ${chosen?.executor?.full_name ?? 'المنفّذ'} مباشرة`}
+                onPress={() => setPresigned(true)}
+              />
+            </View>
+            {presigned && (
+              <>
+                <T style={styles.label}>من وقّعه؟</T>
+                <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8 }}>
+                  {signers.map((u) => (
+                    <Pressable
+                      key={u.id}
+                      onPress={() => {
+                        tap();
+                        setSigner(u.id);
+                      }}
+                      style={[styles.type, signer === u.id && styles.typeActive]}
+                    >
+                      <Text style={[styles.typeText, signer === u.id && { color: '#fff' }]}>{u.full_name}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <T style={{ fontSize: font.tiny + 1, color: colors.goldText, lineHeight: 19 }}>
+                  يصله إشعار بأن الطلب رُفع على أنه موقّع منه، ويستطيع أن يرد «لم أوقّعه» فيتوقف الطلب. صوّر الورقة والتوقيع ظاهر.
+                </T>
+              </>
+            )}
+          </>
         )}
 
         <T style={styles.label}>عنوان الطلب</T>
@@ -148,19 +199,44 @@ export default function NewRequestScreen() {
         </T>
         <PeoplePicker value={watchers} onChange={setWatchers} />
 
-        <T style={styles.label}>يُرسل بعد الاعتماد إلى (اختياري)</T>
-        <T style={{ fontSize: font.tiny + 1, color: colors.textMuted, lineHeight: 19 }}>
-          لخطاب موجّه لأشخاص: بعد اعتماده يصلهم الملف الموقّع باسم آخر معتمد، وأنت نسخة. لا يُرسل إن رُفض.
-        </T>
-        <PeoplePicker value={deliverTo} onChange={setDeliverTo} />
+        {!isPresigned && (
+          <>
+            <T style={styles.label}>يُرسل بعد الاعتماد إلى (اختياري)</T>
+            <T style={{ fontSize: font.tiny + 1, color: colors.textMuted, lineHeight: 19 }}>
+              لخطاب موجّه لأشخاص: بعد اعتماده يصلهم الملف الموقّع باسم آخر معتمد، وأنت نسخة. لا يُرسل إن رُفض.
+            </T>
+            <PeoplePicker value={deliverTo} onChange={setDeliverTo} />
+          </>
+        )}
 
         <T style={styles.label}>ملاحظة (اختياري)</T>
         <TextInput value={note} onChangeText={setNote} multiline maxLength={1000} style={[styles.note, textRight]} textAlignVertical="top" />
 
         <ErrorBox message={error} />
-        <Button title="تقديم الطلب" icon="paper-plane-outline" loading={busy} disabled={!typeId || !file || !title.trim()} onPress={submit} />
+        <Button
+          title={isPresigned ? 'رفع للتنفيذ' : 'تقديم الطلب'}
+          icon="paper-plane-outline"
+          loading={busy}
+          disabled={!typeId || !file || !title.trim() || (isPresigned && !signer)}
+          onPress={submit}
+        />
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+function Choice({ active, label, onPress }: { active: boolean; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={() => {
+        tap();
+        onPress();
+      }}
+      style={[styles.choice, { flexDirection: row }, active && { borderColor: colors.navy, backgroundColor: colors.navySoft }]}
+    >
+      <Ionicons name={active ? 'radio-button-on' : 'radio-button-off'} size={20} color={active ? colors.navy : colors.textMuted} />
+      <T style={{ flex: 1, fontSize: font.small }}>{label}</T>
+    </Pressable>
   );
 }
 
@@ -195,6 +271,7 @@ const styles = StyleSheet.create({
     borderColor: colors.navy,
     backgroundColor: colors.card,
   },
+  choice: { alignItems: 'center', gap: 10, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   sourceText: { fontSize: font.tiny + 1, fontWeight: '700', color: colors.navy },
   picked: { alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: radius.md, padding: 10 },
   thumb: { width: 56, height: 72, borderRadius: 8 },

@@ -799,10 +799,30 @@ def notify_watchers(req, kind, actor=None) -> None:
         notify(ids, kind, ref_type="approval_request", ref_id=req.id, actor=actor)
 
 
+def type_approvers(workflow, requester, membership=None) -> list[str]:
+    """Everyone who approves this type for the requester's unit, in step order
+    (the requester left out: nobody approves their own request)."""
+    from apps.correspondence.services import resolve_sender_membership
+
+    membership = membership or resolve_sender_membership(requester, None)
+    approvers: list[str] = []
+    for tpl in workflow.steps.order_by("step_order"):
+        ids = [i for sel in tpl.approver_selectors for i in _resolve_for_membership(sel, membership)]
+        if not ids:
+            raise ValidationError({"workflow_id": f"لا يوجد معتمد للخطوة {tpl.step_order} لفرعك — راجع مدير النظام."})
+        approvers.extend(i for i in ids if i not in approvers and i != str(requester.id))
+    return approvers
+
+
 def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, filename: str,
-                 deliver_to=None, deliver_cc=None, watchers=None) -> ApprovalRequest:
+                 deliver_to=None, deliver_cc=None, watchers=None, presigned_by=None) -> ApprovalRequest:
     """«طلب جديد»: the document goes as a correspondence to every approver of
-    the request type (so they can read it), then the approval runs on it."""
+    the request type (so they can read it), then the approval runs on it.
+
+    `presigned_by` (types that allow it): the document is already signed on
+    paper by that approver — it goes to them alone (to see it and, if they
+    did not sign, answer «لم أوقّعه»), starts approved and reaches the
+    executor at once. No steps, nothing stamped."""
     import uuid as _uuid
 
     from apps.correspondence.models import Correspondence
@@ -819,16 +839,22 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
     if not data or len(data) > MAX_REQUEST_FILE_BYTES:
         raise ValidationError({"file": "أرفق ملف الطلب (حتى 15 م.ب)."})
     membership = resolve_sender_membership(requester, None)
-    approvers: list[str] = []
-    for tpl in workflow.steps.order_by("step_order"):
-        ids = [i for sel in tpl.approver_selectors for i in _resolve_for_membership(sel, membership)]
-        if not ids:
-            raise ValidationError({"workflow_id": f"لا يوجد معتمد للخطوة {tpl.step_order} لفرعك — راجع مدير النظام."})
-        # the requester leaves their own request (see _steps_from_workflow)
-        approvers.extend(i for i in ids if i not in approvers and i != str(requester.id))
+    approvers = type_approvers(workflow, requester, membership)
     if not approvers:
         raise ValidationError({"workflow_id": "أنت المعتمد الوحيد لهذا النوع — لا يعتمد أحد طلبه بنفسه."})
-    deliver_to, deliver_cc = clean_delivery(requester, deliver_to, deliver_cc)
+    signer = None
+    if presigned_by:
+        if not workflow.allow_presigned:
+            raise ValidationError({"presigned_by": "هذا النوع لا يقبل طلبات موقّعة مسبقًا."})
+        if not (workflow.executor_id and workflow.executor.is_active):
+            raise ValidationError({"presigned_by": "هذا النوع بلا منفّذ — قدّمه للاعتماد."})
+        if str(presigned_by) not in approvers:
+            raise ValidationError({"presigned_by": "اختر من معتمدي هذا النوع."})
+        signer = User.objects.get(id=presigned_by)
+        approvers = [str(signer.id)]
+        deliver_to, deliver_cc = [], []  # nothing is signed here, so nothing goes out signed
+    else:
+        deliver_to, deliver_cc = clean_delivery(requester, deliver_to, deliver_cc)
     watchers = clean_watchers(requester, watchers, approvers)
 
     pdf = signing.to_pdf(data)
@@ -841,11 +867,61 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
             subject=f"{workflow.name}: {title}", body=note or "", attachment_ids=[str(stored.id)], send=True,
         )
         corr = Correspondence.objects.select_related("content_message", "sender_membership").get(pk=result.correspondence.pk)
+        if signer is not None:
+            return _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers)
         req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id)
         req.source_file = stored
         req.page_count = signing.page_count(pdf)
         req.deliver_to, req.deliver_cc, req.watchers = deliver_to, deliver_cc, watchers
         req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc", "watchers"])
+    return req
+
+
+def _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers) -> ApprovalRequest:
+    from . import signing
+
+    req = ApprovalRequest.objects.create(
+        workflow=workflow, workflow_version=workflow.version, correspondence=corr,
+        content_hash=content_hash_of(corr), requested_by=requester, executor=workflow.executor,
+        status="approved", decided_at=timezone.now(), source_file=stored, page_count=signing.page_count(pdf),
+        watchers=watchers, presigned_by=signer,
+    )
+    _record(req, "presigned", requester, 0, on_behalf_of=signer.id)
+    log(actor=requester, action="approval_filed_presigned", target_type="approval_request", target_id=req.id,
+        metadata={"correspondence_id": str(corr.id), "signer_id": str(signer.id)})
+    # The signer is told (they may answer «لم أوقّعه»); the executor starts now.
+    notify([signer.id], "approval_presigned", ref_type="approval_request", ref_id=req.id, actor=requester)
+    add_executor_reader(req)
+    hand_to_executor(req, requester)
+    notify_watchers(req, "approval_watch_approved", requester)
+    return req
+
+
+def can_dispute(user, req) -> bool:
+    return (req.presigned_by_id == user.id and req.presigned_disputed_at is None
+            and req.status in ("approved", "completed"))
+
+
+def dispute_presigned(user, req, *, note: str = "") -> ApprovalRequest:
+    """«لم أوقّعه»: the named signer says they did not sign. A request still
+    waiting stops (rejected) so it cannot be carried out; an executed one is
+    flagged. The requester, the executor and «نسخة للعلم» are told."""
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_dispute(user, req):
+            raise PermissionDenied("Only the named signer of a pre-signed request.")
+        req.presigned_disputed_at = timezone.now()
+        fields = ["presigned_disputed_at"]
+        if req.status == "approved":
+            req.status = "rejected"
+            fields.append("status")
+        req.save(update_fields=fields)
+        _record(req, "disputed", user, 0, note=clean_note(note))
+    log(actor=user, action="approval_presigned_disputed", target_type="approval_request", target_id=req.id,
+        metadata={"was_executed": req.status == "completed"})
+    audience = {req.requested_by_id, *([req.executor_id] if req.executor_id else [])} - {user.id}
+    notify(list(audience), "approval_disputed", ref_type="approval_request", ref_id=req.id, actor=user)
+    notify_watchers(req, "approval_disputed", user)
     return req
 
 

@@ -148,6 +148,10 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "can_execute": services.can_execute(viewer, req),
         "execution_blocked_at": req.execution_blocked_at.isoformat() if req.execution_blocked_at else None,
         "execution_file": file_meta(req.execution_file) if req.execution_file_id else None,
+        # Filed as already signed outside the system (per the requester), and the signer's «لم أوقّعه».
+        "presigned_by": _user_ref(req.presigned_by) if req.presigned_by_id else None,
+        "presigned_disputed_at": req.presigned_disputed_at.isoformat() if req.presigned_disputed_at else None,
+        "can_dispute": services.can_dispute(viewer, req),
     }
 
 
@@ -456,6 +460,21 @@ class NotExecutedView(APIView):
         return Response(request_dict(req, request.user))
 
 
+class DisputeView(APIView):
+    """POST {note?}: «لم أوقّعه» — the named signer of a pre-signed request."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        req = services.dispute_presigned(request.user, req, note=note)
+        return Response(request_dict(req, request.user))
+
+
 class CancelView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -588,6 +607,7 @@ class WorkflowSerializer(serializers.Serializer):
     steps = _TemplateStep(many=True, allow_empty=False, max_length=services.MAX_STEPS)
     # «بعد الاعتماد يُنفّذه»: one employee (e.g. the accountant), or none.
     executor_id = serializers.UUIDField(required=False, allow_null=True)
+    allow_presigned = serializers.BooleanField(default=False)
 
 
 def _active_executor(executor_id):
@@ -621,6 +641,7 @@ def _workflow_dict(w) -> dict:
         "department_id": str(w.department_id) if w.department_id else None,
         "signable": w.signable,
         "executor": _user_ref(w.executor) if w.executor_id else None,
+        "allow_presigned": w.allow_presigned,
         "steps": [
             {"step_order": s.step_order, "type": s.step_type, "approver_selectors": [_named(sel) for sel in s.approver_selectors]}
             for s in w.steps.order_by("step_order")
@@ -661,6 +682,7 @@ class WorkflowListCreateView(APIView):
                 department=unit if isinstance(unit, Department) else None,
                 signable=data["signable"],
                 executor=executor,
+                allow_presigned=data["allow_presigned"] and data["signable"],
                 created_by=request.user,
             )
             for i, step in enumerate(data["steps"], start=1):
@@ -678,6 +700,7 @@ class WorkflowEditSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=200, required=False)
     steps = _TemplateStep(many=True, allow_empty=False, max_length=services.MAX_STEPS, required=False)
     executor_id = serializers.UUIDField(required=False, allow_null=True)
+    allow_presigned = serializers.BooleanField(required=False)
 
 
 class WorkflowDetailView(APIView):
@@ -693,7 +716,7 @@ class WorkflowDetailView(APIView):
         w = ApprovalWorkflow.objects.filter(id=workflow_id).first()
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
-        if "name" in request.data or "steps" in request.data or "executor_id" in request.data:
+        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned")):
             if not w.is_active:
                 raise ValidationError({"detail": "النوع موقوف."})
             edit = WorkflowEditSerializer(data=request.data)
@@ -705,6 +728,9 @@ class WorkflowDetailView(APIView):
                     w.executor = _active_executor(data["executor_id"])
                     w.save(update_fields=["executor"])
                     services.assign_executor(w, w.executor)
+                if "allow_presigned" in data:
+                    w.allow_presigned = data["allow_presigned"] and w.signable
+                    w.save(update_fields=["allow_presigned"])
                 if "name" in data:
                     w.name = data["name"].strip() or w.name
                 if "steps" in data:
@@ -716,7 +742,7 @@ class WorkflowDetailView(APIView):
                 w.version += 1
                 w.save(update_fields=["name", "version"])
             log(actor=request.user, action="approval_workflow_updated", target_type="approval_workflow", target_id=w.id,
-                metadata={"version": w.version, "steps": w.steps.count()})
+                metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned})
         if request.data.get("is_active") is False and w.is_active:
             w.is_active = False
             w.save(update_fields=["is_active"])
@@ -732,7 +758,19 @@ class RequestTypesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response([_workflow_dict(w) for w in services.request_types(request.user)])
+        out = []
+        for w in services.request_types(request.user):
+            d = _workflow_dict(w)
+            # «موقّع مسبقًا»: whom the requester may name as the signer (this type's approvers for them).
+            d["presigned_signers"] = []
+            if w.allow_presigned and w.executor_id:
+                try:
+                    ids = services.type_approvers(w, request.user)
+                except ValidationError:
+                    ids = []
+                d["presigned_signers"] = _people(ids)
+            out.append(d)
+        return Response(out)
 
 
 class FileRequestThrottle(SimpleRateThrottle):
@@ -770,6 +808,7 @@ class FileRequestView(APIView):
             deliver_to=id_list("deliver_to"),
             deliver_cc=id_list("deliver_cc"),
             watchers=id_list("watchers"),
+            presigned_by=(request.data.get("presigned_by") or "").strip() or None,
         )
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 

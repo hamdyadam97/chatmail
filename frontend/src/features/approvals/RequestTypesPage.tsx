@@ -50,12 +50,15 @@ export function RequestTypesPage() {
   const [error, setError] = useState<string | null>(null);
   /** «بعد الاعتماد يُنفّذه»: موظف واحد (مثل المحاسب) أو لا أحد. */
   const [executor, setExecutor] = useState<string[]>([]);
+  /** «يقبل طلبات موقّعة مسبقًا» (يحتاج منفّذًا). */
+  const [allowPresigned, setAllowPresigned] = useState(false);
   /** النوع الجاري تعديله (null = نوع جديد). */
   const [editing, setEditing] = useState<WorkflowTemplate | null>(null);
   const reset = () => {
     setName('');
     setSteps([NEW_STEP()]);
     setExecutor([]);
+    setAllowPresigned(false);
     setError(null);
     setEditing(null);
   };
@@ -64,6 +67,7 @@ export function RequestTypesPage() {
     setName(t.name);
     setSteps(toDraft(t));
     setExecutor(t.executor ? [t.executor.id] : []);
+    setAllowPresigned(!!t.allow_presigned);
     setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -81,6 +85,7 @@ export function RequestTypesPage() {
             s.role === USER_PICK ? s.userIds.map((id) => ({ user: id })) : [{ role: s.role, scope: ROLE_SCOPE[s.role] ?? s.scope }],
         })),
         executor_id: executor[0] ?? null,
+        allow_presigned: allowPresigned && executor.length > 0,
       };
       return editing ? approvalsApi.updateType(editing.id, body) : approvalsApi.createType({ ...body, signable: true });
     },
@@ -183,6 +188,23 @@ export function RequestTypesPage() {
             مثل المحاسب في طلب الصرف: بعد آخر توقيع يصله الطلب الموقّع في «بانتظار التنفيذ»، ويعلّمه «تم التنفيذ» (بإيصال
             اختياري) فيُبلَّغ مقدّم الطلب والمعتمدون. لا يرى الطلب قبل اعتماده.
           </p>
+          <label className="mt-2 flex items-start gap-2 text-sm text-gray-800">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4"
+              checked={allowPresigned && executor.length > 0}
+              disabled={!executor.length}
+              onChange={(e) => setAllowPresigned(e.target.checked)}
+              data-testid="rt-allow-presigned"
+            />
+            <span>
+              يقبل طلبات موقّعة مسبقًا
+              <span className="block text-xs text-gray-500">
+                مقدّم الطلب يرفع ملفًا موقّعًا ورقيًا ويختار من وقّعه من معتمدي النوع، فيذهب للمنفّذ مباشرة بلا خطوات. يُبلَّغ الموقّع
+                المذكور ويستطيع أن يرد «لم أوقّعه» فيتوقف الطلب.{!executor.length && ' (يحتاج منفّذًا.)'}
+              </span>
+            </span>
+          </label>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -219,6 +241,7 @@ export function RequestTypesPage() {
                   ({t.steps.map((s) => (s.approver_selectors[0]?.scope ? scopeLabel(s.approver_selectors[0].scope) : 'بالاسم')).join('، ')})
                 </span>
                 {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
+                {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
               </span>
               <span className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => startEdit(t)} data-testid="request-type-edit">

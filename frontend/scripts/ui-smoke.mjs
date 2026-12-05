@@ -1291,6 +1291,59 @@ async function main() {
     check('أنواع الطلبات: تعديل نوع قديم بنطاق خاطئ يُحفظ مصحَّحًا', healed);
     await runPython('from apps.approvals.models import ApprovalWorkflow; ApprovalWorkflow.objects.filter(name="طلب قديم معطوب").update(is_active=False)');
 
+    // «موقّع مسبقًا»: نوع يقبله (يوقّعه خالد الدوسري، وينفّذه محمد) — أحمد يرفع ورقة موقّعة فتذهب لمحمد مباشرة،
+    // ويُبلَّغ خالد ويستطيع «لم أوقّعه» فيتوقف الطلب.
+    await runPython(
+      'from apps.accounts.models import User; from apps.approvals.models import ApprovalStep, ApprovalWorkflow; ' +
+        'w = ApprovalWorkflow.objects.create(name="إجازة موقّعة", signable=True, created_by=User.objects.get(username="admin"), ' +
+        'executor=User.objects.get(username="mohamed")); ' +
+        'ApprovalStep.objects.create(workflow=w, step_order=1, step_type="any", ' +
+        'approver_selectors=[{"user": str(User.objects.get(username="manager").id)}])',
+    );
+    // المسؤول يفعّل «يقبل طلبات موقّعة مسبقًا» من تعديل النوع.
+    await admin.page.goto(`${UI}/request-types`);
+    await admin.page.locator('[data-testid="request-type-row"]:has-text("إجازة موقّعة")').getByTestId('request-type-edit').click({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.check('[data-testid="rt-allow-presigned"]', { timeout: 5000 }).catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'حفظ التعديل' }).click({ timeout: 10000 }).catch(() => undefined);
+    const presignedType = await admin.page.locator('[data-testid="request-type-row"]:has-text("إجازة موقّعة"):has-text("يقبل الموقّع مسبقًا")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    if (!presignedType) console.log(`    لقطة: ${await shot(admin, 'presigned-type')}`);
+    check('أنواع الطلبات: «يقبل طلبات موقّعة مسبقًا» مع منفّذ', presignedType);
+
+    const leavePdf = path.join(work, 'leave-signed.pdf');
+    await runPython(`from PIL import Image; Image.new("RGB", (1240, 1754), "white").save(${JSON.stringify(leavePdf)}, "PDF")`);
+    await ahmed.page.goto(`${UI}/approvals`);
+    await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.selectOption('#req-type', { label: 'إجازة موقّعة' }).catch(() => undefined);
+    await ahmed.page.fill('#req-title', 'إجازة يومين').catch(() => undefined);
+    await ahmed.page.setInputFiles('#req-file', leavePdf).catch(() => undefined);
+    await ahmed.page.click('[data-testid="presigned-yes"]', { timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.selectOption('#req-signer', { label: 'خالد الدوسري' }).catch(() => undefined);
+    await ahmed.page.getByRole('button', { name: 'رفع للتنفيذ' }).click({ timeout: 10000 }).catch(() => undefined);
+    const presignedFiled = await ahmed.page.waitForURL(/\/approvals\/[0-9a-f-]{36}$/, { timeout: 20000 }).then(() => true).catch(() => false);
+    const presignedUrl = ahmed.page.url();
+    const presignedBox = await ahmed.page.locator('[data-testid="presigned-box"]:has-text("موقّع من خالد الدوسري")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await mohamed2.page.goto(presignedUrl);
+    const presignedExec = await mohamed2.page.locator('[data-testid="execute-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    check('موقّع مسبقًا: يذهب للمنفّذ مباشرة بلا خطوات', presignedFiled && presignedBox && presignedExec,
+      `filed=${presignedFiled} box=${presignedBox} exec=${presignedExec}`);
+
+    await manager.page.goto(presignedUrl);
+    await manager.page.getByTestId('dispute-open').click({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.getByTestId('dispute-confirm').click({ timeout: 5000 }).catch(() => undefined);
+    const disputedShown = await manager.page.locator('[data-testid="presigned-box"]:has-text("لم يوقّعه")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const disputedDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(presignedUrl.split('/').pop())}); ` +
+        'assert r.status == "rejected" and r.presigned_disputed_at; ' +
+        'assert N.objects.filter(user=r.requested_by, ref_id=r.id, kind="approval_disputed").exists(); ' +
+        'assert N.objects.filter(user=r.executor, ref_id=r.id, kind="approval_disputed").exists()',
+    ).then(() => true).catch(() => false);
+    check('موقّع مسبقًا: «لم أوقّعه» من الموقّع المذكور يوقف الطلب ويُبلغ مقدّمه والمنفّذ', disputedShown && disputedDb,
+      `shown=${disputedShown} db=${disputedDb}`);
+
     // أحمد يرفع ملف الطلب.
     const reqPdf = path.join(work, 'expense.pdf');
     await runPython(`from PIL import Image; Image.new("RGB", (1240, 1754), "white").save(${JSON.stringify(reqPdf)}, "PDF")`);

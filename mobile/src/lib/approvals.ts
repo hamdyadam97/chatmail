@@ -51,6 +51,11 @@ export interface ApprovalRequest {
   execution_blocked_at?: string | null;
   execution_file?: FileMeta | null;
   completed_at?: string | null;
+  /** رُفع «موقّعًا مسبقًا» خارج النظام — موقّع من هذا الشخص بحسب مقدّم الطلب. */
+  presigned_by?: UserRef | null;
+  presigned_disputed_at?: string | null;
+  /** أنا الموقّع المذكور: «لم أوقّعه». */
+  can_dispute?: boolean;
 }
 
 export interface ApprovalEvent {
@@ -68,6 +73,9 @@ export interface RequestType {
   id: string;
   name: string;
   steps: unknown[];
+  executor?: UserRef | null;
+  /** من يمكن ذكره موقّعًا لطلب «معتمد مسبقًا» (فارغ = النوع لا يقبله). */
+  presigned_signers?: UserRef[];
 }
 
 export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'executor';
@@ -122,6 +130,8 @@ export const EVENT_LABELS: Record<string, string> = {
   comment: 'علّق',
   executed: 'نفّذ الطلب ✓',
   not_executed: 'تعذّر عليه التنفيذ',
+  presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
+  disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
 };
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */
@@ -150,6 +160,8 @@ export const approvalsApi = {
   /** «تعذّر التنفيذ» بالسبب (المنفّذ). */
   notExecuted: (id: string, note: string) =>
     api<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
+  /** «لم أوقّعه»: الموقّع المذكور لطلب رُفع موقّعًا مسبقًا. */
+  dispute: (id: string, note: string) => api<ApprovalRequest>(`/approvals/${id}/dispute/`, { method: 'POST', body: { note } }),
   signature: () => api<{ has_signature: boolean }>('/approvals/signature/'),
   types: () => api<RequestType[]>('/approvals/request-types/'),
 };
@@ -162,6 +174,8 @@ export async function fileRequest(input: {
   file: { uri: string; name: string; mime: string };
   deliverTo?: string[];
   watchers?: string[];
+  /** موقّع مسبقًا من هذا المعتمد: يذهب للمنفّذ مباشرة. */
+  presignedBy?: string | null;
 }): Promise<ApprovalRequest> {
   const send = async () => {
     const form = new FormData();
@@ -170,6 +184,7 @@ export async function fileRequest(input: {
     form.append('note', input.note);
     for (const id of input.deliverTo ?? []) form.append('deliver_to', id);
     for (const id of input.watchers ?? []) form.append('watchers', id);
+    if (input.presignedBy) form.append('presigned_by', input.presignedBy);
     // React Native: {uri, name, type} يرفع الملف من مساره المحلي.
     form.append('file', { uri: input.file.uri, name: input.file.name, type: input.file.mime } as unknown as Blob);
     return fetch(`${API_BASE}/approvals/file-request/`, { method: 'POST', headers: await authHeaders(), body: form });
