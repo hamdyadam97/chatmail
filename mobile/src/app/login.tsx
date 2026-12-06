@@ -65,8 +65,9 @@ export default function LoginScreen() {
             <>
               <Field
                 icon="person-outline"
-                placeholder="اسم المستخدم"
+                placeholder="اسم المستخدم أو إيميل العمل"
                 autoCapitalize="none"
+                keyboardType="email-address"
                 autoCorrect={false}
                 value={username}
                 onChangeText={setUsername}

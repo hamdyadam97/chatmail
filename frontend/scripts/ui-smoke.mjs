@@ -316,6 +316,15 @@ async function main() {
     const again = await ahmed.page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000, waitUntil: 'commit' })
       .then(() => true).catch(() => false);
     check('نفس المتصفح بعد الخروج: يدخل بلا كود', again);
+    // الدخول بإيميل العمل بدل اسم المستخدم (نفس الحساب، بلا كود على نفس المتصفح).
+    await ahmed.context.clearCookies({ name: 'refresh_token' });
+    await ahmed.page.goto(`${UI}/login`);
+    await ahmed.page.fill('#username', `Ahmed@${MAIL_DOMAIN}`);
+    await ahmed.page.fill('#password', 'Ahmed@12345');
+    await ahmed.page.click('button[type="submit"]');
+    const byEmail = await ahmed.page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000, waitUntil: 'commit' })
+      .then(() => true).catch(() => false);
+    check('الدخول بإيميل العمل بدل اسم المستخدم', byEmail);
     const admin = await newDevice(browser, 'admin', 'Admin@12345');
     const waiting = await newDevice(browser, 'sara', 'Sara@12345', { keepCodeScreen: true });
     await admin.page.goto(`${UI}/login-approvals`);

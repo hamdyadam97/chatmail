@@ -11,7 +11,8 @@ from ..models import User
 
 
 class LoginSerializer(serializers.Serializer):
-    username = serializers.CharField(max_length=64)
+    # The username, or the work e-mail on our domain.
+    username = serializers.CharField(max_length=254)
     password = serializers.CharField(max_length=128, write_only=True)
 
 

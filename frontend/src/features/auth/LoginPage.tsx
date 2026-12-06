@@ -213,9 +213,12 @@ export default function LoginPage() {
               <p className="mt-1 text-sm text-gray-500">أدخل بيانات حسابك للمتابعة</p>
 
               <form onSubmit={handlePasswordSubmit} className="mt-8 space-y-5" noValidate>
-                <Field id="username" label="اسم المستخدم" icon={User}>
+                <Field id="username" label="اسم المستخدم أو إيميل العمل" icon={User}>
                   <input
                     id="username"
+                    type="text"
+                    inputMode="email"
+                    placeholder="ahmed.kamal"
                     autoComplete="username"
                     autoCapitalize="none"
                     autoCorrect="off"

@@ -161,13 +161,39 @@ def _issue_session(user, request, device, raw_device=None) -> Response:
     return response
 
 
+def work_email_local_part(typed: str) -> str | None:
+    """«ahmed.kamal@<our domain>» → "ahmed.kamal" (user decision 2026-12-06:
+    people type their work e-mail at the login). None when nothing with «@»
+    was typed; "" when it is another domain (refused)."""
+    typed = (typed or "").strip().lower()
+    if "@" not in typed:
+        return None
+    from apps.external_mail.services import domain
+
+    local, _, dom = typed.rpartition("@")
+    ours = domain()
+    return local if ours and dom == ours and local else ""
+
+
 def find_login_user(username: str):
     """The account a typed login name means — capital or small letters do not
     matter (user decision 2026-11-24). The exact spelling wins; otherwise a
-    case-insensitive match, only when it is unambiguous."""
+    case-insensitive match, only when it is unambiguous. A work e-mail on our
+    domain means the owner of that mailbox (as inbound mail does), else the
+    username before «@»."""
     username = (username or "").strip()
     if not username:
         return None
+    local = work_email_local_part(username)
+    if local == "":
+        return None
+    if local is not None:
+        from apps.external_mail.models import ExternalMailbox
+
+        mb = ExternalMailbox.objects.filter(local_part=local.split("+", 1)[0]).select_related("user").first()
+        if mb is not None:
+            return mb.user
+        username = local
     exact = User.objects.filter(username=username).first()
     if exact is not None:
         return exact
@@ -225,6 +251,12 @@ class LoginView(APIView):
                 **request_context(request),
                 metadata={"reason": "invalid_credentials_or_inactive"},
             )
+            if work_email_local_part(username) == "":
+                from apps.external_mail.services import domain
+
+                raise AuthenticationFailed(
+                    f"ادخل باسم المستخدم أو بإيميل العمل (@{domain()})." if domain() else "ادخل باسم المستخدم."
+                )
             raise AuthenticationFailed("بيانات الدخول غير صحيحة.")
 
         user.last_login_at = timezone.now()

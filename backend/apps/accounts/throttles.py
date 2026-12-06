@@ -20,7 +20,11 @@ class LoginUsernameThrottle(SimpleRateThrottle):
         if request.user and request.user.is_authenticated:
             ident = str(request.user.id)
         else:
-            ident = md5(str(username).lower().encode()).hexdigest()
+            # The account, however it was typed (username or work e-mail): one budget.
+            from .api.views import find_login_user
+
+            user = find_login_user(str(username))
+            ident = f"u{user.id}" if user else md5(str(username).strip().lower().encode()).hexdigest()
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
