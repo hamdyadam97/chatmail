@@ -114,7 +114,10 @@ class AssignmentListCreateView(APIView):
 
     def get(self, request):
         _require_roles_manage(request)
-        qs = UserRoleAssignment.objects.select_related(
+        # A deactivated (archived) account holds nothing (has_permission refuses
+        # it), so its roles are left out (user decision 2026-12-06). They stay
+        # stored: reactivating the employee brings them back as they were.
+        qs = UserRoleAssignment.objects.filter(user__is_active=True).select_related(
             "user", "role", "institute", "branch", "department", "granted_by"
         ).order_by("-granted_at")
         # Search by login name, full name (Arabic) or role name — any part.
@@ -212,8 +215,8 @@ class RoleCatalogView(APIView):
 
         now = timezone.now()
         roles = Role.objects.prefetch_related("role_permissions__permission").annotate(
-            holders=Count("assignments", filter=Q(assignments__expires_at__isnull=True)
-                          | Q(assignments__expires_at__gt=now), distinct=True)
+            holders=Count("assignments", filter=Q(assignments__user__is_active=True) & (
+                Q(assignments__expires_at__isnull=True) | Q(assignments__expires_at__gt=now)), distinct=True)
         )
         # The five assignable roles first, in order; legacy ones only while someone still holds them.
         roles = sorted(

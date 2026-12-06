@@ -1075,7 +1075,19 @@ async function main() {
       "from apps.org.models import Branch, Institute; i = Branch.objects.get(name='فرع الرياض').institute; " +
         "Branch.objects.get_or_create(institute=i, code='JED', defaults={'name': 'فرع جدة'})",
     );
+    // حساب معطّل (مؤرشف) يحمل دورًا قديمًا: لا يظهر في الإسنادات ولا في تنبيه «أدوار قديمة».
+    await runPython(
+      'from apps.accounts.models import User; from apps.authorization.models import Role, UserRoleAssignment; ' +
+        'u = User.objects.create_user(username="old.hr", password="Old#Pass12345", first_name="قديم", last_name="معطّل"); ' +
+        'UserRoleAssignment.objects.create(user=u, role=Role.objects.get(code="hr_admin")); ' +
+        'u.is_active = False; u.save(update_fields=["is_active"])',
+    );
     await admin.page.goto(`${UI}/roles`);
+    await admin.page.getByText('مدير النظام').first().waitFor({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.getByText('old.hr').first().waitFor({ timeout: 3000 }).catch(() => undefined);
+    const archivedHidden = !(await admin.page.getByText('مسؤول موارد بشرية').count().catch(() => 1))
+      && !(await admin.page.getByText('old.hr').count().catch(() => 1));
+    check('الأدوار: الحساب المعطّل لا يظهر في الإسنادات ولا في «أدوار قديمة»', archivedHidden);
     await admin.page.getByRole('button', { name: 'إسناد دور' }).click({ timeout: 15000 }).catch(() => undefined);
     await admin.page.fill('#as-user', 'محمد').catch(() => undefined);
     await admin.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);

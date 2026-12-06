@@ -97,6 +97,19 @@ def test_legacy_roles_are_not_assignable_and_catalog_shows_the_five(api_client, 
     role_factory(u, "dept_head", institute=institute_a)
     legacy = [r for r in api_client.get("/api/v1/roles/catalog/", **admin_h).json() if not r["assignable"]]
     assert [(r["code"], r["holders"]) for r in legacy] == [("dept_head", 1)]
+    assert [a["user"] for a in api_client.get("/api/v1/roles/assignments/?user=legacy_u", **admin_h).json()] == ["legacy_u"]
+
+    # An archived (deactivated) account holds nothing: its roles leave the list and the counts
+    # (user decision 2026-12-06), but stay stored for when it comes back.
+    u.is_active = False
+    u.save(update_fields=["is_active"])
+    catalog = api_client.get("/api/v1/roles/catalog/", **admin_h).json()
+    assert not [r for r in catalog if not r["assignable"]]
+    assert api_client.get("/api/v1/roles/assignments/?user=legacy_u", **admin_h).json() == []
+    assert UserRoleAssignment.objects.filter(user=u).count() == 1
+    u.is_active = True
+    u.save(update_fields=["is_active"])
+    assert api_client.get("/api/v1/roles/assignments/?user=legacy_u", **admin_h).json() != []
 
 
 def test_non_admins_cannot_assign(api_client, user_factory, role_factory, institute_a, branch_a):
