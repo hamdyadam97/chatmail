@@ -152,6 +152,12 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "presigned_by": _user_ref(req.presigned_by) if req.presigned_by_id else None,
         "presigned_disputed_at": req.presigned_disputed_at.isoformat() if req.presigned_disputed_at else None,
         "can_dispute": services.can_dispute(viewer, req),
+        # Audit after execution: "" | pending | flagged | passed.
+        "auditor": _user_ref(req.auditor) if req.auditor_id else None,
+        "audit_state": req.audit_state,
+        "audited_at": req.audited_at.isoformat() if req.audited_at else None,
+        "can_audit": services.can_audit(viewer, req),
+        "can_resend_audit": services.can_resend_audit(viewer, req),
     }
 
 
@@ -256,10 +262,21 @@ class ApprovalListCreateView(APIView):
             })
         elif box in ("to_execute", "executed"):
             # The executor's two lists: approved and waiting for them, or already carried out.
+            from django.db.models import Q
+
+            # An audit note brings an executed request back to «للتنفيذ».
             qs = ApprovalRequest.objects.filter(
-                executor=request.user, status="approved" if box == "to_execute" else "completed"
+                Q(status="approved") | Q(status="completed", audit_state="flagged") if box == "to_execute"
+                else Q(status="completed") & ~Q(audit_state="flagged"),
+                executor=request.user,
             ).select_related("correspondence", "requested_by", "workflow", "executor")
             items = list(qs.order_by("decided_at" if box == "to_execute" else "-completed_at")[:200])
+        elif box == "auditor":
+            # «للتدقيق»: executed requests that reached me to audit (stage: waiting | flagged | passed).
+            stage = request.query_params.get("stage") or ""
+            if stage and stage not in services.AUDIT_STAGES:
+                raise ValidationError({"stage": " | ".join(services.AUDIT_STAGES)})
+            items = services.auditor_requests(request.user, stage=stage)[:200]
         elif box == "correspondence":
             correspondence = get_readable(request.user, request.query_params.get("correspondence_id"))
             items = list(
@@ -267,7 +284,7 @@ class ApprovalListCreateView(APIView):
             )
         else:
             raise ValidationError(
-                {"box": "pending_mine | received | watching | cancelled_mine | requested_by_me | executor | to_execute | executed | correspondence"}
+                {"box": "pending_mine | received | watching | cancelled_mine | requested_by_me | executor | to_execute | executed | auditor | correspondence"}
             )
         return Response([request_dict(r, request.user) for r in items])
 
@@ -424,6 +441,54 @@ class ExecuteView(APIView):
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
         )
         return Response(request_dict(req, request.user))
+
+
+class AuditView(APIView):
+    """POST {result: passed|flagged, note?}: the auditor's «سليم» or «ملاحظة تدقيق» (note required)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        result = request.data.get("result")
+        if result not in ("passed", "flagged"):
+            raise ValidationError({"result": "passed | flagged"})
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        req = services.audit(request.user, req, passed=result == "passed", note=note)
+        return Response(request_dict(req, request.user))
+
+
+class ResendAuditView(APIView):
+    """POST multipart|json {note?, file?}: the executor answers an audit note and sends it back."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        upload = request.FILES.get("file")
+        if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
+        req = services.resend_audit(
+            request.user, req, note=note,
+            data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
+        )
+        return Response(request_dict(req, request.user))
+
+
+class AuditSummaryView(APIView):
+    """GET: «للتدقيق» — whether I audit a type, and counts per stage."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(services.audit_summary(request.user))
 
 
 class ExecutorSummaryView(APIView):
@@ -619,17 +684,26 @@ class WorkflowSerializer(serializers.Serializer):
     # «بعد الاعتماد يُنفّذه»: one employee (e.g. the accountant), or none.
     executor_id = serializers.UUIDField(required=False, allow_null=True)
     allow_presigned = serializers.BooleanField(default=False)
+    # «بعد التنفيذ يدققه»: one employee, or none (needs an executor).
+    auditor_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-def _active_executor(executor_id):
+def _active_executor(executor_id, field="executor_id"):
     from apps.accounts.models import User
 
     if not executor_id:
         return None
     user = User.objects.filter(id=executor_id, is_active=True, purged_at__isnull=True).first()
     if user is None:
-        raise ValidationError({"executor_id": "الموظف المحدد غير موجود أو مؤرشف."})
+        raise ValidationError({field: "الموظف المحدد غير موجود أو مؤرشف."})
     return user
+
+
+def _check_auditor(executor, auditor):
+    if auditor is not None and executor is None:
+        raise ValidationError({"auditor_id": "التدقيق بعد التنفيذ يحتاج منفّذًا للنوع."})
+    if auditor is not None and executor is not None and auditor.id == executor.id:
+        raise ValidationError({"auditor_id": "المدقق غير المنفّذ."})
 
 
 def _named(selector: dict) -> dict:
@@ -653,6 +727,7 @@ def _workflow_dict(w) -> dict:
         "signable": w.signable,
         "executor": _user_ref(w.executor) if w.executor_id else None,
         "allow_presigned": w.allow_presigned,
+        "auditor": _user_ref(w.auditor) if w.auditor_id else None,
         "steps": [
             {"step_order": s.step_order, "type": s.step_type, "approver_selectors": [_named(sel) for sel in s.approver_selectors]}
             for s in w.steps.order_by("step_order")
@@ -685,8 +760,11 @@ class WorkflowListCreateView(APIView):
         if not has_permission(request.user, "approvals.define", unit=unit):
             raise PermissionDenied("approvals.define is not granted in this unit.")
         executor = _active_executor(data.get("executor_id"))
+        auditor = _active_executor(data.get("auditor_id"), "auditor_id")
+        _check_auditor(executor, auditor)
         with transaction.atomic():
             w = ApprovalWorkflow.objects.create(
+                auditor=auditor,
                 name=data["name"],
                 institute=unit if isinstance(unit, Institute) else getattr(unit, "institute", None),
                 branch=unit if isinstance(unit, Branch) else getattr(unit, "branch", None),
@@ -712,6 +790,7 @@ class WorkflowEditSerializer(serializers.Serializer):
     steps = _TemplateStep(many=True, allow_empty=False, max_length=services.MAX_STEPS, required=False)
     executor_id = serializers.UUIDField(required=False, allow_null=True)
     allow_presigned = serializers.BooleanField(required=False)
+    auditor_id = serializers.UUIDField(required=False, allow_null=True)
 
 
 class WorkflowDetailView(APIView):
@@ -727,7 +806,7 @@ class WorkflowDetailView(APIView):
         w = ApprovalWorkflow.objects.filter(id=workflow_id).first()
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
-        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned")):
+        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id")):
             if not w.is_active:
                 raise ValidationError({"detail": "النوع موقوف."})
             edit = WorkflowEditSerializer(data=request.data)
@@ -742,6 +821,16 @@ class WorkflowDetailView(APIView):
                 if "allow_presigned" in data:
                     w.allow_presigned = data["allow_presigned"] and w.signable
                     w.save(update_fields=["allow_presigned"])
+                if "auditor_id" in data or "executor_id" in data:
+                    auditor = (_active_executor(data["auditor_id"], "auditor_id") if "auditor_id" in data
+                               else w.auditor)
+                    if w.executor is None and "auditor_id" not in data:
+                        auditor = None  # the executor went: no audit after execution either
+                    _check_auditor(w.executor, auditor)
+                    if auditor != w.auditor:
+                        w.auditor = auditor
+                        w.save(update_fields=["auditor"])
+                        services.assign_auditor(w, auditor)
                 if "name" in data:
                     w.name = data["name"].strip() or w.name
                 if "steps" in data:
@@ -753,7 +842,8 @@ class WorkflowDetailView(APIView):
                 w.version += 1
                 w.save(update_fields=["name", "version"])
             log(actor=request.user, action="approval_workflow_updated", target_type="approval_workflow", target_id=w.id,
-                metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned})
+                metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned,
+                          "auditor": w.auditor_id is not None})
         if request.data.get("is_active") is False and w.is_active:
             w.is_active = False
             w.save(update_fields=["is_active"])

@@ -209,6 +209,15 @@ cd frontend && npm run test:ui          # الواجهة الحقيقية في E
   - `GET /roles/assignments/` يستبعد `user__is_active=False`، و`holders` في `/roles/catalog/` لا يعدّهم (فلا يظهر دور قديم لا يحمله إلا معطّل).
   - الإسنادات نفسها **باقية في قاعدة البيانات**: إعادة تفعيل الموظف تعيد أدواره كما كانت. لا أثر أمني، لأن `has_permission` يرفض الحساب المعطّل أصلًا.
   - **387 اختبارًا** (امتد `test_legacy_roles_are_not_assignable_and_catalog_shows_the_five`)، وفي ui-smoke فحص جديد.
+- تم (2026-12-06، قرار المستخدم «نفذ»): **التدقيق بعد التنفيذ** («بعد التنفيذ يدققه»). بعض الطلبات تحتاج بعد تنفيذها أن تُرسل لشخص يدققها. المدقق يحدده المسؤول لكل نوع، والطلب يصله فور «تم التنفيذ»، وملاحظة التدقيق تعيده للمنفّذ إلى أن يقول المدقق «سليم».
+  - **النوع:** `ApprovalWorkflow.auditor` يُحدَّد في «أنواع الطلبات» (`auditor_id` في POST/PATCH الأنواع). يحتاج منفّذًا، ولا يكون هو المنفّذ نفسه، وإزالة المنفّذ تزيله. تغييره ينقل التدقيقات المفتوحة للمدقق الجديد (`assign_auditor`). الترحيلان approvals 0017 وnotifications 0019.
+  - **الطلب:** الحالة تبقى `completed`، ومعها `audit_state` (`""` بلا تدقيق، `pending` بانتظار التدقيق، `flagged` ملاحظة تدقيق عند المنفّذ، `passed` مدقَّق)، و`auditor` (لقطة من النوع لحظة التنفيذ)، و`audited_at`. الطلبات المنفّذة قبل تحديد المدقق لا تتغير.
+  - **التدفق:** `execute` يضع المدقق ويجعله CC reader (`_add_cc_reader`، أي مشاركة لا صلاحية)، ويبلّغه (`approval_to_audit`). `POST /approvals/<id>/audit/` بجسم `{result: passed|flagged, note}`: «سليم» يبلّغ مقدّم الطلب والمنفّذ (`approval_audited`)، و«ملاحظة تدقيق» (الملاحظة إلزامية) تبلّغ المنفّذ (`approval_audit_flagged`). `POST /approvals/<id>/audit-resend/` (رد و/أو إيصال جديد يحل محل السابق) يعيده للمدقق، فيُبلَّغ من جديد.
+  - **المنفّذ:** الطلب الذي عليه ملاحظة يعود إلى «بانتظار التنفيذ» في `stage_of` و`executor_requests` و`to_execute`، ويخرج من «منفَّذ».
+  - **القوائم:** `?box=auditor&stage=waiting|flagged|passed` و`GET /approvals/audit-summary/` (`is_auditor` والأعداد). تبويب «للتدقيق» في الويب والتطبيق يظهر لمدقق نوعٍ أو لمن وصله طلب.
+  - **السجل والتدقيق:** أحداث `audit_passed` و`audit_flagged` و`audit_resent` بالملاحظة مختومة. في التدقيق `approval_audit_passed` و`approval_audit_flagged` و`approval_audit_resent`، وفيها أعلام فقط.
+  - **الواجهة:** `AuditPanel` و`ResendAuditPanel` في صفحة الطلب (ويب وتطبيق)، وشارة «بانتظار التدقيق / ملاحظة تدقيق / مدقَّق ✓»، وخانة المدقق في `RequestTypesPage`.
+  - **391 اختبارًا** (منها 4 في `test_request_audit.py`)، وفي ui-smoke فحص لدورة التدقيق كاملة.
 
 ## قرارات افتراضية معتمدة (قابلة للرجوع)
 

@@ -435,6 +435,8 @@ def comment(user, req, *, text: str, reply_to=None) -> ApprovalEvent:
             to = {req.requested_by_id, *approvers}
             if req.executor_id and req.status in ("approved", "completed"):
                 to.add(req.executor_id)
+            if req.auditor_id and req.audit_state:
+                to.add(req.auditor_id)
             kind = "approval_comment"
         to.discard(user.id)
         if to:
@@ -1129,7 +1131,8 @@ EXECUTOR_STAGES = ("mine", "approvers", "waiting", "done", "closed")
 def stage_of(user, req) -> str:
     """Where a followed request is, for its executor."""
     if req.status == "completed":
-        return "done"
+        # An audit note sends it back to the executor: waiting for them again.
+        return "waiting" if req.audit_state == "flagged" else "done"
     if req.status == "approved":
         return "waiting"
     if req.status == "pending":
@@ -1148,10 +1151,14 @@ def executor_requests(user, *, stage="", requester="", date_from=None, date_to=N
         qs = qs.filter(created_at__date__gte=date_from)
     if date_to:
         qs = qs.filter(created_at__date__lte=date_to)
-    status_by_stage = {"waiting": ["approved"], "done": ["completed"], "closed": ["rejected", "returned"],
+    status_by_stage = {"waiting": ["approved", "completed"], "done": ["completed"], "closed": ["rejected", "returned"],
                        "mine": ["pending"], "approvers": ["pending"]}
     if stage in status_by_stage:
         qs = qs.filter(status__in=status_by_stage[stage])
+    if stage == "waiting":
+        qs = qs.filter(Q(status="approved") | Q(audit_state="flagged"))
+    elif stage == "done":
+        qs = qs.exclude(audit_state="flagged")
     items = [
         r for r in qs.select_related("correspondence", "requested_by", "workflow", "executor").order_by("-created_at")[:2000]
         if can_read(user, r.correspondence)
@@ -1248,12 +1255,141 @@ def execute(user, req, *, note: str = "", data: bytes | None = None, filename: s
         req.completed_at = timezone.now()
         req.execution_blocked_at = None
         req.execution_file = stored
-        req.save(update_fields=["status", "completed_at", "execution_blocked_at", "execution_file"])
+        # «بعد التنفيذ يدققه»: the type's auditor (not the executor themselves) gets it now.
+        auditor = req.workflow.auditor if req.workflow_id else None
+        if auditor is not None and auditor.is_active and auditor.id != user.id:
+            req.auditor, req.audit_state = auditor, "pending"
+        req.save(update_fields=["status", "completed_at", "execution_blocked_at", "execution_file",
+                                "auditor", "audit_state"])
         _record(req, "executed", user, req.current_step_order or 1, note=note)
         notify(_execution_audience(req, user), "approval_executed", ref_type="approval_request", ref_id=req.id, actor=user)
+        if req.audit_state == "pending":
+            _add_cc_reader(req, req.auditor)
+            notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_executed", target_type="approval_request", target_id=req.id,
+        metadata={"note": bool(note), "file": stored is not None, "audit": req.audit_state == "pending"})
+    return req
+
+
+# --- audit after execution («بعد التنفيذ يدققه»، user decision 2026-12-06) ------------------------
+
+AUDIT_STAGES = ("waiting", "flagged", "passed")
+
+
+def can_audit(user, req) -> bool:
+    return req.status == "completed" and req.audit_state == "pending" and req.auditor_id == user.id
+
+
+def can_resend_audit(user, req) -> bool:
+    return req.status == "completed" and req.audit_state == "flagged" and req.executor_id == user.id
+
+
+def _receipt(user, data, filename):
+    from apps.correspondence.services import store_blob
+
+    if len(data) > MAX_REQUEST_FILE_BYTES:
+        raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
+    mime = "application/pdf" if data[:4] == b"%PDF" else (
+        "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else None
+    )
+    if mime is None:
+        raise ValidationError({"file": "الإيصال PDF أو صورة (JPG/PNG)."})
+    return store_blob(user, data, name=(filename or "إيصال")[:200], mime=mime)
+
+
+def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
+    """The auditor's word: «سليم» closes the audit (requester and executor are
+    told); «ملاحظة تدقيق» (a note is required) sends it back to the executor."""
+    note = clean_note(note)
+    if not passed and not note:
+        raise ValidationError({"note": "اكتب ملاحظة التدقيق."})
+    if not can_audit(user, req):
+        raise PermissionDenied("Only the request's auditor, while it waits for the audit.")
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_audit(user, req):
+            raise Conflict("الطلب ليس بانتظار التدقيق.")
+        req.audit_state = "passed" if passed else "flagged"
+        req.audited_at = timezone.now() if passed else None
+        req.save(update_fields=["audit_state", "audited_at"])
+        _record(req, "audit_passed" if passed else "audit_flagged", user, req.current_step_order or 1, note=note)
+        if passed:
+            to = sorted({req.requested_by_id, req.executor_id} - {None, user.id}, key=str)
+            notify(to, "approval_audited", ref_type="approval_request", ref_id=req.id, actor=user)
+        elif req.executor_id:
+            notify([req.executor_id], "approval_audit_flagged", ref_type="approval_request", ref_id=req.id, actor=user)
+    log(actor=user, action="approval_audit_passed" if passed else "approval_audit_flagged",
+        target_type="approval_request", target_id=req.id, metadata={"note": bool(note)})
+    return req
+
+
+def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "") -> ApprovalRequest:
+    """The executor answered the auditor's note (a reply, a new receipt, or
+    both) and sends it back: the auditor is told again."""
+    note = clean_note(note)
+    if not note and not data:
+        raise ValidationError({"note": "اكتب ردك أو أرفق الإيصال الجديد."})
+    if not can_resend_audit(user, req):
+        raise PermissionDenied("Only the executor, after an audit note.")
+    stored = _receipt(user, data, filename) if data else None
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_resend_audit(user, req):
+            raise Conflict("الطلب ليس عليه ملاحظة تدقيق.")
+        req.audit_state = "pending"
+        fields = ["audit_state"]
+        if stored is not None:
+            req.execution_file = stored
+            fields.append("execution_file")
+        req.save(update_fields=fields)
+        _record(req, "audit_resent", user, req.current_step_order or 1, note=note)
+        if req.auditor_id:
+            notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
+    log(actor=user, action="approval_audit_resent", target_type="approval_request", target_id=req.id,
         metadata={"note": bool(note), "file": stored is not None})
     return req
+
+
+def assign_auditor(workflow, auditor) -> int:
+    """The type's auditor changed: requests of the type still in audit
+    (pending or flagged) move to the new one, who can read them from now on.
+    Removing the auditor leaves those with whoever had them. Returns how many moved."""
+    if auditor is None:
+        return 0
+    moved = 0
+    for req in ApprovalRequest.objects.filter(workflow=workflow, audit_state__in=["pending", "flagged"]).select_related(
+        "correspondence"
+    ):
+        if req.auditor_id == auditor.id or req.executor_id == auditor.id:
+            continue
+        req.auditor = auditor
+        req.save(update_fields=["auditor"])
+        _add_cc_reader(req, auditor)
+        moved += 1
+    return moved
+
+
+def auditor_requests(user, *, stage=""):
+    """«للتدقيق»: what reached me to audit, newest first."""
+    states = {"waiting": ["pending"], "flagged": ["flagged"], "passed": ["passed"]}.get(stage, ["pending", "flagged", "passed"])
+    return [
+        r for r in ApprovalRequest.objects.filter(auditor=user, audit_state__in=states)
+        .select_related("correspondence", "requested_by", "workflow", "executor").order_by("-completed_at")[:500]
+        if can_read(user, r.correspondence)
+    ]
+
+
+def audit_summary(user) -> dict:
+    from django.db.models import Count
+
+    rows = dict(ApprovalRequest.objects.filter(auditor=user).exclude(audit_state="").values_list("audit_state")
+                .annotate(n=Count("id")))
+    is_auditor = ApprovalWorkflow.objects.filter(auditor=user, is_active=True).exists()
+    return {
+        "is_auditor": is_auditor,
+        "total": sum(rows.values()),
+        "counts": {"waiting": rows.get("pending", 0), "flagged": rows.get("flagged", 0), "passed": rows.get("passed", 0)},
+    }
 
 
 def not_executed(user, req, *, note: str) -> ApprovalRequest:

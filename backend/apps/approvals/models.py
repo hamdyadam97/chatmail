@@ -43,6 +43,11 @@ class ApprovalWorkflow(models.Model):
     # signed on paper goes straight to the executor; the named signer is told
     # and may answer «لم أوقّعه». Off unless the administrator turns it on.
     allow_presigned = models.BooleanField(default=False)
+    # «بعد التنفيذ يدققه» (user decision 2026-12-06): once executed, the request
+    # goes to this employee to audit. None = it ends at «منفَّذ».
+    auditor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="approval_workflows"
     )
@@ -161,6 +166,15 @@ class ApprovalRequest(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     presigned_disputed_at = models.DateTimeField(null=True, blank=True)
+    # Audit after execution (the type's auditor when it was executed). The
+    # status stays «completed»; audit_state: "" none, "pending" with the
+    # auditor, "flagged" back with the executor to fix, "passed" «سليم».
+    AUDIT_STATES = [("", "بلا تدقيق"), ("pending", "بانتظار التدقيق"), ("flagged", "ملاحظة تدقيق"), ("passed", "مدقَّق")]
+    auditor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    audit_state = models.CharField(max_length=8, choices=AUDIT_STATES, default="", blank=True)
+    audited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "approval_requests"
@@ -285,6 +299,10 @@ class ApprovalEvent(models.Model):
         # Filed as already signed outside the system, and the named signer's «لم أوقّعه».
         ("presigned", "رُفع موقّعًا مسبقًا"),
         ("disputed", "أفاد الموقّع أنه لم يوقّع"),
+        # Audit after execution: «سليم»، «ملاحظة تدقيق» (back to the executor), and the executor's resend.
+        ("audit_passed", "تم التدقيق — سليم"),
+        ("audit_flagged", "ملاحظة تدقيق"),
+        ("audit_resent", "أُعيد للتدقيق"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

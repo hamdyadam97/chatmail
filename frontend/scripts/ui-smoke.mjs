@@ -1748,6 +1748,61 @@ async function main() {
       executorSaved && tabShown && stages2 && execPanel && doneBadge && ahmedSees && receipt && executedDb,
       `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
 
+    // «بعد التنفيذ يدققه»: المسؤول يجعل خالد الدوسري مدققًا لطلب الصرف.
+    await admin.page.goto(`${UI}/request-types`);
+    await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف")').first().getByTestId('request-type-edit').click({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.fill('#rt-auditor', 'خالد').catch(() => undefined);
+    await admin.page.locator('[role="listbox"] [role="option"]:has-text("خالد الدوسري")').first().click({ timeout: 10000 }).catch(() => undefined);
+    await admin.page.locator('h2:has-text("أنواع الطلبات بتوقيع")').click().catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'حفظ التعديل' }).click({ timeout: 10000 }).catch(() => undefined);
+    const auditorSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف"):has-text("يدققه خالد الدوسري")')
+      .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    if (!auditorSaved) console.log(`    لقطة: ${await shot(admin, 'type-auditor')}`);
+    // نعيد الطلب نفسه «بانتظار التنفيذ» لينفّذه محمد من جديد بعد تحديد المدقق.
+    await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; ' +
+        `R.objects.filter(id=${JSON.stringify(followId)}).update(status="approved", completed_at=None, audit_state="", auditor=None)`,
+    );
+    await mohamed2.page.goto(followUrl);
+    await mohamed2.page.getByTestId('execute-submit').click({ timeout: 15000 }).catch(() => undefined);
+    const toAuditBadge = await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("بانتظار التدقيق")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    // خالد يجده في «للتدقيق» ويبدي ملاحظة، فيعود لمحمد.
+    await manager.page.goto(`${UI}/approvals`);
+    await manager.page.getByRole('button', { name: /^للتدقيق/ }).click({ timeout: 15000 }).catch(() => undefined);
+    const inAuditTab = await manager.page.locator(`[data-testid="audit-list"] a[href="/approvals/${followId}"]`).waitFor({ timeout: 15000 })
+      .then(() => true).catch(() => false);
+    await manager.page.goto(followUrl);
+    await manager.page.getByTestId('audit-mode-flagged').click({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.fill('#audit-note', 'الإيصال غير واضح — أرفق نسخة أوضح').catch(() => undefined);
+    await manager.page.getByTestId('audit-submit').click({ timeout: 10000 }).catch(() => undefined);
+    const flaggedBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("ملاحظة تدقيق")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    // محمد يرد ويرفق إيصالًا جديدًا ← يعود لخالد ← «سليم».
+    await mohamed2.page.goto(followUrl);
+    const resendShown = await mohamed2.page.locator('[data-testid="resend-audit-panel"]:has-text("الإيصال غير واضح")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await mohamed2.page.fill('#resend-audit-note', 'أرفقت نسخة أوضح').catch(() => undefined);
+    await mohamed2.page.setInputFiles('#resend-audit-file', reqPdf).catch(() => undefined);
+    await mohamed2.page.getByTestId('resend-audit-submit').click({ timeout: 10000 }).catch(() => undefined);
+    await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("بانتظار التدقيق")').first().waitFor({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.goto(followUrl);
+    await manager.page.getByTestId('audit-submit').click({ timeout: 15000 }).catch(() => undefined);
+    const passedBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("مدقَّق")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const auditDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.audit_state == "passed" and r.audited_at; ` +
+        'assert list(r.events.filter(kind__startswith="audit").order_by("created_at").values_list("kind", flat=True)) == ' +
+        '["audit_flagged", "audit_resent", "audit_passed"]; ' +
+        'assert N.objects.filter(user=r.executor, ref_id=r.id, kind="approval_audit_flagged").exists(); ' +
+        'assert N.objects.filter(user=r.requested_by, ref_id=r.id, kind="approval_audited").exists()',
+    ).then(() => true).catch(() => false);
+    if (!(flaggedBadge && passedBadge)) console.log(`    لقطة: ${await shot(manager, 'audit')}`);
+    check('التدقيق بعد التنفيذ: يصل للمدقق، «ملاحظة تدقيق» تعيده للمنفّذ، يرد بإيصال جديد، ثم «سليم»',
+      auditorSaved && toAuditBadge && inAuditTab && flaggedBadge && resendShown && passedBadge && auditDb,
+      `type=${auditorSaved} pending=${toAuditBadge} tab=${inAuditTab} flagged=${flaggedBadge} resend=${resendShown} passed=${passedBadge} db=${auditDb}`);
+
     section('8و) التذكيرات');
     // أحمد يكلّف محمدًا بمهمة بعد ساعتين، ومحمد يجدها ويعلّمها «تمّت»؛ والإشعار بلا عنوانها.
     await ahmed.page.goto(`${UI}/reminders`);

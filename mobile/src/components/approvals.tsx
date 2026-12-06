@@ -15,11 +15,16 @@ const STYLES: Record<RequestStatus, { color: string; bg: string }> = {
 
 export function StatusChip({ status, request }: {
   status: RequestStatus;
-  request?: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at'>;
+  request?: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state'>;
 }) {
   const exec = request ? executionLabel(request) : null;
   if (exec) {
-    const s = status === 'completed'
+    const audit = status === 'completed' ? request?.audit_state : '';
+    const s = audit === 'pending'
+      ? { color: colors.info, bg: colors.navySoft }
+      : audit === 'flagged'
+        ? { color: colors.goldText, bg: colors.goldSoft }
+        : status === 'completed'
       ? { color: colors.successText, bg: colors.successSoft }
       : request?.execution_blocked_at
         ? { color: colors.danger, bg: colors.dangerSoft }

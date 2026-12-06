@@ -28,7 +28,25 @@ const STATUS_STYLES: Record<RequestStatus, string> = {
 };
 
 /** الحالة، ولطلب له منفّذ: «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
-export function StatusBadge({ status, request }: { status: RequestStatus; request?: Pick<ApprovalRequest, 'executor' | 'execution_blocked_at'> }) {
+export function StatusBadge({
+  status,
+  request,
+}: {
+  status: RequestStatus;
+  request?: Pick<ApprovalRequest, 'executor' | 'execution_blocked_at' | 'audit_state'>;
+}) {
+  // بعد التنفيذ، لنوع له مدقق: «بانتظار التدقيق» / «ملاحظة تدقيق» / «مدقَّق».
+  if (status === 'completed' && request?.audit_state) {
+    const label = { pending: 'منفَّذ — بانتظار التدقيق', flagged: 'ملاحظة تدقيق — عند المنفّذ', passed: 'مدقَّق ✓' }[request.audit_state];
+    const style = { pending: 'bg-sky-50 text-sky-700', flagged: 'bg-amber-50 text-amber-800', passed: 'bg-emerald-100 text-emerald-800' }[
+      request.audit_state
+    ];
+    return (
+      <span data-testid="audit-badge" className={cn('rounded-full px-2 py-0.5 text-xs font-medium', style)}>
+        {label}
+      </span>
+    );
+  }
   if (request?.executor && (status === 'approved' || status === 'completed')) {
     const done = status === 'completed';
     const blocked = !done && Boolean(request.execution_blocked_at);
@@ -155,6 +173,9 @@ const EVENT_STYLES: Record<EventKind, string> = {
   not_executed: 'bg-rose-500',
   presigned: 'bg-violet-500',
   disputed: 'bg-red-600',
+  audit_passed: 'bg-emerald-600',
+  audit_flagged: 'bg-amber-500',
+  audit_resent: 'bg-primary-500',
 };
 
 /** سجل الطلب: من قرر ماذا ومتى، مع الملاحظات — وتحت كل ملاحظة «رد»، وفي
@@ -208,7 +229,7 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                   <span className="font-medium">{e.actor.full_name}</span> {EVENT_LABELS[e.kind]}
                   {e.on_behalf_of && e.kind === 'presigned' && <span className="text-gray-500"> — موقّع من {e.on_behalf_of.full_name}</span>}
                   {e.on_behalf_of && e.kind !== 'presigned' && <span className="text-gray-500"> (بالتفويض عن {e.on_behalf_of.full_name})</span>}
-                  {!['comment', 'executed', 'not_executed', 'presigned', 'disputed'].includes(e.kind) && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
+                  {!['comment', 'executed', 'not_executed', 'presigned', 'disputed', 'audit_passed', 'audit_flagged', 'audit_resent'].includes(e.kind) && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
                   <bdi className="ms-3 text-xs text-gray-400">{formatDate(e.created_at)}</bdi>
                 </p>
                 {e.note && (

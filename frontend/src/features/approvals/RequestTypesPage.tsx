@@ -101,6 +101,8 @@ export function RequestTypesPage() {
   const [executor, setExecutor] = useState<string[]>([]);
   /** «يقبل طلبات موقّعة مسبقًا» (يحتاج منفّذًا). */
   const [allowPresigned, setAllowPresigned] = useState(false);
+  /** «بعد التنفيذ يدققه»: موظف واحد أو لا أحد (يحتاج منفّذًا). */
+  const [auditor, setAuditor] = useState<string[]>([]);
   /** النوع الجاري تعديله (null = نوع جديد). */
   const [editing, setEditing] = useState<WorkflowTemplate | null>(null);
   const reset = () => {
@@ -108,6 +110,7 @@ export function RequestTypesPage() {
     setSteps([NEW_STEP()]);
     setExecutor([]);
     setAllowPresigned(false);
+    setAuditor([]);
     setError(null);
     setEditing(null);
   };
@@ -117,6 +120,7 @@ export function RequestTypesPage() {
     setSteps(toDraft(t));
     setExecutor(t.executor ? [t.executor.id] : []);
     setAllowPresigned(!!t.allow_presigned);
+    setAuditor(t.auditor ? [t.auditor.id] : []);
     setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -135,6 +139,7 @@ export function RequestTypesPage() {
         })),
         executor_id: executor[0] ?? null,
         allow_presigned: allowPresigned && executor.length > 0,
+        auditor_id: executor.length > 0 ? auditor[0] ?? null : null,
       };
       return editing ? approvalsApi.updateType(editing.id, body) : approvalsApi.createType({ ...body, signable: true });
     },
@@ -254,6 +259,20 @@ export function RequestTypesPage() {
               </span>
             </span>
           </label>
+          <div className="mt-3 border-t border-violet-100 pt-3" data-testid="rt-auditor">
+            <div className="md:w-1/2">
+              <RecipientPicker
+                id="rt-auditor"
+                label="بعد التنفيذ يدققه (اختياري)"
+                value={executor.length ? auditor : []}
+                onChange={(ids) => setAuditor(ids.slice(-1))}
+              />
+            </div>
+            <p className="text-xs text-gray-500">
+              أول ما يضغط المنفّذ «تم التنفيذ» يصل الطلب للمدقق بالملف والإيصال. «سليم» يقفله، و«ملاحظة تدقيق» تعيده للمنفّذ
+              ليصحّح ويرد، ثم يعود للمدقق.{!executor.length && ' (يحتاج منفّذًا.)'}
+            </p>
+          </div>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2">
@@ -293,6 +312,7 @@ export function RequestTypesPage() {
                 </span>
                 {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
                 {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
+                {t.auditor && <span className="ms-2 text-xs text-sky-700">← يدققه {t.auditor.full_name}</span>}
               </span>
               <span className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => startEdit(t)} data-testid="request-type-edit">

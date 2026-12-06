@@ -12,6 +12,7 @@ import {
   approvalsApi,
   requestTitle,
   type ApprovalRequest,
+  type AuditStage,
   type Box,
   type ExecutorStage,
   type ExecutorSummary,
@@ -55,6 +56,9 @@ export default function ApprovalsScreen() {
   const [query, setQuery] = useState('');
   const [picking, setPicking] = useState(false);
   const activeStage = stage ?? (summary && summary.counts.waiting > 0 ? 'waiting' : 'all');
+  // المدقق: تبويب «للتدقيق» بمراحله.
+  const [audit, setAudit] = useState<{ is_auditor: boolean; total: number; counts: Record<AuditStage, number> } | null>(null);
+  const [auditStage, setAuditStage] = useState<AuditStage>('waiting');
 
   const load = useCallback(
     async (which: Box) => {
@@ -65,8 +69,11 @@ export default function ApprovalsScreen() {
       } catch {
         /* التبويب اختياري */
       }
+      approvalsApi.auditSummary().then(setAudit).catch(() => undefined);
       try {
-        if (which === 'executor') {
+        if (which === 'auditor') {
+          setItems(await approvalsApi.auditList(auditStage));
+        } else if (which === 'executor') {
           const st = stage ?? (s && s.counts.waiting > 0 ? 'waiting' : 'all');
           const res = await approvalsApi.executorList({ stage: st === 'all' ? '' : st, requester: requester?.id ?? '', q: query });
           setItems(res.results);
@@ -80,7 +87,7 @@ export default function ApprovalsScreen() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stage, requester, query],
+    [stage, requester, query, auditStage],
   );
 
   useFocusEffect(
@@ -91,9 +98,14 @@ export default function ApprovalsScreen() {
 
   const isExecutor = (summary?.total ?? 0) > 0;
   const toExecute = summary?.counts.waiting ?? 0;
-  const boxes: { key: Box; label: string }[] = isExecutor
-    ? [BOXES[0], { key: 'executor', label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }, ...BOXES.slice(1)]
-    : BOXES;
+  const isAuditor = !!audit && (audit.is_auditor || audit.total > 0);
+  const toAudit = audit?.counts.waiting ?? 0;
+  const boxes: { key: Box; label: string }[] = [
+    BOXES[0],
+    ...(isExecutor ? [{ key: 'executor' as Box, label: toExecute ? `للتنفيذ (${toExecute})` : 'للتنفيذ' }] : []),
+    ...(isAuditor ? [{ key: 'auditor' as Box, label: toAudit ? `للتدقيق (${toAudit})` : 'للتدقيق' }] : []),
+    ...BOXES.slice(1),
+  ];
   const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
   const shown =
     box === 'executor' || !filterable || execFilter === 'all'
@@ -175,6 +187,24 @@ export default function ApprovalsScreen() {
               </Text>
             </Pressable>
           </View>
+        </View>
+      )}
+      {box === 'auditor' && audit && (
+        <View style={{ flexDirection: row, gap: 6, marginHorizontal: 16, marginBottom: 8 }}>
+          {([['waiting', 'بانتظار التدقيق'], ['flagged', 'عليها ملاحظة'], ['passed', 'مدقَّقة']] as const).map(([k, label]) => (
+            <Pressable
+              key={k}
+              onPress={() => {
+                setItems(null);
+                setAuditStage(k);
+              }}
+              style={[styles.filter, auditStage === k && { backgroundColor: colors.navyFill }]}
+            >
+              <Text style={[styles.filterText, auditStage === k && { color: '#fff' }]}>
+                {label} ({audit.counts[k]})
+              </Text>
+            </Pressable>
+          ))}
         </View>
       )}
       {filterable && (

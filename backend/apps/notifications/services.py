@@ -59,6 +59,9 @@ TITLES = {
     "appointment_cancelled": "أُلغي موعد",
     "appointment_expired": "انتهت مهلة طلب موعد دون تأكيد",
     "approval_watch_filed": "رُفع طلب جديد — أنت نسخة فيه للعلم",
+    "approval_to_audit": "طلب منفَّذ بانتظار تدقيقك",
+    "approval_audit_flagged": "ملاحظة تدقيق على طلب نفّذته — راجعها وأعده للتدقيق",
+    "approval_audited": "تم تدقيق طلب — سليم",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

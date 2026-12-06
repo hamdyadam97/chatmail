@@ -56,6 +56,12 @@ export interface ApprovalRequest {
   presigned_disputed_at?: string | null;
   /** أنا الموقّع المذكور: «لم أوقّعه». */
   can_dispute?: boolean;
+  /** التدقيق بعد التنفيذ. */
+  auditor?: UserRef | null;
+  audit_state?: '' | 'pending' | 'flagged' | 'passed';
+  audited_at?: string | null;
+  can_audit?: boolean;
+  can_resend_audit?: boolean;
 }
 
 export interface ApprovalEvent {
@@ -82,7 +88,10 @@ export interface RequestType {
   observers?: UserRef[];
 }
 
-export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'watching' | 'executor';
+export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'watching' | 'executor' | 'auditor';
+
+/** «للتدقيق»: بانتظار التدقيق، عليها ملاحظة، مدقَّقة. */
+export type AuditStage = 'waiting' | 'flagged' | 'passed';
 
 /** «للتنفيذ»: أين الطلب الآن. */
 export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
@@ -94,7 +103,10 @@ export interface ExecutorSummary {
 }
 
 /** الحالة كما تُعرض: لطلب له منفّذ «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
-export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at'>): string | null {
+export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state'>): string | null {
+  if (r.status === 'completed' && r.audit_state) {
+    return { pending: 'بانتظار التدقيق', flagged: 'ملاحظة تدقيق', passed: 'مدقَّق ✓' }[r.audit_state];
+  }
   if (!r.executor) return null;
   if (r.status === 'completed') return 'منفَّذ ✓';
   if (r.status === 'approved') return r.execution_blocked_at ? 'تعذّر التنفيذ' : 'بانتظار التنفيذ';
@@ -136,6 +148,9 @@ export const EVENT_LABELS: Record<string, string> = {
   not_executed: 'تعذّر عليه التنفيذ',
   presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
   disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
+  audit_passed: 'دقّق الطلب — سليم',
+  audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
+  audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
 };
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */
@@ -145,13 +160,18 @@ export function requestTitle(r: ApprovalRequest): string {
 }
 
 export const approvalsApi = {
-  list: (box: Exclude<Box, 'executor'>) => api<ApprovalRequest[]>(`/approvals/?box=${box}`),
+  list: (box: Exclude<Box, 'executor' | 'auditor'>) => api<ApprovalRequest[]>(`/approvals/?box=${box}`),
   /** «للتنفيذ» بالفلاتر (الخادم يطبقها؛ أحدث 200). */
   executorList: (f: { stage: ExecutorStage | ''; requester: string; q: string }) => {
     const qs = ['box=executor', ...Object.entries(f).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`)];
     return api<{ count: number; results: ApprovalRequest[]; truncated: boolean }>(`/approvals/?${qs.join('&')}`);
   },
   executorSummary: () => api<ExecutorSummary>('/approvals/executor-summary/'),
+  auditList: (stage: AuditStage) => api<ApprovalRequest[]>(`/approvals/?box=auditor&stage=${stage}`),
+  auditSummary: () => api<{ is_auditor: boolean; total: number; counts: Record<AuditStage, number> }>('/approvals/audit-summary/'),
+  /** المدقق: «سليم» أو «ملاحظة تدقيق» (بملاحظة) فيعود للمنفّذ. */
+  audit: (id: string, result: 'passed' | 'flagged', note: string) =>
+    api<ApprovalRequest>(`/approvals/${id}/audit/`, { method: 'POST', body: { result, note } }),
   get: (id: string) => api<ApprovalRequest>(`/approvals/${id}/`),
   decide: (id: string, body: { decision: Decision; note?: string; password?: string; page?: number }) =>
     api<ApprovalRequest>(`/approvals/${id}/decide/`, { method: 'POST', body }),
@@ -213,6 +233,11 @@ export function resubmitRequest(id: string, note: string, file?: { uri: string; 
 /** «تم التنفيذ» (المنفّذ): ملاحظة وإيصال اختياريان. */
 export function executeRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
   return postNoteAndFile(`/approvals/${id}/execute/`, note, file);
+}
+
+/** بعد ملاحظة التدقيق (المنفّذ): رد و/أو إيصال جديد، ويعود للمدقق. */
+export function resendAudit(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/audit-resend/`, note, file);
 }
 
 async function postNoteAndFile(path: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {

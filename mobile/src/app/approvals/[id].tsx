@@ -18,6 +18,7 @@ import {
   approvalsApi,
   executeRequest,
   requestTitle,
+  resendAudit,
   resubmitRequest,
   STEP_LABELS,
   type ApprovalRequest,
@@ -203,6 +204,8 @@ export default function ApprovalScreen() {
           </View>
         )}
         {req.can_execute && <ExecutePanel request={req} onDone={(r) => setReq(r)} />}
+        {req.can_audit && <AuditPanel request={req} onDone={(r) => setReq(r)} />}
+        {req.can_resend_audit && <ResendAuditPanel request={req} onDone={(r) => setReq(r)} />}
 
         {req.can_resubmit && <ResubmitPanel request={req} onDone={(r) => setReq(r)} />}
 
@@ -486,6 +489,126 @@ function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (
         disabled={mode === 'blocked' && !note.trim()}
         onPress={submit}
       />
+    </View>
+  );
+}
+
+/** المدقق بعد التنفيذ: «سليم» يقفل الطلب، و«ملاحظة تدقيق» (بملاحظة) تعيده للمنفّذ. */
+function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
+  const [mode, setMode] = useState<'passed' | 'flagged'>('passed');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = await approvalsApi.audit(request.id, mode, note.trim());
+      success();
+      setNote('');
+      onDone(r);
+    } catch (err) {
+      Alert.alert('تعذر الحفظ', errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={[styles.card, { borderWidth: 1, borderColor: colors.navy }]}>
+      <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+        <Ionicons name="shield-checkmark-outline" size={24} color={colors.navy} />
+        <T style={[styles.section, { flex: 1 }]}>نُفّذ الطلب وبانتظار تدقيقك</T>
+      </View>
+      <View style={{ flexDirection: row, gap: 8 }}>
+        {([['passed', 'سليم'], ['flagged', 'ملاحظة تدقيق']] as const).map(([k, label]) => (
+          <Pressable
+            key={k}
+            onPress={() => {
+              tap();
+              setMode(k);
+            }}
+            style={[styles.modeChip, mode === k && { backgroundColor: k === 'passed' ? colors.navyFill : colors.danger }]}
+          >
+            <Text style={[styles.modeText, mode === k && { color: '#fff' }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <TextInput
+        value={note}
+        onChangeText={setNote}
+        placeholder={mode === 'passed' ? 'ملاحظة (اختياري)' : 'ما الذي يلزم تصحيحه؟ (مطلوب — تصل للمنفّذ)'}
+        placeholderTextColor={colors.textMuted}
+        multiline
+        maxLength={1000}
+        style={[styles.noteInput, textRight]}
+      />
+      <T style={styles.meta}>
+        {mode === 'passed'
+          ? 'يصير الطلب «مدقَّق» ويُبلَّغ مقدّمه والمنفّذ.'
+          : `يعود إلى ${request.executor?.full_name ?? 'المنفّذ'} ليصحّح ويرد، ثم يعود إليك.`}
+      </T>
+      <Button
+        title={mode === 'passed' ? 'تم التدقيق — سليم' : 'إرسال الملاحظة للمنفّذ'}
+        icon={mode === 'passed' ? 'shield-checkmark-outline' : 'alert-circle-outline'}
+        variant={mode === 'passed' ? 'primary' : 'danger'}
+        loading={busy}
+        disabled={mode === 'flagged' && !note.trim()}
+        onPress={submit}
+      />
+    </View>
+  );
+}
+
+/** المنفّذ بعد ملاحظة التدقيق: يرد و/أو يرفق إيصالًا جديدًا، فيعود للمدقق. */
+function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<LocalFile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = await resendAudit(request.id, note.trim(), file);
+      success();
+      setNote('');
+      setFile(null);
+      onDone(r);
+    } catch (err) {
+      Alert.alert('تعذر الإرسال', errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={[styles.card, { borderWidth: 1, borderColor: colors.goldText }]}>
+      <T style={styles.section}>ملاحظة تدقيق من {request.auditor?.full_name ?? 'المدقق'}</T>
+      {!!flag?.note && <T style={{ fontSize: font.small, color: colors.goldText, lineHeight: 22 }}>«{flag.note}»</T>}
+      <TextInput
+        value={note}
+        onChangeText={setNote}
+        placeholder="ردك — ما الذي صحّحته"
+        placeholderTextColor={colors.textMuted}
+        multiline
+        maxLength={1000}
+        style={[styles.noteInput, textRight]}
+      />
+      <Pressable
+        onPress={() => {
+          tap();
+          pickFile((f) => setFile(f));
+        }}
+        style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+      >
+        <Ionicons name={file ? 'document-text' : 'camera-outline'} size={22} color={colors.navy} />
+        <View style={{ flex: 1 }}>
+          <T style={{ fontWeight: '700', fontSize: font.small }}>{file ? file.name : 'إيصال جديد (اختياري)'}</T>
+          <T style={styles.meta}>يحل محل الإيصال السابق</T>
+        </View>
+        {file && (
+          <Pressable hitSlop={8} onPress={() => setFile(null)}>
+            <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+          </Pressable>
+        )}
+      </Pressable>
+      <Button title="أُعيد للتدقيق" icon="send-outline" loading={busy} disabled={!note.trim() && !file} onPress={submit} />
     </View>
   );
 }

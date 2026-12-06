@@ -40,9 +40,13 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed' | 'presigned' | 'disputed';
+  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
+
+/** «للتدقيق»: بانتظار التدقيق، عليه ملاحظة (عند المنفّذ)، مدقَّق. */
+export type AuditStage = 'waiting' | 'flagged' | 'passed';
+export type AuditState = '' | 'pending' | 'flagged' | 'passed';
 
 /** «طلبات للتنفيذ»: أين الطلب الآن. */
 export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
@@ -138,6 +142,14 @@ export interface ApprovalRequest {
   presigned_disputed_at?: string | null;
   /** أنا الموقّع المذكور: «لم أوقّعه». */
   can_dispute?: boolean;
+  /** التدقيق بعد التنفيذ: المدقق (من نوع الطلب)، والحالة، ومتى قال «سليم». */
+  auditor?: UserRef | null;
+  audit_state?: AuditState;
+  audited_at?: string | null;
+  /** أنا المدقق والطلب بانتظار التدقيق: «سليم» / «ملاحظة تدقيق». */
+  can_audit?: boolean;
+  /** أنا المنفّذ وعلى الطلب ملاحظة تدقيق: «أُعيد للتدقيق». */
+  can_resend_audit?: boolean;
 }
 
 export interface FileRef {
@@ -168,6 +180,8 @@ export interface WorkflowTemplate {
   executor?: UserRef | null;
   /** «يقبل طلبات موقّعة مسبقًا»: تذهب للمنفّذ مباشرة. */
   allow_presigned?: boolean;
+  /** «بعد التنفيذ يدققه». */
+  auditor?: UserRef | null;
   /** في «طلب جديد»: من يمكن ذكره موقّعًا (معتمدو النوع لي). */
   presigned_signers?: UserRef[];
   /** في «طلب جديد»: مسار الاعتماد لي بالأسماء، ومن يصله للعلم تلقائيًا. */
@@ -208,6 +222,26 @@ export const approvalsApi = {
     );
   },
   /** «تعذّر التنفيذ» بالسبب — يبقى الطلب معتمدًا بانتظار التنفيذ. */
+  /** «للتدقيق»: ما وصلني لأدققه، بالمرحلة. */
+  auditList: (stage: AuditStage | '') => apiFetch<ApprovalRequest[]>(`/approvals/?box=auditor${stage ? `&stage=${stage}` : ''}`),
+  auditSummary: () =>
+    apiFetch<{ is_auditor: boolean; total: number; counts: Record<AuditStage, number> }>('/approvals/audit-summary/'),
+  /** المدقق: «سليم» أو «ملاحظة تدقيق» (بملاحظة إلزامية) فيعود للمنفّذ. */
+  audit: (id: string, result: 'passed' | 'flagged', note: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/audit/`, { method: 'POST', body: { result, note } }),
+  /** المنفّذ بعد ملاحظة التدقيق: رد و/أو إيصال جديد، ويعود للمدقق. */
+  resendAudit: (id: string, body: { note: string; file?: File | null }) => {
+    const form = new FormData();
+    form.append('note', body.note);
+    if (body.file) form.append('file', body.file, body.file.name);
+    return rawFetch(`/approvals/${id}/audit-resend/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
+      async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new ApiError(res.status, data);
+        return data as ApprovalRequest;
+      },
+    );
+  },
   notExecuted: (id: string, note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
   forCorrespondence: (correspondenceId: string) =>
@@ -250,6 +284,7 @@ export const approvalsApi = {
     steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
     executor_id?: string | null;
     allow_presigned?: boolean;
+    auditor_id?: string | null;
   }) => apiFetch<WorkflowTemplate>('/approvals/workflows/', { method: 'POST', body }),
   /** «لم أوقّعه»: الموقّع المذكور لطلب رُفع موقّعًا مسبقًا. */
   dispute: (id: string, note: string) =>
@@ -268,6 +303,7 @@ export const approvalsApi = {
       steps: Array<{ type: 'all' | 'any'; approver_selectors: Array<{ role: string; scope: SelectorScope } | { user: string }> }>;
       executor_id?: string | null;
       allow_presigned?: boolean;
+      auditor_id?: string | null;
     },
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */
@@ -364,4 +400,7 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   not_executed: 'تعذّر عليه التنفيذ',
   presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
   disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
+  audit_passed: 'دقّق الطلب — سليم',
+  audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
+  audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
 };

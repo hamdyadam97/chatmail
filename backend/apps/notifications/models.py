@@ -58,6 +58,9 @@ class Notification(models.Model):
         ("appointment_cancelled", "إلغاء موعد"),
         ("appointment_expired", "انتهاء مهلة طلب موعد"),
         ("approval_watch_filed", "طلب جديد للعلم"),
+        ("approval_to_audit", "طلب منفَّذ بانتظار تدقيقك"),
+        ("approval_audit_flagged", "ملاحظة تدقيق على طلب نفّذته"),
+        ("approval_audited", "تم تدقيق طلب"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

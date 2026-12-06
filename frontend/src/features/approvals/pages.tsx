@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, PenLine, RotateCcw } from 'lucide-react';
+import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, PenLine, RotateCcw, ShieldCheck } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
@@ -12,6 +12,7 @@ import {
   approvalsApi,
   DECISION_LABELS,
   type ApprovalRequest,
+  type AuditStage,
   type Decision,
   type ExecutorFilters,
   type ExecutorStage,
@@ -23,8 +24,8 @@ import { SignPlacer, type Placement } from './SignPlacer';
 import { saveBlob } from '../../shared/lib/download';
 import { NoteBanner, StatusBadge, StepsView, Timeline, formatDate } from './components';
 
-type Tab = 'pending_mine' | 'received' | 'watching' | 'requested_by_me' | 'executor' | 'delegations';
-type Box = Exclude<Tab, 'delegations'>;
+type Tab = 'pending_mine' | 'received' | 'watching' | 'requested_by_me' | 'executor' | 'auditor' | 'delegations';
+type Box = Exclude<Tab, 'delegations' | 'auditor'>;
 type ExecFilter = 'all' | 'waiting' | 'done';
 
 const EMPTY_TITLES: Record<Box, string> = {
@@ -644,6 +645,49 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
   );
 }
 
+/** «للتدقيق»: الطلبات المنفَّذة التي وصلتني لأدققها — بانتظار التدقيق، عليها ملاحظة (عند المنفّذ)، مدقَّقة. */
+function AuditorList() {
+  const [stage, setStage] = useState<AuditStage>('waiting');
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['approvals', 'auditor', stage],
+    queryFn: () => approvalsApi.auditList(stage),
+    refetchInterval: 60_000,
+  });
+  const { data: summary } = useQuery({ queryKey: ['approvals', 'audit-summary'], queryFn: approvalsApi.auditSummary });
+  const stages: Array<[AuditStage, string]> = [
+    ['waiting', 'بانتظار التدقيق'],
+    ['flagged', 'عليها ملاحظة'],
+    ['passed', 'مدقَّقة'],
+  ];
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label="مرحلة التدقيق" className="flex flex-wrap gap-1.5" data-testid="audit-filter">
+        {stages.map(([k, label]) => (
+          <Chip key={k} active={stage === k} onClick={() => setStage(k)}>
+            {label}
+            {summary ? ` (${summary.counts[k]})` : ''}
+          </Chip>
+        ))}
+      </div>
+      {isLoading ? (
+        <div className="flex justify-center py-16">
+          <Spinner size="lg" />
+        </div>
+      ) : error ? (
+        <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>
+      ) : !data?.length ? (
+        <EmptyState icon={CheckCheck} title={stage === 'waiting' ? 'لا طلبات بانتظار تدقيقك' : 'لا طلبات هنا'} />
+      ) : (
+        <Card className="overflow-hidden" data-testid="audit-list">
+          {data.map((r) => (
+            <RequestRow key={r.id} r={r} showWaiting={false} />
+          ))}
+        </Card>
+      )}
+    </div>
+  );
+}
+
 export function Approvals() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('pending_mine');
@@ -653,10 +697,16 @@ export function Approvals() {
   // تبويب المنفّذ (مثل المحاسب): كل طلبات النوع من تقديمها، والعدد = ما ينتظر تنفيذه.
   const { data: executorSummary } = useQuery({ queryKey: ['approvals', 'executor-summary'], queryFn: approvalsApi.executorSummary });
   const toExecute = executorSummary?.counts.waiting ?? 0;
+  // «للتدقيق»: لمدقق نوع، أو لمن وصله طلب ليدققه.
+  const { data: auditSummary } = useQuery({ queryKey: ['approvals', 'audit-summary'], queryFn: approvalsApi.auditSummary });
+  const toAudit = auditSummary?.counts.waiting ?? 0;
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
     ...((executorSummary?.total ?? 0) > 0
       ? ([['executor', `طلبات للتنفيذ${toExecute ? ` (${toExecute})` : ''}`]] as Array<[Tab, string]>)
+      : []),
+    ...(auditSummary?.is_auditor || (auditSummary?.total ?? 0) > 0
+      ? ([['auditor', `للتدقيق${toAudit ? ` (${toAudit})` : ''}`]] as Array<[Tab, string]>)
       : []),
     ['received', 'وصلتني'],
     ['watching', 'للعلم'],
@@ -694,7 +744,15 @@ export function Approvals() {
             </button>
           ))}
         </div>
-        {tab === 'delegations' ? <Delegations /> : tab === 'executor' ? <ExecutorList /> : <RequestList key={tab} box={tab} />}
+        {tab === 'delegations' ? (
+          <Delegations />
+        ) : tab === 'executor' ? (
+          <ExecutorList />
+        ) : tab === 'auditor' ? (
+          <AuditorList />
+        ) : (
+          <RequestList key={tab} box={tab} />
+        )}
       </div>
     </>
   );
@@ -918,6 +976,8 @@ function ApprovalDetail({ id }: { id: string }) {
           </div>
         )}
         {request.can_execute && <ExecutePanel request={request} onDone={() => void refresh()} />}
+        {request.can_audit && <AuditPanel request={request} onDone={() => void refresh()} />}
+        {request.can_resend_audit && <ResendAuditPanel request={request} onDone={() => void refresh()} />}
         {request.can_resubmit && <ResubmitPanel request={request} onDone={() => void refresh()} />}
         {request.can_withdraw && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="withdraw-box">
@@ -1263,6 +1323,129 @@ function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (
           data-testid="execute-submit"
         >
           {mode === 'done' ? 'تم التنفيذ' : 'تعذّر التنفيذ'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** المدقق بعد التنفيذ: «سليم» يقفل الطلب، و«ملاحظة تدقيق» (بملاحظة) تعيده للمنفّذ. */
+function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [note, setNote] = useState('');
+  const [mode, setMode] = useState<'passed' | 'flagged'>('passed');
+  const [error, setError] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: () => approvalsApi.audit(request.id, mode, note),
+    onSuccess: () => {
+      setNote('');
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border border-sky-200 bg-white p-4" data-testid="audit-panel">
+      <p className="flex items-center gap-2 text-sm font-medium text-gray-900">
+        <ShieldCheck className="h-4 w-4 text-sky-700" />
+        نُفّذ الطلب وبانتظار تدقيقك — راجع الملف والإيصال والسجل
+      </p>
+      <div role="group" className="flex gap-1.5">
+        {([['passed', 'سليم'], ['flagged', 'ملاحظة تدقيق']] as const).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={mode === k}
+            onClick={() => setMode(k)}
+            data-testid={`audit-mode-${k}`}
+            className={cn(
+              'rounded-full px-3 py-1 text-xs font-medium',
+              mode === k ? (k === 'passed' ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white') : 'bg-gray-100 text-gray-700',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div>
+        <Label htmlFor="audit-note">{mode === 'passed' ? 'ملاحظة (اختياري)' : 'ملاحظة التدقيق — ما الذي يلزم تصحيحه (تصل للمنفّذ)'}</Label>
+        <textarea
+          id="audit-note"
+          value={note}
+          maxLength={1000}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+        />
+      </div>
+      <p className="text-xs text-gray-600">
+        {mode === 'passed'
+          ? 'يصير الطلب «مدقَّق» ويُبلَّغ مقدّمه والمنفّذ.'
+          : `يعود الطلب إلى ${request.executor?.full_name ?? 'المنفّذ'} ليصحّح ويرد، ثم يعود إليك.`}
+      </p>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          variant={mode === 'passed' ? 'primary' : 'danger'}
+          disabled={mode === 'flagged' && !note.trim()}
+          loading={act.isPending}
+          onClick={() => act.mutate()}
+          data-testid="audit-submit"
+        >
+          {mode === 'passed' ? 'تم التدقيق — سليم' : 'إرسال الملاحظة للمنفّذ'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** المنفّذ بعد ملاحظة التدقيق: يرد و/أو يرفق إيصالًا جديدًا، فيعود الطلب للمدقق. */
+function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
+  const send = useMutation({
+    mutationFn: () => approvalsApi.resendAudit(request.id, { note, file }),
+    onSuccess: () => {
+      setNote('');
+      setFile(null);
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الإرسال')),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/40 p-4" data-testid="resend-audit-panel">
+      <p className="text-sm font-medium text-gray-900">
+        ملاحظة تدقيق من {request.auditor?.full_name ?? 'المدقق'}
+        {flag?.note && <span className="mt-1 block whitespace-pre-wrap font-normal text-amber-900">«{flag.note}»</span>}
+      </p>
+      <div>
+        <Label htmlFor="resend-audit-note">ردك (ما الذي صحّحته)</Label>
+        <textarea
+          id="resend-audit-note"
+          value={note}
+          maxLength={1000}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+        />
+      </div>
+      <div>
+        <Label htmlFor="resend-audit-file">إيصال جديد (اختياري — يحل محل السابق)</Label>
+        <input
+          id="resend-audit-file"
+          type="file"
+          accept="application/pdf,image/png,image/jpeg"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+        />
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end">
+        <Button size="sm" disabled={!note.trim() && !file} loading={send.isPending} onClick={() => send.mutate()} data-testid="resend-audit-submit">
+          أُعيد للتدقيق
         </Button>
       </div>
     </div>
