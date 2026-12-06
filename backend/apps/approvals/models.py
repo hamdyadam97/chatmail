@@ -55,6 +55,21 @@ class ApprovalWorkflow(models.Model):
         return f"{self.name} v{self.version}"
 
 
+class ApprovalObserver(models.Model):
+    """«مطّلعون على كل الطلبات» (user decision 2026-12-06): e.g. the executive
+    director. Every request filed from now on adds them as «نسخة للعلم» (a CC
+    reader of the request's correspondence — participation, not a permission)
+    unless they already take part in it (approver, signer, requester, executor)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "approval_observers"
+
+
 class ApprovalStep(models.Model):
     """Template step. approver_selector: {"user": "<uuid>"} or
     {"role": "<role code>", "scope": "sender_institute|sender_branch|sender_department"}."""

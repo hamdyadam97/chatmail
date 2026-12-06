@@ -76,9 +76,13 @@ export interface RequestType {
   executor?: UserRef | null;
   /** من يمكن ذكره موقّعًا لطلب «معتمد مسبقًا» (فارغ = النوع لا يقبله). */
   presigned_signers?: UserRef[];
+  /** «مسار الاعتماد» لي بالأسماء، ومن يصله للعلم تلقائيًا. */
+  chain?: { step_order: number; type: 'all' | 'any'; people: UserRef[] }[];
+  chain_error?: string | null;
+  observers?: UserRef[];
 }
 
-export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'executor';
+export type Box = 'pending_mine' | 'requested_by_me' | 'received' | 'watching' | 'executor';
 
 /** «للتنفيذ»: أين الطلب الآن. */
 export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';

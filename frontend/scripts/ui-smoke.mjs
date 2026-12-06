@@ -1353,12 +1353,29 @@ async function main() {
     check('موقّع مسبقًا: «لم أوقّعه» من الموقّع المذكور يوقف الطلب ويُبلغ مقدّمه والمنفّذ', disputedShown && disputedDb,
       `shown=${disputedShown} db=${disputedDb}`);
 
-    // أحمد يرفع ملف الطلب.
+    // «مطّلعون على كل الطلبات»: المسؤول يضيف محمد — كل طلب يُرفع يصله نسخة للعلم.
+    await admin.page.goto(`${UI}/request-types`);
+    await admin.page.fill('#rt-observers', 'محمد').catch(() => undefined);
+    await admin.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+    await admin.page.locator('h2:has-text("أنواع الطلبات بتوقيع")').click().catch(() => undefined);
+    await admin.page.getByTestId('observers-save').click({ timeout: 10000 }).catch(() => undefined);
+    const observersSaved = await admin.page.getByTestId('observers-msg').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    if (!observersSaved) console.log(`    لقطة: ${await shot(admin, 'observers')}`);
+    check('مطّلعون على كل الطلبات: المسؤول يضيف موظفًا', observersSaved);
+
+    // أحمد يرفع ملف الطلب — ويرى قبل الرفع مسار الاعتماد بالأسماء ومن يصله للعلم.
     const reqPdf = path.join(work, 'expense.pdf');
     await runPython(`from PIL import Image; Image.new("RGB", (1240, 1754), "white").save(${JSON.stringify(reqPdf)}, "PDF")`);
     await ahmed.page.goto(`${UI}/approvals`);
     await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
     await ahmed.page.selectOption('#req-type', { label: 'طلب صرف' }).catch(() => undefined);
+    const chainShown = await ahmed.page.locator('[data-testid="chain-box"]:has-text("خالد الدوسري")').waitFor({ timeout: 10000 })
+      .then(() => true).catch(() => false);
+    const chainSteps = await ahmed.page.getByTestId('chain-step').count().catch(() => 0);
+    const chainObservers = await ahmed.page.locator('[data-testid="chain-observers"]:has-text("محمد الشهري")').isVisible().catch(() => false);
+    if (!chainShown) console.log(`    لقطة: ${await shot(ahmed, 'chain')}`);
+    check('طلب جديد: «مسار الاعتماد» بالأسماء قبل الرفع، و«للعلم تلقائيًا»', chainShown && chainSteps === 2 && chainObservers,
+      `chain=${chainShown} steps=${chainSteps} observers=${chainObservers}`);
     await ahmed.page.fill('#req-title', 'مستلزمات مكتبية').catch(() => undefined);
     await ahmed.page.setInputFiles('#req-file', reqPdf).catch(() => undefined);
     await ahmed.page.getByRole('button', { name: 'تقديم الطلب' }).click({ timeout: 10000 }).catch(() => undefined);
@@ -1366,6 +1383,21 @@ async function main() {
     const requestUrl = ahmed.page.url();
     const filesShown = await ahmed.page.locator('[data-testid="request-files"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     check('طلب جديد: أحمد يرفع ملف طلب الصرف', filed && filesShown, `filed=${filed} files=${filesShown}`);
+
+    // المطّلع: يصله إشعار «طلب جديد للعلم»، ويجده في تبويب «للعلم».
+    const watchDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.accounts.models import User; ' +
+        'from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(requestUrl.split('/').pop())}); m = User.objects.get(username="mohamed"); ` +
+        'assert str(m.id) in r.watchers; assert N.objects.filter(user=m, ref_id=r.id, kind="approval_watch_filed").exists()',
+    ).then(() => true).catch(() => false);
+    await mohamed2.page.goto(`${UI}/approvals`);
+    await mohamed2.page.getByRole('button', { name: 'للعلم', exact: true }).click({ timeout: 15000 }).catch(() => undefined);
+    const watchTab = await mohamed2.page.locator(`a[href="/approvals/${requestUrl.split('/').pop()}"]`).waitFor({ timeout: 15000 })
+      .then(() => true).catch(() => false);
+    check('مطّلع على كل الطلبات: إشعار «طلب جديد للعلم» والطلب في تبويب «للعلم»', watchDb && watchTab, `db=${watchDb} tab=${watchTab}`);
+    // باقي الاختبار بلا مطّلعين.
+    await runPython('from apps.approvals.models import ApprovalObserver; ApprovalObserver.objects.all().delete()');
 
     // كل معتمد: اعتماد ← يرسم توقيعه مرة ← كلمة المرور ← توقيع واعتماد.
     let noPageBlocked = true;

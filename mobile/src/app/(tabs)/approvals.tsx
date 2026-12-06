@@ -23,6 +23,7 @@ const BOXES: { key: Box; label: string }[] = [
   { key: 'pending_mine', label: 'بانتظار قراري' },
   { key: 'requested_by_me', label: 'طلباتي' },
   { key: 'received', label: 'وصلتني' },
+  { key: 'watching', label: 'للعلم' },
 ];
 
 type ExecFilter = 'all' | 'waiting' | 'done';

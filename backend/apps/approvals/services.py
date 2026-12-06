@@ -161,7 +161,7 @@ def _steps_from_workflow(workflow, correspondence, requester=None) -> list[dict]
 
 # --- create ------------------------------------------------------------------------------
 
-def create_request(*, requester, correspondence, steps=None, workflow_id=None) -> ApprovalRequest:
+def create_request(*, requester, correspondence, steps=None, workflow_id=None, watchers=None) -> ApprovalRequest:
     if correspondence.sender_id != requester.id:
         raise PermissionDenied("Only the sender can request approval of this correspondence.")
     if correspondence.status != "sent":
@@ -202,6 +202,7 @@ def create_request(*, requester, correspondence, steps=None, workflow_id=None) -
                 content_hash=content_hash_of(correspondence),
                 requested_by=requester,
                 executor=workflow.executor if workflow and workflow.executor_id and workflow.executor.is_active else None,
+                watchers=list(watchers or []),
             )
             for order, spec in enumerate(specs, start=1):
                 step = ApprovalRequestStep.objects.create(
@@ -216,6 +217,7 @@ def create_request(*, requester, correspondence, steps=None, workflow_id=None) -
             _notify_step(req, 1)
             _notify_executives_early(req)
             add_executor_reader(req)
+            add_observers(req, involved=everyone)
     except IntegrityError:
         raise Conflict("يوجد طلب اعتماد قائم لهذه المراسلة.")
     log(
@@ -799,19 +801,98 @@ def notify_watchers(req, kind, actor=None) -> None:
         notify(ids, kind, ref_type="approval_request", ref_id=req.id, actor=actor)
 
 
-def type_approvers(workflow, requester, membership=None) -> list[str]:
-    """Everyone who approves this type for the requester's unit, in step order
-    (the requester left out: nobody approves their own request)."""
+def type_chain(workflow, requester, membership=None) -> list[dict]:
+    """«مسار الاعتماد» for this requester: each step's approvers by name-able id,
+    in order (the requester left out: nobody approves their own request; a
+    step left empty by that is skipped, as when the request is filed)."""
     from apps.correspondence.services import resolve_sender_membership
 
     membership = membership or resolve_sender_membership(requester, None)
-    approvers: list[str] = []
+    chain = []
     for tpl in workflow.steps.order_by("step_order"):
-        ids = [i for sel in tpl.approver_selectors for i in _resolve_for_membership(sel, membership)]
+        ids: list[str] = []
+        for sel in tpl.approver_selectors:
+            ids.extend(i for i in _resolve_for_membership(sel, membership) if i not in ids)
         if not ids:
             raise ValidationError({"workflow_id": f"لا يوجد معتمد للخطوة {tpl.step_order} لفرعك — راجع مدير النظام."})
-        approvers.extend(i for i in ids if i not in approvers and i != str(requester.id))
+        ids = [i for i in ids if i != str(requester.id)][:MAX_APPROVERS_PER_STEP]
+        if ids:
+            chain.append({"type": tpl.step_type, "ids": ids})
+    return chain
+
+
+def type_approvers(workflow, requester, membership=None) -> list[str]:
+    """Everyone who approves this type for the requester's unit, in step order."""
+    approvers: list[str] = []
+    for step in type_chain(workflow, requester, membership):
+        approvers.extend(i for i in step["ids"] if i not in approvers)
     return approvers
+
+
+# --- «مطّلعون على كل الطلبات» (user decision 2026-12-06) --------------------------------------
+
+def observer_ids() -> list[str]:
+    from .models import ApprovalObserver
+
+    return [
+        str(u) for u in ApprovalObserver.objects.filter(user__is_active=True)
+        .order_by("created_at").values_list("user_id", flat=True)
+    ]
+
+
+def set_observers(actor, ids) -> list[str]:
+    """Replace the list (central administrator; checked by the view)."""
+    import uuid as _uuid
+
+    from .models import ApprovalObserver
+
+    clean: list[str] = []
+    for v in ids or []:
+        try:
+            u = str(_uuid.UUID(str(v)))
+        except ValueError:
+            raise ValidationError({"ids": "موظف غير صالح."})
+        if u not in clean:
+            clean.append(u)
+    if len(clean) > MAX_DELIVER:
+        raise ValidationError({"ids": f"حتى {MAX_DELIVER} موظفًا."})
+    active = {str(u) for u in User.objects.filter(id__in=clean, is_active=True).values_list("id", flat=True)}
+    if active != set(clean):
+        raise ValidationError({"ids": "موظف غير موجود أو مؤرشف."})
+    with transaction.atomic():
+        ApprovalObserver.objects.exclude(user_id__in=clean).delete()
+        have = {str(u) for u in ApprovalObserver.objects.values_list("user_id", flat=True)}
+        ApprovalObserver.objects.bulk_create(
+            [ApprovalObserver(user_id=u, added_by=actor) for u in clean if u not in have]
+        )
+    log(actor=actor, action="approval_observers_set", target_type="approval_observers", target_id=None,
+        metadata={"count": len(clean)})
+    return clean
+
+
+def observers_for(requester_id, involved) -> list[str]:
+    """Observers this request adds: not the requester, not anyone already taking
+    part in it as approver / named signer / executor."""
+    skip = {str(requester_id), *(str(i) for i in involved)}
+    return [o for o in observer_ids() if o not in skip]
+
+
+def add_observers(req, *, involved, notify_filed=True) -> list[str]:
+    """Add the observers to the request as «نسخة للعلم»: CC readers of its
+    correspondence (participation) and in `watchers` (outcome notifications).
+    Someone already reading it (chosen as «نسخة» by the requester, a
+    recipient of the letter) is not added twice. Returns who was new."""
+    skip = set(involved) | ({str(req.executor_id)} if req.executor_id else set())
+    new = [o for o in observers_for(req.requested_by_id, skip) if o not in (req.watchers or [])]
+    if not new:
+        return []
+    for user in User.objects.filter(id__in=new):
+        _add_cc_reader(req, user)
+    req.watchers = [*(req.watchers or []), *new]
+    req.save(update_fields=["watchers"])
+    if notify_filed:
+        notify(new, "approval_watch_filed", ref_type="approval_request", ref_id=req.id, actor=req.requested_by)
+    return new
 
 
 def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, filename: str,
@@ -869,11 +950,11 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
         corr = Correspondence.objects.select_related("content_message", "sender_membership").get(pk=result.correspondence.pk)
         if signer is not None:
             return _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers)
-        req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id)
+        req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id, watchers=watchers)
         req.source_file = stored
         req.page_count = signing.page_count(pdf)
-        req.deliver_to, req.deliver_cc, req.watchers = deliver_to, deliver_cc, watchers
-        req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc", "watchers"])
+        req.deliver_to, req.deliver_cc = deliver_to, deliver_cc
+        req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc"])
     return req
 
 
@@ -892,6 +973,8 @@ def _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers) ->
     # The signer is told (they may answer «لم أوقّعه»); the executor starts now.
     notify([signer.id], "approval_presigned", ref_type="approval_request", ref_id=req.id, actor=requester)
     add_executor_reader(req)
+    # Observers learn of it once — with «اعتُمد» just below, not a separate «طلب جديد».
+    add_observers(req, involved={str(signer.id)}, notify_filed=False)
     hand_to_executor(req, requester)
     notify_watchers(req, "approval_watch_approved", requester)
     return req
@@ -983,23 +1066,29 @@ def add_executor_reader(req) -> None:
     2026-11-29: the accountant sees every expense request and where it is):
     a CC reader of the request's correspondence — this message only, read
     access still comes from participation."""
-    from apps.messaging.models import ConversationMember
-
     executor = req.executor
     if executor is None or not executor.is_active:
         return
+    _add_cc_reader(req, executor)
+
+
+def _add_cc_reader(req, user) -> None:
+    """Make `user` a CC reader of the request's correspondence (the executor,
+    an observer): a participant like any CC recipient."""
+    from apps.messaging.models import ConversationMember
+
     corr = req.correspondence
-    if can_read(executor, corr):
+    if can_read(user, corr):
         return
-    row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=executor).first()
+    row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=user).first()
     if row is None:
-        CorrespondenceParticipant.objects.create(correspondence=corr, user=executor, kind="cc")
+        CorrespondenceParticipant.objects.create(correspondence=corr, user=user, kind="cc")
     else:
         row.removed_at = None
         row.kind = "cc" if row.kind not in ("to", "cc") else row.kind
         row.save(update_fields=["removed_at", "kind"])
     member, created = ConversationMember.objects.get_or_create(
-        conversation_id=corr.thread_id, user=executor,
+        conversation_id=corr.thread_id, user=user,
         defaults={"member_role": "member", "added_by_id": req.requested_by_id},
     )
     if not created and member.removed_at is not None:

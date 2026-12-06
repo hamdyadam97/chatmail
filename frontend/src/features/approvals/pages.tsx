@@ -8,19 +8,29 @@ import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { correspondenceApi } from '../correspondence/api';
 import { RecipientPicker } from '../correspondence/components';
-import { approvalsApi, DECISION_LABELS, type ApprovalRequest, type Decision, type ExecutorFilters, type ExecutorStage, type FileRef } from './api';
+import {
+  approvalsApi,
+  DECISION_LABELS,
+  type ApprovalRequest,
+  type Decision,
+  type ExecutorFilters,
+  type ExecutorStage,
+  type FileRef,
+  type WorkflowTemplate,
+} from './api';
 import { SignatureManager } from './SignaturePad';
 import { SignPlacer, type Placement } from './SignPlacer';
 import { saveBlob } from '../../shared/lib/download';
 import { NoteBanner, StatusBadge, StepsView, Timeline, formatDate } from './components';
 
-type Tab = 'pending_mine' | 'received' | 'requested_by_me' | 'executor' | 'delegations';
+type Tab = 'pending_mine' | 'received' | 'watching' | 'requested_by_me' | 'executor' | 'delegations';
 type Box = Exclude<Tab, 'delegations'>;
 type ExecFilter = 'all' | 'waiting' | 'done';
 
 const EMPTY_TITLES: Record<Box, string> = {
   pending_mine: 'لا طلبات بانتظار قرارك',
   received: 'لم يصلك أي طلب اعتماد',
+  watching: 'لا طلبات أنت نسخة فيها للعلم',
   requested_by_me: 'لم تقدّم طلبات اعتماد',
   executor: 'لا طلبات',
 };
@@ -457,6 +467,42 @@ function Delegations() {
   );
 }
 
+/** «مسار الاعتماد»: من سيعتمد الطلب بالاسم وبالترتيب، قبل رفعه — ومن ينفّذه ومن يصله للعلم. */
+function ChainBox({ type }: { type: WorkflowTemplate }) {
+  if (type.chain_error) {
+    return (
+      <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700" data-testid="chain-error">
+        {type.chain_error}
+      </p>
+    );
+  }
+  const chain = type.chain ?? [];
+  return (
+    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-sm" data-testid="chain-box">
+      <p className="font-medium text-gray-800">مسار الاعتماد — يوقّع كلٌّ على الملف بهذا الترتيب</p>
+      <ol className="space-y-1">
+        {chain.map((step) => (
+          <li key={step.step_order} className="flex flex-wrap items-baseline gap-x-2" data-testid="chain-step">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs text-white">
+              {step.step_order}
+            </span>
+            <span className="text-gray-900">{step.people.map((p) => p.full_name).join(step.type === 'all' ? ' و' : ' أو ')}</span>
+            {step.people.length > 1 && (
+              <span className="text-xs text-gray-500">{step.type === 'all' ? '(يوقّعون جميعًا)' : '(يكفي أحدهم)'}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {type.executor && <p className="text-xs text-gray-600">ينفّذه بعد الاعتماد: {type.executor.full_name}</p>}
+      {(type.observers ?? []).length > 0 && (
+        <p className="text-xs text-gray-600" data-testid="chain-observers">
+          للعلم تلقائيًا: {(type.observers ?? []).map((p) => p.full_name).join('، ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** «طلب جديد»: نوع ثابت يحدده المسؤول (صرف، إجازة…) + ملف الطلب. */
 function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCancel: () => void }) {
   const { data: types } = useQuery({ queryKey: ['approvals', 'request-types'], queryFn: approvalsApi.requestTypes });
@@ -545,9 +591,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
           )}
         </fieldset>
       )}
-      {chosen && !isPresigned && signers.length === 0 && (
-        <p className="text-xs text-gray-500">يمر الطلب على {chosen.steps.length} خطوة اعتماد، وكل معتمد يوقّع على الملف.</p>
-      )}
+      {chosen && !isPresigned && <ChainBox type={chosen} />}
       <div>
         <Label htmlFor="req-file">ملف الطلب (PDF أو صورة)</Label>
         <input
@@ -589,7 +633,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
         </Button>
         <Button
           size="sm"
-          disabled={!typeId || !title.trim() || !file || (isPresigned && !signer)}
+          disabled={!typeId || !title.trim() || !file || (isPresigned && !signer) || Boolean(chosen?.chain_error)}
           loading={submit.isPending}
           onClick={() => submit.mutate()}
         >
@@ -615,6 +659,7 @@ export function Approvals() {
       ? ([['executor', `طلبات للتنفيذ${toExecute ? ` (${toExecute})` : ''}`]] as Array<[Tab, string]>)
       : []),
     ['received', 'وصلتني'],
+    ['watching', 'للعلم'],
     ['requested_by_me', 'طلباتي'],
     ['delegations', 'التفويضات'],
   ];

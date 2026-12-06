@@ -165,6 +165,8 @@ export default function NewRequestScreen() {
           </>
         )}
 
+        {chosen && !isPresigned && <ChainBox type={chosen} />}
+
         <T style={styles.label}>عنوان الطلب</T>
         <Field placeholder="مثال: إجازة اضطرارية يومين" value={title} onChangeText={setTitle} maxLength={200} />
 
@@ -217,11 +219,41 @@ export default function NewRequestScreen() {
           title={isPresigned ? 'رفع للتنفيذ' : 'تقديم الطلب'}
           icon="paper-plane-outline"
           loading={busy}
-          disabled={!typeId || !file || !title.trim() || (isPresigned && !signer)}
+          disabled={!typeId || !file || !title.trim() || (isPresigned && !signer) || (!isPresigned && !!chosen?.chain_error)}
           onPress={submit}
         />
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+/** «مسار الاعتماد»: من سيعتمد الطلب بالاسم وبالترتيب قبل رفعه، ومن ينفّذه ومن يصله للعلم. */
+function ChainBox({ type }: { type: RequestType }) {
+  if (type.chain_error) return <ErrorBox message={type.chain_error} />;
+  const observers = type.observers ?? [];
+  return (
+    <View style={styles.chain}>
+      <T style={{ fontSize: font.small, fontWeight: '700', color: colors.text }}>مسار الاعتماد — بهذا الترتيب</T>
+      {(type.chain ?? []).map((step) => (
+        <View key={step.step_order} style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+          <View style={styles.chainNum}>
+            <Text style={{ fontSize: font.tiny, fontWeight: '700', color: colors.navy }}>{step.step_order}</Text>
+          </View>
+          <T style={{ flex: 1, fontSize: font.small }}>
+            {step.people.map((p) => p.full_name).join(step.type === 'all' ? ' و' : ' أو ')}
+            {step.people.length > 1 ? (step.type === 'all' ? ' (يوقّعون جميعًا)' : ' (يكفي أحدهم)') : ''}
+          </T>
+        </View>
+      ))}
+      {!!type.executor && (
+        <T style={{ fontSize: font.tiny + 1, color: colors.textMuted }}>ينفّذه بعد الاعتماد: {type.executor.full_name}</T>
+      )}
+      {observers.length > 0 && (
+        <T style={{ fontSize: font.tiny + 1, color: colors.textMuted }}>
+          للعلم تلقائيًا: {observers.map((p) => p.full_name).join('، ')}
+        </T>
+      )}
+    </View>
   );
 }
 
@@ -271,6 +303,8 @@ const styles = StyleSheet.create({
     borderColor: colors.navy,
     backgroundColor: colors.card,
   },
+  chain: { gap: 8, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  chainNum: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.navySoft, alignItems: 'center', justifyContent: 'center' },
   choice: { alignItems: 'center', gap: 10, padding: 12, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   sourceText: { fontSize: font.tiny + 1, fontWeight: '700', color: colors.navy },
   picked: { alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: radius.md, padding: 10 },

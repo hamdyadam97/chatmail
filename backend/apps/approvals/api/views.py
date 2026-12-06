@@ -199,6 +199,17 @@ class ApprovalListCreateView(APIView):
                 .select_related("correspondence", "requested_by", "workflow").distinct().order_by("-created_at")[:200]
                 if can_read(request.user, r.correspondence)
             ]
+        elif box == "watching":
+            # «للعلم»: requests I follow as «نسخة للعلم» (chosen by the requester, or
+            # as one of «المطّلعون على كل الطلبات») — nothing for me to decide.
+            from apps.correspondence.services import can_read
+
+            me = str(request.user.id)
+            items = [
+                r for r in ApprovalRequest.objects.filter(correspondence__participants__user=request.user)
+                .select_related("correspondence", "requested_by", "workflow").distinct().order_by("-created_at")[:400]
+                if me in (r.watchers or []) and can_read(request.user, r.correspondence)
+            ][:200]
         elif box == "cancelled_mine":
             # Requests that waited for me and were cancelled (last 30 days): shown, not actionable.
             from datetime import timedelta
@@ -256,7 +267,7 @@ class ApprovalListCreateView(APIView):
             )
         else:
             raise ValidationError(
-                {"box": "pending_mine | received | cancelled_mine | requested_by_me | executor | to_execute | executed | correspondence"}
+                {"box": "pending_mine | received | watching | cancelled_mine | requested_by_me | executor | to_execute | executed | correspondence"}
             )
         return Response([request_dict(r, request.user) for r in items])
 
@@ -758,19 +769,60 @@ class RequestTypesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from apps.correspondence.services import resolve_sender_membership
+
+        try:
+            membership = resolve_sender_membership(request.user, None)
+        except ValidationError:
+            membership = None
+        observers = services.observer_ids()
         out = []
         for w in services.request_types(request.user):
             d = _workflow_dict(w)
+            # «مسار الاعتماد» (user decision 2026-12-06): who approves this type for the
+            # caller, by name and in order, so they know before filing.
+            d["chain"], d["chain_error"] = [], None
+            ids: list[str] = []
+            try:
+                if membership is None:
+                    raise ValidationError({"workflow_id": "لا توجد عضوية فعّالة لك."})
+                for i, step in enumerate(services.type_chain(w, request.user, membership), start=1):
+                    d["chain"].append({"step_order": i, "type": step["type"], "people": _people(step["ids"])})
+                    ids.extend(x for x in step["ids"] if x not in ids)
+            except ValidationError as exc:
+                detail = exc.detail.get("workflow_id") if isinstance(exc.detail, dict) else exc.detail
+                d["chain_error"] = str(detail[0] if isinstance(detail, list) else detail)
+            if not ids and not d["chain_error"]:
+                d["chain_error"] = "أنت المعتمد الوحيد لهذا النوع — لا يعتمد أحد طلبه بنفسه."
+            # «مطّلعون على كل الطلبات» who will get this one «للعلم».
+            involved = set(ids) | ({str(w.executor_id)} if w.executor_id else set())
+            d["observers"] = _people([o for o in observers if o not in involved and o != str(request.user.id)])
             # «موقّع مسبقًا»: whom the requester may name as the signer (this type's approvers for them).
-            d["presigned_signers"] = []
-            if w.allow_presigned and w.executor_id:
-                try:
-                    ids = services.type_approvers(w, request.user)
-                except ValidationError:
-                    ids = []
-                d["presigned_signers"] = _people(ids)
+            d["presigned_signers"] = _people(ids) if (w.allow_presigned and w.executor_id) else []
             out.append(d)
         return Response(out)
+
+
+class ObserversView(APIView):
+    """«مطّلعون على كل الطلبات»: GET the list (any account manager of request
+    types sees it), PUT {ids} replaces it (central administrator only)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({
+            "items": _people(services.observer_ids()),
+            "can_edit": has_permission(request.user, "approvals.define", unit=None),
+        })
+
+    def put(self, request):
+        if not has_permission(request.user, "approvals.define", unit=None):
+            raise PermissionDenied("Central approvals.define only.")
+        ids = request.data.get("ids")
+        if not isinstance(ids, list):
+            raise ValidationError({"ids": "قائمة معرّفات."})
+        services.set_observers(request.user, ids)
+        return self.get(request)
 
 
 class FileRequestThrottle(SimpleRateThrottle):

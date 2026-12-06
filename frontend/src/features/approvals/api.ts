@@ -42,7 +42,7 @@ export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
   | 'executed' | 'not_executed' | 'presigned' | 'disputed';
 
-export type ListBox = 'pending_mine' | 'received' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
+export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
 /** «طلبات للتنفيذ»: أين الطلب الآن. */
 export type ExecutorStage = 'mine' | 'approvers' | 'waiting' | 'done' | 'closed';
@@ -170,6 +170,10 @@ export interface WorkflowTemplate {
   allow_presigned?: boolean;
   /** في «طلب جديد»: من يمكن ذكره موقّعًا (معتمدو النوع لي). */
   presigned_signers?: UserRef[];
+  /** في «طلب جديد»: مسار الاعتماد لي بالأسماء، ومن يصله للعلم تلقائيًا. */
+  chain?: Array<{ step_order: number; type: 'all' | 'any'; people: UserRef[] }>;
+  chain_error?: string | null;
+  observers?: UserRef[];
   steps: Array<{ step_order: number; type: 'all' | 'any'; approver_selectors: Array<Record<string, string>> }>;
 }
 
@@ -268,6 +272,10 @@ export const approvalsApi = {
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */
   requestTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/request-types/'),
+  /** «مطّلعون على كل الطلبات» (مثل المدير التنفيذي): يضيفهم كل طلب نسخة للعلم. */
+  observers: () => apiFetch<{ items: UserRef[]; can_edit: boolean }>('/approvals/observers/'),
+  setObservers: (ids: string[]) =>
+    apiFetch<{ items: UserRef[]; can_edit: boolean }>('/approvals/observers/', { method: 'PUT', body: { ids } }),
   fileRequest: (body: {
     workflow_id: string;
     title: string;

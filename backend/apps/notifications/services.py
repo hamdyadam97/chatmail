@@ -58,6 +58,7 @@ TITLES = {
     "appointment_proposal_rejected": "رُفض الوقت الذي اقترحته لموعد",
     "appointment_cancelled": "أُلغي موعد",
     "appointment_expired": "انتهت مهلة طلب موعد دون تأكيد",
+    "approval_watch_filed": "رُفع طلب جديد — أنت نسخة فيه للعلم",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

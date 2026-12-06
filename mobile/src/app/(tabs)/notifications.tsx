@@ -26,6 +26,7 @@ const ICONS: Record<string, IconName> = {
   approval_not_executed: 'close-circle-outline',
   approval_watch_approved: 'checkmark-circle-outline',
   approval_watch_rejected: 'close-circle-outline',
+  approval_watch_filed: 'eye-outline',
   approval_presigned: 'create-outline',
   approval_disputed: 'alert-circle',
   reminder_meeting: 'people-outline',

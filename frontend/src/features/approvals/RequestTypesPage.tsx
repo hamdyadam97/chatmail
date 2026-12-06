@@ -41,6 +41,55 @@ function describe(t: WorkflowTemplate): string {
     .join(' ← ');
 }
 
+/** «مطّلعون على كل الطلبات» (مثل المدير التنفيذي): كل طلب يُرفع يضيفهم نسخة للعلم، إلا من له دور فيه. */
+function ObserversCard() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({ queryKey: ['approvals', 'observers'], queryFn: approvalsApi.observers });
+  const [ids, setIds] = useState<string[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const current = (data?.items ?? []).map((u) => u.id);
+  const value = ids ?? current;
+  const dirty = ids !== null && (ids.length !== current.length || ids.some((x, i) => x !== current[i]));
+  const save = useMutation({
+    mutationFn: () => approvalsApi.setObservers(value),
+    onSuccess: (r) => {
+      queryClient.setQueryData(['approvals', 'observers'], r);
+      void queryClient.invalidateQueries({ queryKey: ['approvals', 'request-types'] });
+      setIds(null);
+      setMessage('حُفظ — يسري على الطلبات التي تُرفع من الآن.');
+    },
+    onError: (err) => setMessage(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  if (!data) return null;
+  return (
+    <Card className="space-y-2 p-5" data-testid="observers-card">
+      <h3 className="text-sm font-semibold text-gray-900">مطّلعون على كل الطلبات</h3>
+      <p className="text-xs text-gray-500">
+        مثل المدير التنفيذي: كل طلب يُرفع — من أي نوع، وطلب الاعتماد على خطاب — يصلهم نسخة للعلم ويُبلَّغون بنتيجته. لا
+        يعتمدون ولا يرفضون. من كان معتمدًا في الطلب أو مقدّمه أو منفّذه لا يُضاف للعلم (يصله بدوره).
+      </p>
+      {data.can_edit ? (
+        <>
+          <div className="md:w-2/3">
+            <RecipientPicker id="rt-observers" label="المطّلعون" value={value} onChange={(v) => { setIds(v); setMessage(null); }} />
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            {message && <span className="text-xs text-emerald-700" data-testid="observers-msg">{message}</span>}
+            <Button size="sm" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()} data-testid="observers-save">
+              حفظ
+            </Button>
+          </div>
+        </>
+      ) : (
+        <p className="text-sm text-gray-800">
+          {data.items.length ? data.items.map((u) => u.full_name).join('، ') : 'لا أحد'}
+          <span className="block text-xs text-gray-500">تعديل القائمة لمدير النظام المركزي.</span>
+        </p>
+      )}
+    </Card>
+  );
+}
+
 /** أنواع الطلبات بتوقيع (صرف، إجازة…): يحدد المسؤول مرة واحدة من يوقّع كل نوع وبأي ترتيب. */
 export function RequestTypesPage() {
   const queryClient = useQueryClient();
@@ -223,6 +272,8 @@ export function RequestTypesPage() {
           </Button>
         </div>
       </Card>
+
+      <ObserversCard />
 
       {isLoading ? (
         <div className="flex justify-center py-8">

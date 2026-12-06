@@ -14,6 +14,7 @@ urlpatterns = [
     path("workflows/", views.WorkflowListCreateView.as_view(), name="approval-workflows"),
     path("workflows/<uuid:workflow_id>/", views.WorkflowDetailView.as_view(), name="approval-workflow"),
     path("request-types/", views.RequestTypesView.as_view(), name="approval-request-types"),
+    path("observers/", views.ObserversView.as_view(), name="approval-observers"),
     path("file-request/", views.FileRequestView.as_view(), name="approval-file-request"),
     path("signature/", views.SignatureView.as_view(), name="approval-signature"),
     path("verify/", views.VerifySignatureView.as_view(), name="approval-verify"),

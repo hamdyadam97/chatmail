@@ -57,6 +57,7 @@ class Notification(models.Model):
         ("appointment_proposal_rejected", "رفض الوقت المقترح"),
         ("appointment_cancelled", "إلغاء موعد"),
         ("appointment_expired", "انتهاء مهلة طلب موعد"),
+        ("approval_watch_filed", "طلب جديد للعلم"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
