@@ -23,6 +23,7 @@ import {
   STEP_LABELS,
   type ApprovalRequest,
   type Decision,
+  type FileKind,
   type FileMeta,
 } from '@/lib/approvals';
 import { useAuth } from '@/lib/auth';
@@ -213,6 +214,12 @@ export default function ApprovalScreen() {
           <View style={styles.card}>
             {req.signed_file && <FileRow file={req.signed_file} label={`النسخة الموقّعة (${req.signature_count} توقيع)`} primary />}
             {req.source_file && <FileRow file={req.source_file} label="الملف الأصلي" />}
+            {(req.files ?? []).map((f) => (
+              <View key={f.id} style={{ gap: 6 }}>
+                {f.signed_file && <FileRow file={f.signed_file} label={`${f.source_file.name} — موقّع (${f.signature_count})`} primary />}
+                <FileRow file={f.source_file} label={`${f.kind === 'sign' ? 'للتوقيع' : 'للاطلاع'}: ${f.source_file.name}`} />
+              </View>
+            ))}
           </View>
         )}
 
@@ -297,15 +304,21 @@ export default function ApprovalScreen() {
 function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<LocalFile | null>(null);
+  // المرفقات: إضافة (للاطلاع افتراضيًا، أو للتوقيع) وحذف.
+  const [added, setAdded] = useState<{ file: LocalFile; kind: FileKind }[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const returned = [...request.events].reverse().find((e) => e.kind === 'returned');
+  const newRound = !!file || added.some((a) => a.kind === 'sign');
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await resubmitRequest(request.id, note.trim(), file);
+      const r = await resubmitRequest(request.id, note.trim(), file, { add: added, remove: removed });
       success();
       setNote('');
       setFile(null);
+      setAdded([]);
+      setRemoved([]);
       onDone(r);
     } catch (err) {
       Alert.alert('تعذرت إعادة الإرسال', errorText(err));
@@ -346,7 +359,7 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
           <View style={{ flex: 1 }}>
             <T style={{ fontWeight: '700', fontSize: font.small }}>{file ? file.name : 'ملف جديد (اختياري)'}</T>
             <T style={styles.meta}>
-              {file ? 'يبدأ التوقيع من الأول على الملف الجديد' : 'بدونه يعود الطلب لمن أعاده وتبقى التوقيعات السابقة'}
+              {newRound ? 'يبدأ التوقيع من الأول على الملف الجديد' : 'بدونه يعود الطلب لمن أعاده وتبقى التوقيعات السابقة'}
             </T>
           </View>
           {file && (
@@ -355,6 +368,50 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
             </Pressable>
           )}
         </Pressable>
+      )}
+      {request.signable &&
+        (request.files ?? []).map((f) => {
+          const gone = removed.includes(f.id);
+          return (
+            <View key={f.id} style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+              <Ionicons name="attach" size={18} color={colors.textMuted} />
+              <T style={[{ flex: 1, fontSize: font.small }, gone && { color: colors.textMuted, textDecorationLine: 'line-through' }]} numberOfLines={1}>
+                {f.source_file.name} ({f.kind === 'sign' ? 'للتوقيع' : 'للاطلاع'})
+              </T>
+              <Pressable hitSlop={8} onPress={() => setRemoved((r) => (gone ? r.filter((x) => x !== f.id) : [...r, f.id]))}>
+                <Text style={{ fontSize: font.small, color: colors.navy, fontWeight: '700' }}>{gone ? 'تراجع' : 'حذف'}</Text>
+              </Pressable>
+            </View>
+          );
+        })}
+      {request.signable &&
+        added.map((a, i) => (
+          <View key={`${a.file.uri}-${i}`} style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+            <Ionicons name="add-circle-outline" size={18} color={colors.navy} />
+            <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+              {a.file.name}
+            </T>
+            <Pressable
+              hitSlop={8}
+              onPress={() => setAdded((xs) => xs.map((x, j) => (j === i ? { ...x, kind: x.kind === 'sign' ? 'view' : 'sign' } : x)))}
+            >
+              <Text style={{ fontSize: font.small, color: colors.navy, fontWeight: '700' }}>{a.kind === 'sign' ? 'للتوقيع' : 'للاطلاع'}</Text>
+            </Pressable>
+            <Pressable hitSlop={8} onPress={() => setAdded((xs) => xs.filter((_, j) => j !== i))}>
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ))}
+      {request.signable && (
+        <Button
+          title="إضافة مرفق"
+          icon="attach"
+          variant="secondary"
+          onPress={() => {
+            tap();
+            pickFile((f) => setAdded((xs) => [...xs, { file: f, kind: 'view' }]));
+          }}
+        />
       )}
       <Button title="إعادة الإرسال" icon="send" loading={busy} onPress={submit} />
     </View>
@@ -670,6 +727,9 @@ function DecisionSheet({
   const [note, setNote] = useState('');
   const [password, setPassword] = useState('');
   const [page, setPage] = useState(1);
+  // باقي ملفات «للتوقيع»: صفحة لكل ملف (الأخيرة افتراضيًا).
+  const signFiles = (request.files ?? []).filter((f) => f.kind === 'sign');
+  const [filePages, setFilePages] = useState<Record<string, number>>({});
   const [hasSignature, setHasSignature] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -682,6 +742,7 @@ function DecisionSheet({
     setPassword('');
     setError(null);
     setPage(pages);
+    setFilePages(Object.fromEntries((request.files ?? []).filter((f) => f.kind === 'sign').map((f) => [f.id, f.page_count || 1])));
     if (signing) approvalsApi.signature().then((s) => setHasSignature(s.has_signature)).catch(() => setHasSignature(null));
   }, [action, signing, pages]);
 
@@ -697,7 +758,9 @@ function DecisionSheet({
           : await approvalsApi.decide(request.id, {
               decision: action,
               note,
-              ...(signing ? { password, page } : {}),
+              ...(signing
+                ? { password, page, ...(signFiles.length ? { files: signFiles.map((f) => ({ id: f.id, page: filePages[f.id] ?? (f.page_count || 1) })) } : {}) }
+                : {}),
             });
       onDone(updated);
     } catch (err) {
@@ -741,6 +804,23 @@ function DecisionSheet({
                   </Pressable>
                 ))}
               </ScrollView>
+              {signFiles.map((f) => (
+                <View key={f.id} style={{ gap: 6 }}>
+                  <T style={styles.label} numberOfLines={1}>
+                    الصفحة في «{f.source_file.name}»
+                  </T>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: row }}>
+                    {Array.from({ length: f.page_count || 1 }, (_, i) => i + 1).map((n) => {
+                      const on = (filePages[f.id] ?? (f.page_count || 1)) === n;
+                      return (
+                        <Pressable key={n} onPress={() => setFilePages((m) => ({ ...m, [f.id]: n }))} style={[styles.page, on && styles.pageActive]}>
+                          <Text style={[styles.pageText, on && { color: '#fff' }]}>{n}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ))}
               <Field icon="lock-closed-outline" placeholder="كلمة المرور للتأكيد" secure value={password} onChangeText={setPassword} />
             </>
           )}

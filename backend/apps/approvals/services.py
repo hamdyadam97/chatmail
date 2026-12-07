@@ -457,8 +457,27 @@ def event_note(event) -> str:
         return ""
 
 
+def _file_placements(req, files) -> list[tuple]:
+    """For each «للتوقيع» attachment: (row, page, position) from the
+    approver's choices [{id, page, x?, y?}] — every one must have a page."""
+    chosen = {str(f.get("id")): f for f in (files or []) if isinstance(f, dict)}
+    out = []
+    for row in req.files.filter(kind="sign").select_related("source_file", "signed_file"):
+        f = chosen.get(str(row.id))
+        if not f or f.get("page") in (None, ""):
+            raise ValidationError({"files": "اختر صفحة التوقيع في كل ملف «للتوقيع»."})
+        pos = None
+        if f.get("x") is not None and f.get("y") is not None:
+            try:
+                pos = (float(f["x"]), float(f["y"]))
+            except (TypeError, ValueError):
+                raise ValidationError({"files": "مكان التوقيع غير صالح."})
+        out.append((row, f.get("page"), pos))
+    return out
+
+
 def decide(*, user, request_id, decision: str, password: str | None = None, page=None,
-           position: tuple[float, float] | None = None, note: str = "") -> ApprovalDecision:
+           position: tuple[float, float] | None = None, note: str = "", files=None) -> ApprovalDecision:
     req = get_viewable(user, request_id)
     if decision not in DECISIONS:
         raise ValidationError({"decision": "قرار غير معروف."})
@@ -472,6 +491,7 @@ def decide(*, user, request_id, decision: str, password: str | None = None, page
             raise ValidationError({"signature": "احفظ توقيعك أولًا."})
         if page in (None, ""):
             raise ValidationError({"page": "اختر الصفحة التي توقّع عليها."})
+        _file_placements(req, files)
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
         if req.status != "pending":
@@ -490,8 +510,10 @@ def decide(*, user, request_id, decision: str, password: str | None = None, page
             step, slot, overridden = early, (str(user.id), None), True
         slot_user_id, delegation = slot
         code = None
+        placements = []
         if signing:
             page = _checked_page(req, page)
+            placements = [(doc, _checked_page(doc, p), pos) for doc, p, pos in _file_placements(req, files)]
             code = _new_verify_code()
         try:
             with transaction.atomic():
@@ -511,6 +533,8 @@ def decide(*, user, request_id, decision: str, password: str | None = None, page
             raise Conflict("سبق اتخاذ قرار في هذه الخانة.")
         if signing:
             _sign(req, user, delegation, page, code, position)
+            for doc, p, pos in placements:
+                _sign(req, user, delegation, p, code, pos, doc=doc)
         step.approvers.filter(user_id=slot_user_id).update(deferred_at=None)
         _record(req, decision, user, step.step_order,
                 on_behalf_of=slot_user_id if delegation is not None else None, note=note)
@@ -528,6 +552,7 @@ def decide(*, user, request_id, decision: str, password: str | None = None, page
             "step_order": step.step_order,
             "delegated": delegation is not None,
             "signed": signing,
+            "files_signed": len(placements),
             "note": bool(note),
             "overridden": overridden,
             "skipped": len(skipped_waiting),
@@ -609,7 +634,8 @@ def delete_signature(user) -> None:
 
 
 def ensure_page_count(req) -> int:
-    """Pages of the request's document (counted once for older requests)."""
+    """Pages of the request's document — or of an ApprovalRequestFile
+    (same fields) — counted once for older requests."""
     if req.page_count == 0 and req.source_file_id:
         from apps.correspondence.services import read_blob
 
@@ -693,21 +719,23 @@ def _taken_boxes(req, page: int, width: float, height: float, on_page: dict) -> 
     return boxes
 
 
-def _sign(req, user, delegation, page, code, position=None) -> None:
+def _sign(req, user, delegation, page, code, position=None, doc=None) -> None:
     """Stamp `user`'s signature on page `page` of the request's document
-    (inside decide()), where they placed it or in the first free bottom slot."""
-    from apps.correspondence.services import read_blob, store_blob
+    (inside decide()), where they placed it or in the first free bottom slot.
+    `doc`: a «للتوقيع» attachment (ApprovalRequestFile) instead of the main one."""
+    from apps.correspondence.services import file_meta, read_blob, store_blob
 
     from . import signing
 
-    pages = ensure_page_count(req)
-    on_page = dict(req.page_signatures or {})
-    if not on_page and req.signature_count:
-        on_page = {str(pages): req.signature_count}  # signed before page choice: all on the last page
+    doc = doc if doc is not None else req
+    pages = ensure_page_count(doc)
+    on_page = dict(doc.page_signatures or {})
+    if not on_page and doc.signature_count:
+        on_page = {str(pages): doc.signature_count}  # signed before page choice: all on the last page
 
-    base_pdf = read_blob(req.signed_file or req.source_file)
+    base_pdf = read_blob(doc.signed_file or doc.source_file)
     width, height = signing.page_size(base_pdf, page)
-    at = signing.place(width, height, _taken_boxes(req, page, width, height, on_page), position)
+    at = signing.place(width, height, _taken_boxes(doc, page, width, height, on_page), position)
     # Under the signature: the position from the admin's list, else the role.
     role = user.position.name if user.position_id else _role_label(user)
     if delegation is not None:
@@ -718,17 +746,63 @@ def _sign(req, user, delegation, page, code, position=None) -> None:
         base_pdf, signature_png=signature_png(user), name=user.shown_name,
         role=role, when=when, reference=reference, page=page, at=at, code=code,
     )
-    stored = store_blob(user, pdf, name=f"{reference or 'طلب'} - موقّع.pdf", mime="application/pdf")
+    if doc is req:
+        name = f"{reference or 'طلب'} - موقّع.pdf"
+    else:
+        name = f"{file_meta(doc.source_file).get('name', 'مرفق').rsplit('.', 1)[0][:150]} - موقّع.pdf"
+    stored = store_blob(user, pdf, name=name, mime="application/pdf")
     on_page[str(page)] = on_page.get(str(page), 0) + 1
-    req.signed_file = stored
-    req.signature_count += 1
-    req.page_signatures = on_page
-    req.signature_boxes = [*(req.signature_boxes or []),
+    doc.signed_file = stored
+    doc.signature_count += 1
+    doc.page_signatures = on_page
+    doc.signature_boxes = [*(doc.signature_boxes or []),
                            {"page": page, "x": round(at[0], 1), "y": round(at[1], 1), "w": signing.BOX_W, "h": signing.BOX_H}]
-    req.save(update_fields=["signed_file", "signature_count", "page_signatures", "signature_boxes"])
+    doc.save(update_fields=["signed_file", "signature_count", "page_signatures", "signature_boxes"])
+
+
+def _reset_signatures(req) -> None:
+    """A new round: every «للتوقيع» document goes back to its unsigned original
+    (the caller saves `req`)."""
+    req.signed_file = None
+    req.signature_count = 0
+    req.page_signatures = {}
+    req.signature_boxes = []
+    req.files.update(signed_file=None, signature_count=0, page_signatures={}, signature_boxes=[])
 
 
 MAX_REQUEST_FILE_BYTES = 25 * 1024 * 1024  # ≤ nginx client_max_body_size (26m)
+MAX_REQUEST_FILES = 10
+FILE_KINDS = ("sign", "view")
+
+
+def _clean_uploads(files) -> list[tuple[bytes, str, str]]:
+    """[(data, filename, kind)] — together within one upload (25 MB)."""
+    files = [(d, n or "", k if k in FILE_KINDS else "sign") for d, n, k in (files or [])]
+    if not files or any(not d for d, _, _ in files):
+        raise ValidationError({"file": "أرفق ملف الطلب (حتى 25 م.ب)."})
+    if len(files) > MAX_REQUEST_FILES:
+        raise ValidationError({"file": f"حتى {MAX_REQUEST_FILES} ملفات في الطلب الواحد."})
+    if sum(len(d) for d, _, _ in files) > MAX_REQUEST_FILE_BYTES:
+        raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
+    return files
+
+
+def _store_pdf(user, data: bytes, filename: str):
+    """The uploaded file as a stored PDF, and its page count."""
+    from apps.correspondence.services import store_blob
+
+    from . import signing
+
+    pdf = signing.to_pdf(data)
+    base_name = (filename or "طلب").rsplit(".", 1)[0][:150]
+    return store_blob(user, pdf, name=f"{base_name}.pdf", mime="application/pdf"), signing.page_count(pdf)
+
+
+def _add_files(req, stored: list[tuple], start: int = 0) -> None:
+    from .models import ApprovalRequestFile
+
+    for i, (row, pages, kind) in enumerate(stored):
+        ApprovalRequestFile.objects.create(request=req, position=start + i, kind=kind, source_file=row, page_count=pages)
 
 
 def request_types(user) -> list[ApprovalWorkflow]:
@@ -897,21 +971,23 @@ def add_observers(req, *, involved, notify_filed=True) -> list[str]:
     return new
 
 
-def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, filename: str,
-                 deliver_to=None, deliver_cc=None, watchers=None, presigned_by=None) -> ApprovalRequest:
+def file_request(*, requester, workflow_id, title: str, note: str, data: bytes = b"", filename: str = "",
+                 deliver_to=None, deliver_cc=None, watchers=None, presigned_by=None, files=None) -> ApprovalRequest:
     """«طلب جديد»: the document goes as a correspondence to every approver of
     the request type (so they can read it), then the approval runs on it.
 
     `presigned_by` (types that allow it): the document is already signed on
     paper by that approver — it goes to them alone (to see it and, if they
     did not sign, answer «لم أوقّعه»), starts approved and reaches the
-    executor at once. No steps, nothing stamped."""
+    executor at once. No steps, nothing stamped.
+
+    `files` [(data, filename, kind)] — «طلب واحد بمرفقاته»: the first «للتوقيع»
+    file is the main document; the others are attachments of the same
+    request, signed («sign») or read only («view»). One decision for all."""
     import uuid as _uuid
 
     from apps.correspondence.models import Correspondence
-    from apps.correspondence.services import create_correspondence, resolve_sender_membership, store_blob
-
-    from . import signing
+    from apps.correspondence.services import create_correspondence, resolve_sender_membership
 
     workflow = next((w for w in request_types(requester) if str(w.id) == str(workflow_id)), None)
     if workflow is None:
@@ -919,8 +995,7 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
     title = " ".join((title or "").split())[:200]
     if not title:
         raise ValidationError({"title": "اكتب عنوان الطلب."})
-    if not data or len(data) > MAX_REQUEST_FILE_BYTES:
-        raise ValidationError({"file": "أرفق ملف الطلب (حتى 25 م.ب)."})
+    files = _clean_uploads(files if files is not None else [(data, filename, "sign")])
     membership = resolve_sender_membership(requester, None)
     approvers = type_approvers(workflow, requester, membership)
     if not approvers:
@@ -939,36 +1014,56 @@ def file_request(*, requester, workflow_id, title: str, note: str, data: bytes, 
     else:
         deliver_to, deliver_cc = clean_delivery(requester, deliver_to, deliver_cc)
     watchers = clean_watchers(requester, watchers, approvers)
-
-    pdf = signing.to_pdf(data)
-    base_name = (filename or "طلب").rsplit(".", 1)[0][:150]
-    stored = store_blob(requester, pdf, name=f"{base_name}.pdf", mime="application/pdf")
+    if signer is not None:
+        files = [(d, n, "view") for d, n, _ in files]  # nothing is signed here
+    elif not any(k == "sign" for _, _, k in files):
+        raise ValidationError({"file": "حدّد ملفًا واحدًا على الأقل «للتوقيع»."})
+    # The main document first: the first «للتوقيع» (or simply the first) file.
+    main = next((i for i, (_, _, k) in enumerate(files) if k == "sign"), 0)
+    files = [files[main], *files[:main], *files[main + 1:]]
+    stored = [(*_store_pdf(requester, d, n), k) for d, n, k in files]
+    main_file, main_pages, _ = stored[0]
     with transaction.atomic():
         result = create_correspondence(
             requester=requester, to_ids=approvers, cc_ids=watchers, bcc_ids=[], priority="normal",
             classification="normal", due_date=None, membership_id=membership.id, client_ref=_uuid.uuid4(),
-            subject=f"{workflow.name}: {title}", body=note or "", attachment_ids=[str(stored.id)], send=True,
+            subject=f"{workflow.name}: {title}", body=note or "", attachment_ids=[str(f.id) for f, _, _ in stored],
+            send=True,
         )
         corr = Correspondence.objects.select_related("content_message", "sender_membership").get(pk=result.correspondence.pk)
         if signer is not None:
-            return _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers)
-        req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id, watchers=watchers)
-        req.source_file = stored
-        req.page_count = signing.page_count(pdf)
-        req.deliver_to, req.deliver_cc = deliver_to, deliver_cc
-        req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc"])
+            req = _file_presigned(requester, corr, workflow, signer, main_file, main_pages, watchers, stored[1:])
+        else:
+            req = create_request(requester=requester, correspondence=corr, workflow_id=workflow.id, watchers=watchers)
+            req.source_file = main_file
+            req.page_count = main_pages
+            req.deliver_to, req.deliver_cc = deliver_to, deliver_cc
+            req.save(update_fields=["source_file", "page_count", "deliver_to", "deliver_cc"])
+            _add_files(req, stored[1:])
     return req
 
 
-def _file_presigned(requester, corr, workflow, signer, stored, pdf, watchers) -> ApprovalRequest:
-    from . import signing
+def file_requests_split(*, requester, workflow_id, titles: list[str], note: str, files, **kwargs) -> list[ApprovalRequest]:
+    """«كل ملف طلب منفصل»: one request per file, in one go — each with its
+    own number, path and decision (same type, note, watchers…)."""
+    files = _clean_uploads(files)
+    out = []
+    with transaction.atomic():
+        for i, (d, n, _) in enumerate(files):
+            title = (titles[i] if i < len(titles) else "") or ""
+            out.append(file_request(requester=requester, workflow_id=workflow_id, title=title, note=note,
+                                    files=[(d, n, "sign")], **kwargs))
+    return out
 
+
+def _file_presigned(requester, corr, workflow, signer, stored, pages, watchers, extra=()) -> ApprovalRequest:
     req = ApprovalRequest.objects.create(
         workflow=workflow, workflow_version=workflow.version, correspondence=corr,
         content_hash=content_hash_of(corr), requested_by=requester, executor=workflow.executor,
-        status="approved", decided_at=timezone.now(), source_file=stored, page_count=signing.page_count(pdf),
+        status="approved", decided_at=timezone.now(), source_file=stored, page_count=pages,
         watchers=watchers, presigned_by=signer,
     )
+    _add_files(req, list(extra))
     _record(req, "presigned", requester, 0, on_behalf_of=signer.id)
     log(actor=requester, action="approval_filed_presigned", target_type="approval_request", target_id=req.id,
         metadata={"correspondence_id": str(corr.id), "signer_id": str(signer.id)})
@@ -1427,7 +1522,10 @@ def deliver(req, decision) -> None:
     prefix = f"{req.workflow.name}: " if req.workflow_id else ""
     if prefix and subject.startswith(prefix):
         subject = subject[len(prefix):]
-    files = [str(req.signed_file_id)] if req.signed_file_id else [str(i) for i in content.get("attachments", [])]
+    if req.signed_file_id:
+        files = [str(req.signed_file_id)] + [str(f.signed_file_id or f.source_file_id) for f in req.files.all()]
+    else:
+        files = [str(i) for i in content.get("attachments", [])]
     approver = User.objects.get(id=decision.slot_user_id)
     for sender in (approver, req.requested_by):
         cc = [u for u in req.deliver_cc + [str(req.requested_by_id)] if u != str(sender.id) and u not in req.deliver_to]
@@ -1532,10 +1630,7 @@ def withdraw_approval(user, req, *, note: str = "") -> ApprovalRequest:
         _record(req, "withdrawn", user, step_order, note=note)
         ApprovalStepApprover.objects.filter(step__request=req).update(deferred_at=None)
         req.round += 1
-        req.signed_file = None
-        req.signature_count = 0
-        req.page_signatures = {}
-        req.signature_boxes = []
+        _reset_signatures(req)
         req.steps.update(status="waiting")
         req.steps.filter(step_order=1).update(status="active")
         req.current_step_order = 1
@@ -1604,29 +1699,38 @@ def remove_approver(user, req, approver_id) -> dict:
     return {"removed": len(slots), "hidden": hidden}
 
 
-def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "") -> ApprovalRequest:
+def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "",
+             add_files=None, remove_ids=None) -> ApprovalRequest:
     """«تعديل وإعادة إرسال» a returned request (requester only).
 
     Without a new document the request goes back to the step that returned
     it: earlier approvals and signatures stay, only the returning decision is
     withdrawn. With a new document (signed requests) nobody has signed it yet,
     so a new round starts at step 1 and every approver signs the new file;
-    the earlier round's decisions and verification codes stay recorded."""
+    the earlier round's decisions and verification codes stay recorded.
+
+    Attachments (user decision 2026-12-07): adding or removing «للاطلاع»
+    files, or removing an attachment, keeps the signatures; a new main file
+    or a new «للتوقيع» file starts a new round."""
     if req.requested_by_id != user.id:
         raise PermissionDenied("Only the requester can resubmit.")
     note = clean_note(note)
-    new_file = bool(data)
-    if new_file:
-        if not is_signed_request(req):
-            raise ValidationError({"file": "استبدال الملف للطلبات المقدّمة بملف فقط."})
-        if len(data) > MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        from apps.correspondence.services import store_blob
-
-        from . import signing
-
-        pdf = signing.to_pdf(data)
-        base_name = (filename or "طلب").rsplit(".", 1)[0][:150]
+    add_files = [(d, n or "", k if k in FILE_KINDS else "sign") for d, n, k in (add_files or [])]
+    remove_ids = {str(i) for i in (remove_ids or [])}
+    if (data or add_files or remove_ids) and not is_signed_request(req):
+        raise ValidationError({"file": "استبدال الملف للطلبات المقدّمة بملف فقط."})
+    uploads = ([(data, filename, "sign")] if data else []) + add_files
+    if uploads:
+        _clean_uploads(uploads)
+    known = {str(i) for i in req.files.values_list("id", flat=True)}
+    if remove_ids - known:
+        raise ValidationError({"remove": "ملف غير موجود في هذا الطلب."})
+    if req.files.count() - len(remove_ids) + len(add_files) + 1 > MAX_REQUEST_FILES:
+        raise ValidationError({"file": f"حتى {MAX_REQUEST_FILES} ملفات في الطلب الواحد."})
+    new_main = _store_pdf(user, data, filename) if data else None
+    added = [(*_store_pdf(user, d, n), k) for d, n, k in add_files]
+    new_file = bool(new_main) or any(k == "sign" for _, _, k in added)
+    files_changed = bool(added or remove_ids)
     try:
         with transaction.atomic():
             req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
@@ -1636,14 +1740,16 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
             if returning is None:
                 raise Conflict("لا يوجد قرار إعادة لهذا الطلب.")
             ApprovalStepApprover.objects.filter(step__request=req).update(deferred_at=None)
+            if remove_ids:
+                req.files.filter(id__in=remove_ids).delete()
+            if added:
+                last = req.files.order_by("-position").values_list("position", flat=True).first()
+                _add_files(req, added, start=(last if last is not None else -1) + 1)
+            if new_main:
+                req.source_file, req.page_count = new_main
             if new_file:
                 req.round += 1
-                req.source_file = store_blob(user, pdf, name=f"{base_name}.pdf", mime="application/pdf")
-                req.signed_file = None
-                req.signature_count = 0
-                req.page_signatures = {}
-                req.signature_boxes = []
-                req.page_count = signing.page_count(pdf)
+                _reset_signatures(req)
                 start = 1
                 req.steps.update(status="waiting")
             else:
@@ -1660,7 +1766,8 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
     except IntegrityError:
         raise Conflict("يوجد طلب اعتماد قائم لهذه المراسلة.")
     log(actor=user, action="approval_resubmitted", target_type="approval_request", target_id=req.id,
-        metadata={"new_file": new_file, "step_order": start, "round": req.round, "note": bool(note)})
+        metadata={"new_file": new_file, "files_changed": files_changed, "added": len(added), "removed": len(remove_ids),
+                  "step_order": start, "round": req.round, "note": bool(note)})
     return req
 
 

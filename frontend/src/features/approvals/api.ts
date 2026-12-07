@@ -116,6 +116,8 @@ export interface ApprovalRequest {
   /** أماكن التوقيعات المختومة (نقاط PDF من أعلى يسار الصفحة)، ومقاس مربع التوقيع. */
   signature_boxes: Array<{ page: number; x: number; y: number; w: number; h: number }>;
   signature_box: { w: number; h: number } | null;
+  /** «طلب واحد بمرفقاته»: باقي الملفات — «للتوقيع» (يوقّعها كل معتمد) أو «للاطلاع فقط». */
+  files?: RequestFile[];
   /** الجولة: تزيد حين يُعاد إرسال الطلب بملف جديد (يوقّع الجميع من جديد). */
   round: number;
   events: RequestEvent[];
@@ -150,6 +152,33 @@ export interface ApprovalRequest {
   can_audit?: boolean;
   /** أنا المنفّذ وعلى الطلب ملاحظة تدقيق: «أُعيد للتدقيق». */
   can_resend_audit?: boolean;
+}
+
+export type FileKind = 'sign' | 'view';
+
+export interface RequestFile {
+  id: string;
+  kind: FileKind;
+  source_file: FileRef;
+  signed_file: FileRef | null;
+  signature_count: number;
+  page_count: number;
+  page_signatures: Record<string, number>;
+  signature_boxes: Array<{ page: number; x: number; y: number; w: number; h: number }>;
+}
+
+/** توقيعي على ملف «للتوقيع» إضافي: الصفحة والمكان (اختياري). */
+export interface FilePlacement {
+  id: string;
+  page: number;
+  x?: number;
+  y?: number;
+}
+
+async function formResult<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
 }
 
 export interface FileRef {
@@ -249,15 +278,26 @@ export const approvalsApi = {
   get: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/`),
   create: (body: { correspondence_id: string; steps?: StepSpec[]; workflow_id?: string }) =>
     apiFetch<ApprovalRequest>('/approvals/', { method: 'POST', body }),
-  decide: (id: string, decision: Decision, note: string, sign?: { password: string; page: number; x?: number; y?: number }) =>
+  decide: (
+    id: string,
+    decision: Decision,
+    note: string,
+    sign?: { password: string; page: number; x?: number; y?: number; files?: FilePlacement[] },
+  ) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/decide/`, { method: 'POST', body: { decision, note, ...(sign ?? {}) } }),
   /** تأجيل: يبقى الطلب عندي وأقرر لاحقًا، ويُبلَّغ مقدّمه. */
   defer: (id: string, note: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/defer/`, { method: 'POST', body: { note } }),
-  /** تعديل وإعادة إرسال طلب معاد (ملف جديد اختياري للطلبات بتوقيع). */
-  resubmit: (id: string, body: { note: string; file?: File | null }) => {
+  /** تعديل وإعادة إرسال طلب معاد: ملف رئيسي جديد، أو إضافة/حذف مرفقات.
+   * ملف «للتوقيع» جديد يبدأ جولة جديدة؛ تغييرات «للاطلاع» تبقي التوقيعات. */
+  resubmit: (id: string, body: { note: string; file?: File | null; add?: Array<{ file: File; kind: FileKind }>; remove?: string[] }) => {
     const form = new FormData();
     form.append('note', body.note);
     if (body.file) form.append('file', body.file, body.file.name);
+    for (const a of body.add ?? []) {
+      form.append('files', a.file, a.file.name);
+      form.append('kinds', a.kind);
+    }
+    for (const r of body.remove ?? []) form.append('remove', r);
     return rawFetch(`/approvals/${id}/resubmit/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);
@@ -316,7 +356,10 @@ export const approvalsApi = {
     workflow_id: string;
     title: string;
     note: string;
-    file: File;
+    /** ملف واحد أو أكثر؛ لكل ملف «للتوقيع» أو «للاطلاع». */
+    files: Array<{ file: File; kind: FileKind; title?: string }>;
+    /** «كل ملف طلب منفصل»: طلب لكل ملف (لكل منه عنوانه). */
+    split?: boolean;
     deliver_to?: string[];
     deliver_cc?: string[];
     watchers?: string[];
@@ -331,13 +374,14 @@ export const approvalsApi = {
     for (const id of body.deliver_cc ?? []) form.append('deliver_cc', id);
     for (const id of body.watchers ?? []) form.append('watchers', id);
     if (body.presigned_by) form.append('presigned_by', body.presigned_by);
-    form.append('file', body.file, body.file.name);
+    if (body.split) form.append('mode', 'split');
+    for (const f of body.files) {
+      form.append('files', f.file, f.file.name);
+      form.append('kinds', f.kind);
+      if (body.split) form.append('titles', f.title ?? '');
+    }
     return rawFetch('/approvals/file-request/', { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
-      async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!res.ok) throw new ApiError(res.status, data);
-        return data as ApprovalRequest;
-      },
+      (res) => formResult<ApprovalRequest | { requests: ApprovalRequest[] }>(res),
     );
   },
   /** توقيعي المحفوظ (PNG base64). */

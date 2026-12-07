@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, PenLine, RotateCcw, ShieldCheck } from 'lucide-react';
+import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, Paperclip, PenLine, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
@@ -16,7 +16,10 @@ import {
   type Decision,
   type ExecutorFilters,
   type ExecutorStage,
+  type FileKind,
+  type FilePlacement,
   type FileRef,
+  type RequestFile,
   type WorkflowTemplate,
 } from './api';
 import { SignatureManager } from './SignaturePad';
@@ -504,13 +507,77 @@ function ChainBox({ type }: { type: WorkflowTemplate }) {
   );
 }
 
-/** «طلب جديد»: نوع ثابت يحدده المسؤول (صرف، إجازة…) + ملف الطلب. */
-function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCancel: () => void }) {
+interface NewFile {
+  key: number;
+  file: File;
+  kind: FileKind;
+  title: string;
+}
+
+let fileKey = 0;
+
+/** في لوحة التوقيع: صفحة ومكان توقيعي على ملف «للتوقيع» إضافي. */
+function FileSignPicker({
+  file,
+  index,
+  box,
+  value,
+  onChange,
+}: {
+  file: RequestFile;
+  index: number;
+  box: { w: number; h: number } | null;
+  value: { page: string; at: Placement | null };
+  onChange: (v: { page: string; at: Placement | null }) => void;
+}) {
+  const id = `sign-page-${file.id}`;
+  return (
+    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/30 p-2" data-testid="sign-file">
+      <p className="text-sm font-medium text-gray-800" dir="auto">
+        الملف {index}: {file.source_file.name}
+      </p>
+      <div className="md:w-1/2">
+        <Label htmlFor={id}>الصفحة التي توقّع عليها في هذا الملف</Label>
+        <select
+          id={id}
+          value={value.page}
+          onChange={(e) => onChange({ page: e.target.value, at: null })}
+          className="h-10 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+          data-testid="sign-file-page"
+        >
+          <option value="">اختر الصفحة…</option>
+          {Array.from({ length: file.page_count || 1 }, (_, i) => String(i + 1)).map((n) => (
+            <option key={n} value={n}>
+              صفحة {n} من {file.page_count || 1}
+              {file.page_signatures[n] ? ` — عليها ${file.page_signatures[n]} توقيع` : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      {value.page && box && (
+        <SignPlacer
+          fileId={(file.signed_file ?? file.source_file).id}
+          page={Number(value.page)}
+          box={box}
+          taken={file.signature_boxes}
+          value={value.at}
+          onChange={(at) => onChange({ ...value, at })}
+        />
+      )}
+    </div>
+  );
+}
+
+/** «طلب جديد»: نوع ثابت يحدده المسؤول (صرف، إجازة…) + ملف الطلب أو أكثر.
+ * أكثر من ملف: «طلب واحد بمرفقاته» (كل ملف للتوقيع أو للاطلاع، وقرار واحد)
+ * أو «كل ملف طلب منفصل» (طلب لكل ملف بنفس الضغطة). */
+function NewRequest({ onDone, onCancel }: { onDone: (id: string | null) => void; onCancel: () => void }) {
   const { data: types } = useQuery({ queryKey: ['approvals', 'request-types'], queryFn: approvalsApi.requestTypes });
   const [typeId, setTypeId] = useState('');
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [items, setItems] = useState<NewFile[]>([]);
+  const [split, setSplit] = useState(false);
   const [deliverTo, setDeliverTo] = useState<string[]>([]);
   const [deliverCc, setDeliverCc] = useState<string[]>([]);
   const [watchers, setWatchers] = useState<string[]>([]);
@@ -521,17 +588,22 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
   const chosen = types?.find((t) => t.id === typeId);
   const signers = chosen?.presigned_signers ?? [];
   const isPresigned = presigned && signers.length > 0;
+  const many = items.length > 1;
+  const splitting = many && split;
+  const noSignFile = many && !splitting && !isPresigned && !items.some((f) => f.kind === 'sign');
+  const setItem = (key: number, patch: Partial<NewFile>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const submit = useMutation({
     mutationFn: () =>
       approvalsApi.fileRequest({
         workflow_id: typeId,
         title,
         note,
-        file: file!,
+        files: items.map((f) => ({ file: f.file, kind: splitting ? 'sign' : f.kind, title: f.title.trim() })),
+        split: splitting,
         watchers,
         ...(isPresigned ? { presigned_by: signer } : { deliver_to: deliverTo, deliver_cc: deliverCc }),
       }),
-    onSuccess: (r) => onDone(r.id),
+    onSuccess: (r) => onDone('requests' in r ? null : r.id),
     onError: (err) => setError(toUserMessage(err, 'تعذر تقديم الطلب')),
   });
   return (
@@ -594,15 +666,76 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
       )}
       {chosen && !isPresigned && <ChainBox type={chosen} />}
       <div>
-        <Label htmlFor="req-file">ملف الطلب (PDF أو صورة)</Label>
+        <Label htmlFor="req-file">ملفات الطلب (PDF أو صور — ملف أو أكثر، حتى 25 م.ب معًا)</Label>
         <input
           id="req-file"
           type="file"
+          multiple
           accept="application/pdf,image/png,image/jpeg"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            setItems((xs) => [...xs, ...picked.map((file) => ({ key: ++fileKey, file, kind: 'sign' as FileKind, title: '' }))].slice(0, 10));
+          }}
           className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
         />
       </div>
+      {many && (
+        <fieldset className="space-y-1.5 rounded-lg border border-gray-200 p-3 text-sm" data-testid="files-mode">
+          <legend className="px-1 font-medium text-gray-800">{items.length} ملفات — كيف تُقدَّم؟</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="req-files-mode" checked={!split} onChange={() => setSplit(false)} />
+            طلب واحد بمرفقاته — قرار واحد على الكل، وتحدد كل ملف للتوقيع أو للاطلاع
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="req-files-mode" checked={split} onChange={() => setSplit(true)} data-testid="files-split" />
+            كل ملف طلب منفصل — طلب لكل ملف بنفس الضغطة، وكل طلب يأخذ قراره وحده
+          </label>
+        </fieldset>
+      )}
+      {items.length > 0 && (
+        <ul className="space-y-1.5" data-testid="new-files">
+          {items.map((f, i) => (
+            <li key={f.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
+              <Paperclip className="h-4 w-4 shrink-0 text-gray-500" />
+              <span className="min-w-0 flex-1 truncate text-gray-800" dir="auto">
+                {f.file.name}
+              </span>
+              {many && !splitting && !isPresigned && (
+                <select
+                  aria-label={`نوع الملف ${i + 1}`}
+                  value={f.kind}
+                  onChange={(e) => setItem(f.key, { kind: e.target.value as FileKind })}
+                  className="h-8 rounded-md border border-gray-300 bg-white px-2 text-xs"
+                  data-testid="file-kind"
+                >
+                  <option value="sign">للتوقيع</option>
+                  <option value="view">للاطلاع فقط</option>
+                </select>
+              )}
+              {splitting && (
+                <Input
+                  aria-label={`عنوان الطلب ${i + 1}`}
+                  value={f.title}
+                  onChange={(e) => setItem(f.key, { title: e.target.value })}
+                  placeholder={title || 'عنوان هذا الطلب'}
+                  className="h-8 w-full text-xs md:w-64"
+                  data-testid="file-title"
+                />
+              )}
+              <button
+                type="button"
+                aria-label={`إزالة ${f.file.name}`}
+                onClick={() => setItems((xs) => xs.filter((x) => x.key !== f.key))}
+                className="rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-red-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {noSignFile && <p className="text-xs text-red-600">حدّد ملفًا واحدًا على الأقل «للتوقيع».</p>}
       <div className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3" data-testid="watchers-field">
         <p className="text-sm font-medium text-gray-800">نسخة للعلم (اختياري)</p>
         <p className="text-xs text-gray-500">
@@ -634,11 +767,11 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string) => void; onCanc
         </Button>
         <Button
           size="sm"
-          disabled={!typeId || !title.trim() || !file || (isPresigned && !signer) || Boolean(chosen?.chain_error)}
+          disabled={!typeId || !title.trim() || !items.length || noSignFile || (isPresigned && !signer) || Boolean(chosen?.chain_error)}
           loading={submit.isPending}
           onClick={() => submit.mutate()}
         >
-          {isPresigned ? 'رفع للتنفيذ' : 'تقديم الطلب'}
+          {splitting ? `تقديم ${items.length} طلبات` : isPresigned ? 'رفع للتنفيذ' : 'تقديم الطلب'}
         </Button>
       </div>
     </Card>
@@ -728,7 +861,19 @@ export function Approvals() {
             </Button>
           )}
         </div>
-        {creating && <NewRequest onCancel={() => setCreating(false)} onDone={(id) => navigate(`/approvals/${id}`)} />}
+        {creating && (
+          <NewRequest
+            onCancel={() => setCreating(false)}
+            onDone={(id) => {
+              // «كل ملف طلب منفصل»: الطلبات كلها في «طلباتي».
+              if (id) navigate(`/approvals/${id}`);
+              else {
+                setCreating(false);
+                setTab('requested_by_me');
+              }
+            }}
+          />
+        )}
         <div className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-gray-200 [scrollbar-width:none]">
           {tabs.map(([key, label]) => (
             <button
@@ -776,6 +921,10 @@ function ApprovalDetail({ id }: { id: string }) {
   const [password, setPassword] = useState('');
   const [signPage, setSignPage] = useState('');
   const [placement, setPlacement] = useState<Placement | null>(null);
+  // باقي ملفات «للتوقيع»: صفحة ومكان لكل ملف.
+  const [filePlaces, setFilePlaces] = useState<Record<string, { page: string; at: Placement | null }>>({});
+  const signFiles = (request?.files ?? []).filter((f) => f.kind === 'sign');
+  const filesReady = signFiles.every((f) => filePlaces[f.id]?.page);
   const { data: mySignature } = useQuery({
     queryKey: ['my-signature'],
     queryFn: approvalsApi.signature,
@@ -792,7 +941,19 @@ function ApprovalDetail({ id }: { id: string }) {
             decision,
             note,
             decision === 'approved' && request?.signable
-              ? { password, page: Number(signPage), ...(placement ? { x: placement.x, y: placement.y } : {}) }
+              ? {
+                  password,
+                  page: Number(signPage),
+                  ...(placement ? { x: placement.x, y: placement.y } : {}),
+                  ...(signFiles.length
+                    ? {
+                        files: signFiles.map((f): FilePlacement => {
+                          const p = filePlaces[f.id];
+                          return { id: f.id, page: Number(p?.page), ...(p?.at ? { x: p.at.x, y: p.at.y } : {}) };
+                        }),
+                      }
+                    : {}),
+                }
               : undefined,
           ),
     onSuccess: () => {
@@ -801,6 +962,7 @@ function ApprovalDetail({ id }: { id: string }) {
       setPassword('');
       setSignPage('');
       setPlacement(null);
+      setFilePlaces({});
       setActionError(null);
       void refresh();
     },
@@ -925,6 +1087,13 @@ function ApprovalDetail({ id }: { id: string }) {
             {request.signed_file && (
               <FileButton file={request.signed_file} label={`النسخة الموقّعة (${request.signature_count} توقيع)`} primary />
             )}
+            {(request.files ?? []).map((f) => (
+              <span key={f.id} className="flex flex-wrap items-center gap-1.5 border-s border-indigo-200 ps-2" data-testid="request-extra-file">
+                <span className="text-xs text-gray-500">{f.kind === 'sign' ? 'للتوقيع:' : 'للاطلاع:'}</span>
+                <FileButton file={f.source_file} label={f.source_file.name} />
+                {f.signed_file && <FileButton file={f.signed_file} label={`موقّع (${f.signature_count})`} primary />}
+              </span>
+            ))}
           </div>
         )}
 
@@ -1088,9 +1257,24 @@ function ApprovalDetail({ id }: { id: string }) {
                         onChange={setPlacement}
                       />
                     )}
+                    {signFiles.map((f, i) => (
+                      <FileSignPicker
+                        key={f.id}
+                        file={f}
+                        index={i + 2}
+                        box={request.signature_box}
+                        value={filePlaces[f.id] ?? { page: '', at: null }}
+                        onChange={(v) => setFilePlaces((m) => ({ ...m, [f.id]: v }))}
+                      />
+                    ))}
                     <NoteField value={note} onChange={setNote} />
                     <div className="flex gap-2">
-                      <Button size="sm" disabled={!password || !signPage} loading={decide.isPending} onClick={() => decide.mutate('approved')}>
+                      <Button
+                        size="sm"
+                        disabled={!password || !signPage || !filesReady}
+                        loading={decide.isPending}
+                        onClick={() => decide.mutate('approved')}
+                      >
                         <PenLine className="h-4 w-4" />
                         توقيع واعتماد
                       </Button>
@@ -1456,13 +1640,20 @@ function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDon
 function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  // المرفقات: إضافة (للتوقيع/للاطلاع) وحذف.
+  const [added, setAdded] = useState<Array<{ key: number; file: File; kind: FileKind }>>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const returnedAt = request.steps.find((s) => s.status === 'returned')?.step_order;
+  const newRound = Boolean(file) || added.some((a) => a.kind === 'sign');
   const send = useMutation({
-    mutationFn: () => approvalsApi.resubmit(request.id, { note, file }),
+    mutationFn: () =>
+      approvalsApi.resubmit(request.id, { note, file, add: added.map(({ file: f, kind }) => ({ file: f, kind })), remove: removed }),
     onSuccess: () => {
       setNote('');
       setFile(null);
+      setAdded([]);
+      setRemoved([]);
       setError(null);
       onDone();
     },
@@ -1497,10 +1688,70 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
           />
         </div>
       )}
-      <p className="text-xs text-gray-600">
-        {file
-          ? 'ملف جديد: يبدأ الطلب من الخطوة الأولى ويوقّع كل المعتمدين على الملف الجديد، لأن أحدًا لم يوقّع عليه بعد.'
-          : `بلا ملف جديد: يعود الطلب إلى الخطوة ${returnedAt ?? ''} التي أعادته، وتبقى الاعتمادات والتوقيعات السابقة.`}
+      {request.signable && (
+        <div className="space-y-2" data-testid="resubmit-files">
+          {(request.files ?? []).length > 0 && (
+            <ul className="space-y-1 text-sm">
+              {(request.files ?? []).map((f) => {
+                const gone = removed.includes(f.id);
+                return (
+                  <li key={f.id} className="flex flex-wrap items-center gap-2">
+                    <Paperclip className="h-4 w-4 text-gray-500" />
+                    <span className={cn('text-gray-800', gone && 'text-gray-400 line-through')} dir="auto">
+                      {f.source_file.name}
+                    </span>
+                    <span className="text-xs text-gray-500">{f.kind === 'sign' ? 'للتوقيع' : 'للاطلاع'}</span>
+                    <button
+                      type="button"
+                      className="text-xs text-primary-700 hover:underline"
+                      onClick={() => setRemoved((r) => (gone ? r.filter((x) => x !== f.id) : [...r, f.id]))}
+                    >
+                      {gone ? 'تراجع' : 'حذف المرفق'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <Label htmlFor="resubmit-add">إضافة مرفقات (اختياري)</Label>
+          <input
+            id="resubmit-add"
+            type="file"
+            multiple
+            accept="application/pdf,image/png,image/jpeg"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              setAdded((xs) => [...xs, ...picked.map((f) => ({ key: ++fileKey, file: f, kind: 'view' as FileKind }))]);
+            }}
+            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+          />
+          {added.map((a) => (
+            <div key={a.key} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-gray-800" dir="auto">
+                {a.file.name}
+              </span>
+              <select
+                aria-label={`نوع ${a.file.name}`}
+                value={a.kind}
+                onChange={(e) => setAdded((xs) => xs.map((x) => (x.key === a.key ? { ...x, kind: e.target.value as FileKind } : x)))}
+                className="h-8 rounded-md border border-gray-300 bg-white px-2 text-xs"
+                data-testid="resubmit-add-kind"
+              >
+                <option value="view">للاطلاع فقط</option>
+                <option value="sign">للتوقيع</option>
+              </select>
+              <button type="button" aria-label={`إزالة ${a.file.name}`} onClick={() => setAdded((xs) => xs.filter((x) => x.key !== a.key))}>
+                <X className="h-4 w-4 text-gray-400 hover:text-red-600" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-gray-600" data-testid="resubmit-hint">
+        {newRound
+          ? 'ملف جديد للتوقيع: يبدأ الطلب من الخطوة الأولى ويوقّع كل المعتمدين من جديد، لأن أحدًا لم يوقّع عليه بعد.'
+          : `يعود الطلب إلى الخطوة ${returnedAt ?? ''} التي أعادته، وتبقى الاعتمادات والتوقيعات السابقة${added.length || removed.length ? ' (تغيير المرفقات للاطلاع لا يلغيها)' : ''}.`}
       </p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="flex justify-end">

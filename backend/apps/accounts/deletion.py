@@ -106,7 +106,12 @@ def purge(user: User) -> dict:
         request_files = ApprovalRequest.objects.filter(
             _Q(source_file__uploader=user) | _Q(signed_file__uploader=user) | _Q(execution_file__uploader=user)
         ).values_list("source_file_id", "signed_file_id", "execution_file_id")
+        from apps.approvals.models import ApprovalRequestFile
+
         kept = {f for row in request_files for f in row if f}
+        kept |= {f for row in ApprovalRequestFile.objects.filter(
+            _Q(source_file__uploader=user) | _Q(signed_file__uploader=user)
+        ).values_list("source_file_id", "signed_file_id") for f in row if f}
         orphans = StoredFile.objects.filter(uploader=user, deleted_at__isnull=True).exclude(
             id__in=EncryptedAttachment.objects.values("stored_file_id")
         ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id")).exclude(id__in=kept)

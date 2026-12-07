@@ -192,6 +192,33 @@ class ApprovalRequest(models.Model):
         return f"{self.correspondence_id}:{self.status}"
 
 
+class ApprovalRequestFile(models.Model):
+    """«طلب واحد بمرفقاته» (user decision 2026-12-07): the request's files
+    beyond the main document (``ApprovalRequest.source_file``). «للتوقيع»
+    files are signed by every approver like the main one (same decision, same
+    verification code), each with its own signed copy; «للاطلاع» files are
+    read only. The decision is one for the whole request."""
+
+    KINDS = [("sign", "للتوقيع"), ("view", "للاطلاع فقط")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name="files")
+    position = models.PositiveSmallIntegerField(default=0)
+    kind = models.CharField(max_length=4, choices=KINDS, default="sign")
+    source_file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    signed_file = models.ForeignKey(
+        "correspondence.StoredFile", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    signature_count = models.PositiveSmallIntegerField(default=0)
+    page_count = models.PositiveSmallIntegerField(default=0)
+    page_signatures = models.JSONField(default=dict, blank=True)
+    signature_boxes = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = "approval_request_files"
+        ordering = ["position", "id"]
+
+
 class ApprovalRequestStep(models.Model):
     STATUSES = [
         ("waiting", "بالانتظار"),

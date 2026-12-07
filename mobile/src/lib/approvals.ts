@@ -13,6 +13,21 @@ export interface FileMeta {
   size: number;
 }
 
+export type FileKind = 'sign' | 'view';
+
+/** «طلب واحد بمرفقاته»: ملف إضافي — «للتوقيع» (يوقّعه كل معتمد) أو «للاطلاع». */
+export interface RequestFile {
+  id: string;
+  kind: FileKind;
+  source_file: FileMeta;
+  signed_file: FileMeta | null;
+  signature_count: number;
+  page_count: number;
+  page_signatures: Record<string, number>;
+}
+
+export type LocalFile = { uri: string; name: string; mime: string; size?: number };
+
 export interface ApprovalRequest {
   id: string;
   correspondence: { id: string; reference_number: string | null };
@@ -37,6 +52,7 @@ export interface ApprovalRequest {
   signed_file: FileMeta | null;
   signature_count: number;
   page_count: number | null;
+  files?: RequestFile[];
   events: ApprovalEvent[];
   can_resubmit: boolean;
   can_withdraw?: boolean;
@@ -173,7 +189,10 @@ export const approvalsApi = {
   audit: (id: string, result: 'passed' | 'flagged', note: string) =>
     api<ApprovalRequest>(`/approvals/${id}/audit/`, { method: 'POST', body: { result, note } }),
   get: (id: string) => api<ApprovalRequest>(`/approvals/${id}/`),
-  decide: (id: string, body: { decision: Decision; note?: string; password?: string; page?: number }) =>
+  decide: (
+    id: string,
+    body: { decision: Decision; note?: string; password?: string; page?: number; files?: { id: string; page: number }[] },
+  ) =>
     api<ApprovalRequest>(`/approvals/${id}/decide/`, { method: 'POST', body }),
   defer: (id: string, note: string) => api<ApprovalRequest>(`/approvals/${id}/defer/`, { method: 'POST', body: { note } }),
   remind: (id: string) => api<ApprovalRequest & { reminded: number }>(`/approvals/${id}/remind/`, { method: 'POST' }),
@@ -190,17 +209,19 @@ export const approvalsApi = {
   types: () => api<RequestType[]>('/approvals/request-types/'),
 };
 
-/** «طلب جديد»: ملف PDF أو صورة (تتحول PDF على الخادم). */
+/** «طلب جديد»: ملف PDF أو صورة أو أكثر (تتحول PDF على الخادم).
+ * split: «كل ملف طلب منفصل» — يرجع {requests}. */
 export async function fileRequest(input: {
   workflowId: string;
   title: string;
   note: string;
-  file: { uri: string; name: string; mime: string };
+  files: { file: LocalFile; kind: FileKind; title?: string }[];
+  split?: boolean;
   deliverTo?: string[];
   watchers?: string[];
   /** موقّع مسبقًا من هذا المعتمد: يذهب للمنفّذ مباشرة. */
   presignedBy?: string | null;
-}): Promise<ApprovalRequest> {
+}): Promise<ApprovalRequest | { requests: ApprovalRequest[] }> {
   const send = async () => {
     const form = new FormData();
     form.append('workflow_id', input.workflowId);
@@ -209,8 +230,13 @@ export async function fileRequest(input: {
     for (const id of input.deliverTo ?? []) form.append('deliver_to', id);
     for (const id of input.watchers ?? []) form.append('watchers', id);
     if (input.presignedBy) form.append('presigned_by', input.presignedBy);
+    if (input.split) form.append('mode', 'split');
     // React Native: {uri, name, type} يرفع الملف من مساره المحلي.
-    form.append('file', { uri: input.file.uri, name: input.file.name, type: input.file.mime } as unknown as Blob);
+    for (const f of input.files) {
+      form.append('files', { uri: f.file.uri, name: f.file.name, type: f.file.mime } as unknown as Blob);
+      form.append('kinds', f.kind);
+      if (input.split) form.append('titles', f.title ?? '');
+    }
     return fetch(`${API_BASE}/approvals/file-request/`, { method: 'POST', headers: await authHeaders(), body: form });
   };
   let res: Response;
@@ -222,12 +248,24 @@ export async function fileRequest(input: {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, data);
-  return data as ApprovalRequest;
+  return data as ApprovalRequest | { requests: ApprovalRequest[] };
 }
 
-/** «أُعيد إليك الطلب»: إعادة الإرسال بملاحظة، وبملف جديد اختياريًا (يبدأ التوقيع من الأول). */
-export function resubmitRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
-  return postNoteAndFile(`/approvals/${id}/resubmit/`, note, file);
+/** «أُعيد إليك الطلب»: إعادة الإرسال بملاحظة، وبملف رئيسي جديد اختياريًا (يبدأ التوقيع من الأول)،
+ * وإضافة/حذف مرفقات (مرفق «للتوقيع» جديد يبدأ جولة جديدة، و«للاطلاع» يبقي التوقيعات). */
+export function resubmitRequest(
+  id: string,
+  note: string,
+  file?: LocalFile | null,
+  extra?: { add?: { file: LocalFile; kind: FileKind }[]; remove?: string[] },
+): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/resubmit/`, note, file, (form) => {
+    for (const a of extra?.add ?? []) {
+      form.append('files', { uri: a.file.uri, name: a.file.name, type: a.file.mime } as unknown as Blob);
+      form.append('kinds', a.kind);
+    }
+    for (const r of extra?.remove ?? []) form.append('remove', r);
+  });
 }
 
 /** «تم التنفيذ» (المنفّذ): ملاحظة وإيصال اختياريان. */
@@ -240,11 +278,17 @@ export function resendAudit(id: string, note: string, file?: { uri: string; name
   return postNoteAndFile(`/approvals/${id}/audit-resend/`, note, file);
 }
 
-async function postNoteAndFile(path: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
+async function postNoteAndFile(
+  path: string,
+  note: string,
+  file?: LocalFile | null,
+  more?: (form: FormData) => void,
+): Promise<ApprovalRequest> {
   const send = async () => {
     const form = new FormData();
     form.append('note', note);
     if (file) form.append('file', { uri: file.uri, name: file.name, type: file.mime } as unknown as Blob);
+    more?.(form);
     return fetch(`${API_BASE}${path}`, { method: 'POST', headers: await authHeaders(), body: form });
   };
   let res: Response;

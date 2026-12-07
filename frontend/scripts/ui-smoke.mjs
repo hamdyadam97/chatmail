@@ -1497,6 +1497,65 @@ async function main() {
       `code=${printedCode} valid=${validText.slice(0, 40)} fake=${fakeRejected}`);
     if (process.env.SHOTS) console.log(`    لقطة الطلب الموقّع: ${await shot(ahmed, 'signed-request')}`);
 
+    // أكثر من ملف: «طلب واحد بمرفقاته» (عرض السعر للتوقيع، الفاتورة للاطلاع، والعقد للتوقيع)
+    // — المعتمد يوقّع كل ملف «للتوقيع» بنفس الاعتماد. ثم «كل ملف طلب منفصل».
+    const multi = ['quote', 'invoice', 'contract'].map((n) => path.join(work, `${n}.pdf`));
+    await runPython(`from PIL import Image\nfor p in ${JSON.stringify(multi)}: Image.new("RGB", (1240, 1754), "white").save(p, "PDF")`);
+    await ahmed.page.goto(`${UI}/approvals`);
+    await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.selectOption('#req-type', { label: 'طلب صرف' }).catch(() => undefined);
+    await ahmed.page.fill('#req-title', 'شراء أجهزة').catch(() => undefined);
+    await ahmed.page.setInputFiles('#req-file', multi).catch(() => undefined);
+    const modeShown = await ahmed.page.getByTestId('files-mode').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    await ahmed.page.getByTestId('files-split').check().catch(() => undefined);
+    const splitTitles = await ahmed.page.getByTestId('file-title').count().catch(() => 0);
+    await ahmed.page.locator('input[name="req-files-mode"]').first().check().catch(() => undefined);
+    await ahmed.page.getByTestId('file-kind').nth(1).selectOption('view').catch(() => undefined);
+    await ahmed.page.getByRole('button', { name: 'تقديم الطلب' }).click({ timeout: 10000 }).catch(() => undefined);
+    const multiFiled = await ahmed.page.waitForURL(/\/approvals\/[0-9a-f-]{36}$/, { timeout: 20000 }).then(() => true).catch(() => false);
+    const multiUrl = ahmed.page.url();
+    await ahmed.page.getByTestId('request-extra-file').nth(1).waitFor({ timeout: 15000 }).catch(() => undefined);
+    const extraShown = await ahmed.page.getByTestId('request-extra-file').count().catch(() => 0);
+    // مدير الفرع: صفحة التوقيع في الملف الرئيسي وفي العقد؛ الزر معطّل حتى يختارها.
+    await manager.page.goto(multiUrl);
+    await manager.page.getByRole('button', { name: 'اعتماد', exact: true }).click({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.fill('#sign-password', 'Riyadh#Branch2026', { timeout: 10000 }).catch(() => undefined);
+    await manager.page.selectOption('#sign-page', '1').catch(() => undefined);
+    const signFileShown = await manager.page.getByTestId('sign-file').count().catch(() => 0);
+    const multiBlocked = await manager.page.getByRole('button', { name: 'توقيع واعتماد' }).isDisabled().catch(() => false);
+    await manager.page.getByTestId('sign-file-page').first().selectOption('1').catch(() => undefined);
+    await manager.page.getByRole('button', { name: 'توقيع واعتماد' }).click({ timeout: 10000 }).catch(() => undefined);
+    await manager.page.locator('button:has-text("موقّع (1)")').waitFor({ timeout: 20000 }).catch(() => undefined);
+    const multiId = multiUrl.split('/').pop();
+    const multiDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; ' +
+        `r = R.objects.get(id=${JSON.stringify(multiId)}); f = list(r.files.all()); ` +
+        'assert r.signature_count == 1 and [(x.kind, x.signature_count) for x in f] == [("view", 0), ("sign", 1)], (r.signature_count, [(x.kind, x.signature_count) for x in f])',
+    ).then(() => true).catch(() => false);
+    if (!multiDb) console.log(`    لقطة: ${await shot(manager, 'multi-sign')}`);
+    check('طلب واحد بمرفقاته: 3 ملفات (واحد للاطلاع)، والمعتمد يوقّع كل ملف «للتوقيع» بنفس الاعتماد',
+      multiFiled && modeShown && splitTitles === 3 && extraShown === 2 && signFileShown === 1 && multiBlocked && multiDb,
+      `filed=${multiFiled} mode=${modeShown} titles=${splitTitles} extra=${extraShown} signFile=${signFileShown} blocked=${multiBlocked} db=${multiDb}`);
+    // «كل ملف طلب منفصل»: طلبان بضغطة واحدة، لكل منهما عنوانه.
+    await ahmed.page.goto(`${UI}/approvals`);
+    await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
+    await ahmed.page.selectOption('#req-type', { label: 'طلب صرف' }).catch(() => undefined);
+    await ahmed.page.fill('#req-title', 'صيانة').catch(() => undefined);
+    await ahmed.page.setInputFiles('#req-file', multi.slice(0, 2)).catch(() => undefined);
+    await ahmed.page.getByTestId('files-split').check().catch(() => undefined);
+    await ahmed.page.getByTestId('file-title').first().fill('صيانة المكيفات').catch(() => undefined);
+    await ahmed.page.getByRole('button', { name: 'تقديم 2 طلبات' }).click({ timeout: 10000 }).catch(() => undefined);
+    const splitListed = await ahmed.page.locator('a[href^="/approvals/"]:has-text("صيانة المكيفات")').first().waitFor({ timeout: 20000 })
+      .then(() => true).catch(() => false);
+    const splitDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.correspondence.services import correspondence_content as cc; ' +
+        'rs = [r for r in R.objects.filter(requested_by__username="ahmed", status="pending") if (cc(r.correspondence) or {}).get("subject", "").startswith("طلب صرف: صيانة")]; ' +
+        'assert sorted(cc(r.correspondence)["subject"] for r in rs) == ["طلب صرف: صيانة", "طلب صرف: صيانة المكيفات"], len(rs); ' +
+        `R.objects.filter(id__in=[r.id for r in rs] + [${JSON.stringify(multiId)}]).update(status="cancelled")`,
+    ).then(() => true).catch(() => false);
+    if (!splitListed) console.log(`    لقطة: ${await shot(ahmed, 'split')}`);
+    check('كل ملف طلب منفصل: ملفان ← طلبان بضغطة واحدة، كلٌّ بعنوانه', splitListed && splitDb, `listed=${splitListed} db=${splitDb}`);
+
     // المدير التنفيذي يرى الطلب فورًا (بانتظار المدير المباشر) ويرفضه مباشرة دون انتظار.
     await runPython(
       'from apps.accounts.models import User; from apps.authorization.models import Role, UserRoleAssignment; ' +

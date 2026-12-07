@@ -793,7 +793,8 @@ def can_download(user, stored_file) -> bool:
             can_read(user, r.correspondence)
             for r in ApprovalRequest.objects.filter(
                 Q(signed_file=stored_file) | Q(source_file=stored_file) | Q(execution_file=stored_file)
-            ).select_related("correspondence")
+                | Q(files__source_file=stored_file) | Q(files__signed_file=stored_file)
+            ).distinct().select_related("correspondence")
         )
     return any(can_read(user, b.correspondence) for b in bindings) or officer_may_download(user, stored_file)
 

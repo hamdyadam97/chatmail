@@ -75,6 +75,19 @@ def _people(ids) -> list[dict]:
     return [_user_ref(by_id[i]) for i in ids if i in by_id]
 
 
+def _file_dict(f) -> dict:
+    return {
+        "id": str(f.id),
+        "kind": f.kind,
+        "source_file": file_meta(f.source_file),
+        "signed_file": file_meta(f.signed_file) if f.signed_file_id else None,
+        "signature_count": f.signature_count,
+        "page_count": services.ensure_page_count(f) if f.kind == "sign" else f.page_count,
+        "page_signatures": f.page_signatures or {},
+        "signature_boxes": f.signature_boxes or [],
+    }
+
+
 def request_dict(req: ApprovalRequest, viewer) -> dict:
     steps = []
     for step in req.steps.prefetch_related("approvers__user", "decisions__approver").order_by("step_order"):
@@ -128,6 +141,8 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "page_signatures": req.page_signatures or {},
         "signature_boxes": req.signature_boxes or [],
         "signature_box": {"w": signing.BOX_W, "h": signing.BOX_H} if signed_request else None,
+        # «طلب واحد بمرفقاته»: the other files — «للتوقيع» (each approver signs each) or «للاطلاع».
+        "files": [_file_dict(f) for f in req.files.select_related("source_file", "signed_file")],
         # Timeline (decisions, deferrals, resubmissions) with their notes, oldest first.
         "round": req.round,
         "events": [_event_dict(e) for e in req.events.select_related("actor", "on_behalf_of").order_by("created_at")],
@@ -321,6 +336,8 @@ class DecideSerializer(serializers.Serializer):
     y = serializers.FloatField(required=False)
     # Optional note to the requester (reason for return/rejection…), sealed.
     note = serializers.CharField(required=False, allow_blank=True, max_length=services.MAX_NOTE)
+    # The other «للتوقيع» files: [{id, page, x?, y?}] — one per file.
+    files = serializers.ListField(child=serializers.DictField(), required=False, max_length=services.MAX_REQUEST_FILES)
 
     def validate(self, attrs):
         if ("x" in attrs) != ("y" in attrs):
@@ -342,6 +359,7 @@ class DecideView(APIView):
             position=(serializer.validated_data["x"], serializer.validated_data["y"])
             if "x" in serializer.validated_data else None,
             note=serializer.validated_data.get("note", ""),
+            files=serializer.validated_data.get("files"),
         )
         return Response(request_dict(decision.request, request.user), status=status.HTTP_201_CREATED)
 
@@ -360,8 +378,28 @@ class DeferView(APIView):
         return Response(request_dict(req, request.user))
 
 
+def _list(request, key) -> list[str]:
+    """multipart: repeated fields or one comma-separated value."""
+    values = request.data.getlist(key) if hasattr(request.data, "getlist") else request.data.get(key) or []
+    if isinstance(values, str):
+        values = [values]
+    return [v.strip() for item in values for v in str(item).split(",") if v.strip()]
+
+
+def _uploads(request, key="files", kinds_key="kinds") -> list[tuple[bytes, str, str]]:
+    uploads = request.FILES.getlist(key)
+    if sum(u.size for u in uploads) > services.MAX_REQUEST_FILE_BYTES:
+        raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
+    if len(uploads) > services.MAX_REQUEST_FILES:
+        raise ValidationError({"file": f"حتى {services.MAX_REQUEST_FILES} ملفات في الطلب الواحد."})
+    kinds = _list(request, kinds_key)
+    return [(u.read(), u.name or "", kinds[i] if i < len(kinds) else "sign") for i, u in enumerate(uploads)]
+
+
 class ResubmitView(APIView):
-    """POST multipart|json {note?, file?}: the requester sends a returned request back."""
+    """POST multipart|json {note?, file?, files[]+kinds[]?, remove[]?}: the
+    requester sends a returned request back (a new main file or new
+    «للتوقيع» file starts a new round; «للاطلاع» changes keep the signatures)."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DecisionThrottle]
@@ -377,6 +415,7 @@ class ResubmitView(APIView):
         req = services.resubmit(
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
+            add_files=_uploads(request), remove_ids=_list(request, "remove"),
         )
         return Response(request_dict(req, request.user))
 
@@ -924,34 +963,40 @@ class FileRequestThrottle(SimpleRateThrottle):
 
 
 class FileRequestView(APIView):
-    """POST multipart {workflow_id, title, note, file}: «طلب جديد»."""
+    """POST multipart {workflow_id, title, note, file | files[]+kinds[], mode?, titles[]?}: «طلب جديد».
+
+    Several files: mode "one" (default) — «طلب واحد بمرفقاته», each file
+    «sign»/«view»; mode "split" — «كل ملف طلب منفصل», one request per file
+    (titles[] per file) → {"requests": [...]}."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [FileRequestThrottle]
 
     def post(self, request):
+        files = _uploads(request)
         upload = request.FILES.get("file")
-        if upload is None:
+        if upload is not None:
+            files = [(upload.read(), upload.name or "", "sign"), *files]
+        if not files:
             raise ValidationError({"file": "أرفق ملف الطلب."})
-        if upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        def id_list(key):
-            # multipart: repeated fields or one comma-separated value
-            values = request.data.getlist(key) if hasattr(request.data, "getlist") else request.data.get(key) or []
-            return [v.strip() for item in values for v in str(item).split(",") if v.strip()]
-
-        req = services.file_request(
-            requester=request.user,
-            workflow_id=request.data.get("workflow_id"),
-            title=request.data.get("title") or "",
-            note=request.data.get("note") or "",
-            data=upload.read(),
-            filename=upload.name or "",
-            deliver_to=id_list("deliver_to"),
-            deliver_cc=id_list("deliver_cc"),
-            watchers=id_list("watchers"),
-            presigned_by=(request.data.get("presigned_by") or "").strip() or None,
-        )
+        if sum(len(d) for d, _, _ in files) > services.MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
+        common = {
+            "requester": request.user,
+            "workflow_id": request.data.get("workflow_id"),
+            "note": request.data.get("note") or "",
+            "deliver_to": _list(request, "deliver_to"),
+            "deliver_cc": _list(request, "deliver_cc"),
+            "watchers": _list(request, "watchers"),
+            "presigned_by": (request.data.get("presigned_by") or "").strip() or None,
+        }
+        if request.data.get("mode") == "split" and len(files) > 1:
+            titles = request.data.getlist("titles") if hasattr(request.data, "getlist") else request.data.get("titles") or []
+            base = request.data.get("title") or ""
+            titles = [(titles[i] if i < len(titles) else "") or base for i in range(len(files))]
+            reqs = services.file_requests_split(titles=titles, files=files, **common)
+            return Response({"requests": [request_dict(r, request.user) for r in reqs]}, status=status.HTTP_201_CREATED)
+        req = services.file_request(title=request.data.get("title") or "", files=files, **common)
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 
 
