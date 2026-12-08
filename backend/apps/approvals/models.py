@@ -48,6 +48,10 @@ class ApprovalWorkflow(models.Model):
     auditor = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # «من يقدّمه» (user decision 2026-12-08): role codes allowed to file it
+    # ("branch_manager", "regional_manager"); empty = every employee.
+    FILER_ROLES = ("branch_manager", "regional_manager")
+    filer_roles = models.JSONField(default=list, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="approval_workflows"
     )

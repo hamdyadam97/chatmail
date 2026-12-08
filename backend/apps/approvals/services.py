@@ -805,18 +805,31 @@ def _add_files(req, stored: list[tuple], start: int = 0) -> None:
         ApprovalRequestFile.objects.create(request=req, position=start + i, kind=kind, source_file=row, page_count=pages)
 
 
+def clean_filer_roles(values) -> list[str]:
+    from .models import ApprovalWorkflow as W
+
+    values = list(dict.fromkeys(str(v) for v in (values or [])))
+    if any(v not in W.FILER_ROLES for v in values):
+        raise ValidationError({"filer_roles": "من يقدّمه: مديرو الفروع أو المدير الإقليمي (أو الكل)."})
+    return values
+
+
 def request_types(user) -> list[ApprovalWorkflow]:
-    """Signed request types the user may file (global, or of their own unit)."""
+    """Signed request types the user may file: global or of their own unit,
+    and — when the type names who files it — only if they hold that role."""
+    from apps.authorization.services import active_assignments
     from apps.correspondence.services import resolve_sender_membership
 
     try:
         m = resolve_sender_membership(user, None)
     except Exception:
         return []
+    mine = {a.role.code for a in active_assignments(user)}
     return [
         w for w in ApprovalWorkflow.objects.filter(is_active=True, signable=True).prefetch_related("steps").order_by("name")
         if (w.institute_id in (None, m.institute_id)) and (w.branch_id in (None, m.branch_id))
         and (w.department_id in (None, m.department_id))
+        and (not w.filer_roles or mine & set(w.filer_roles))
     ]
 
 

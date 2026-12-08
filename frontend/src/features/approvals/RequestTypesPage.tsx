@@ -4,7 +4,7 @@ import { FileSignature, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
-import { approvalsApi, ROLE_OPTIONS, ROLE_SCOPE, SCOPE_OPTIONS, type SelectorScope, type WorkflowTemplate } from './api';
+import { approvalsApi, ROLE_OPTIONS, ROLE_SCOPE, SCOPE_OPTIONS, type FilerRole, type SelectorScope, type WorkflowTemplate } from './api';
 
 /** role = USER_PICK: موظف محدد بالاسم بدل الدور. */
 const USER_PICK = '__user';
@@ -91,6 +91,16 @@ function ObserversCard() {
 }
 
 /** أنواع الطلبات بتوقيع (صرف، إجازة…): يحدد المسؤول مرة واحدة من يوقّع كل نوع وبأي ترتيب. */
+/** «من يقدّمه»: الكل، أو أصحاب أدوار بعينها. */
+const FILER_OPTIONS: Array<{ key: string; roles: FilerRole[]; label: string }> = [
+  { key: 'all', roles: [], label: 'كل الموظفين' },
+  { key: 'bm', roles: ['branch_manager'], label: 'مديرو الفروع' },
+  { key: 'rm', roles: ['regional_manager'], label: 'المدير الإقليمي' },
+  { key: 'bm-rm', roles: ['branch_manager', 'regional_manager'], label: 'مديرو الفروع والإقليمي' },
+];
+const filerKey = (roles: FilerRole[] | undefined) =>
+  FILER_OPTIONS.find((o) => o.roles.length === (roles ?? []).length && o.roles.every((r) => (roles ?? []).includes(r)))?.key ?? 'all';
+
 export function RequestTypesPage() {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['approvals', 'signable-types'], queryFn: approvalsApi.signableTypes });
@@ -103,6 +113,7 @@ export function RequestTypesPage() {
   const [allowPresigned, setAllowPresigned] = useState(false);
   /** «بعد التنفيذ يدققه»: موظف واحد أو لا أحد (يحتاج منفّذًا). */
   const [auditor, setAuditor] = useState<string[]>([]);
+  const [filer, setFiler] = useState('all');
   /** النوع الجاري تعديله (null = نوع جديد). */
   const [editing, setEditing] = useState<WorkflowTemplate | null>(null);
   const reset = () => {
@@ -111,6 +122,7 @@ export function RequestTypesPage() {
     setExecutor([]);
     setAllowPresigned(false);
     setAuditor([]);
+    setFiler('all');
     setError(null);
     setEditing(null);
   };
@@ -121,6 +133,7 @@ export function RequestTypesPage() {
     setExecutor(t.executor ? [t.executor.id] : []);
     setAllowPresigned(!!t.allow_presigned);
     setAuditor(t.auditor ? [t.auditor.id] : []);
+    setFiler(filerKey(t.filer_roles));
     setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -140,6 +153,7 @@ export function RequestTypesPage() {
         executor_id: executor[0] ?? null,
         allow_presigned: allowPresigned && executor.length > 0,
         auditor_id: executor.length > 0 ? auditor[0] ?? null : null,
+        filer_roles: FILER_OPTIONS.find((o) => o.key === filer)?.roles ?? [],
       };
       return editing ? approvalsApi.updateType(editing.id, body) : approvalsApi.createType({ ...body, signable: true });
     },
@@ -170,6 +184,17 @@ export function RequestTypesPage() {
         <div className="md:w-1/2">
           <Label htmlFor="rt-name">اسم النوع</Label>
           <Input id="rt-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="طلب صرف" />
+        </div>
+        <div className="md:w-1/2">
+          <Label htmlFor="rt-filer">من يقدّمه</Label>
+          <select id="rt-filer" value={filer} onChange={(e) => setFiler(e.target.value)} className="h-10 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm">
+            {FILER_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-gray-500">يظهر النوع في «طلب جديد» لهؤلاء فقط.</p>
         </div>
         <div className="space-y-2">
           {steps.map((s, i) => (
@@ -310,6 +335,11 @@ export function RequestTypesPage() {
                 <span className="ms-2 text-xs text-gray-400">
                   ({t.steps.map((s) => (s.approver_selectors[0]?.scope ? scopeLabel(s.approver_selectors[0].scope) : 'بالاسم')).join('، ')})
                 </span>
+                {(t.filer_roles?.length ?? 0) > 0 && (
+                  <span className="ms-2 text-xs text-amber-700" data-testid="request-type-filer">
+                    · يقدّمه {FILER_OPTIONS.find((o) => o.key === filerKey(t.filer_roles))?.label}
+                  </span>
+                )}
                 {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
                 {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
                 {t.auditor && <span className="ms-2 text-xs text-sky-700">← يدققه {t.auditor.full_name}</span>}

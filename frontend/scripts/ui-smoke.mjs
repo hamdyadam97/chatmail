@@ -1297,6 +1297,24 @@ async function main() {
     if (!edited) console.log(`    لقطة: ${await shot(admin, 'type-edit')}`);
     check('أنواع الطلبات: «تعديل» الاسم والخطوات في النوع نفسه', editName === 'طلب إجازة' && scopeFixed && edited,
       `loaded=${editName} scope=${scopeFixed} saved=${edited}`);
+    // «من يقدّمه»: نوع لمديري الفروع لا يظهر للموظف في «طلب جديد».
+    await admin.page.fill('#rt-name', 'طلب للمديرين').catch(() => undefined);
+    await admin.page.selectOption('#rt-role-0', 'executive').catch(() => undefined);
+    await admin.page.selectOption('#rt-filer', 'bm').catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'حفظ النوع' }).click({ timeout: 10000 }).catch(() => undefined);
+    const filerSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب للمديرين") [data-testid="request-type-filer"]:has-text("مديرو الفروع")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const typeOptions = async (dev) => {
+      await dev.page.goto(`${UI}/approvals?new=1`);
+      await dev.page.locator('#req-type option:has-text("طلب صرف")').waitFor({ state: 'attached', timeout: 15000 }).catch(() => undefined);
+      return dev.page.locator('#req-type option').allInnerTexts().catch(() => []);
+    };
+    const empTypes = await typeOptions(ahmed);
+    const bmTypes = await typeOptions(manager);
+    check('أنواع الطلبات: «من يقدّمه» — نوع مديري الفروع يظهر للمدير لا للموظف',
+      filerSaved && empTypes.includes('طلب صرف') && !empTypes.includes('طلب للمديرين') && bmTypes.includes('طلب للمديرين'),
+      `saved=${filerSaved} emp=${empTypes.join('|')} bm=${bmTypes.join('|')}`);
+    await runPython('from apps.approvals.models import ApprovalWorkflow as W; W.objects.filter(name="طلب للمديرين").update(is_active=False)');
     // نوع قديم محفوظ بتوليفة معطوبة («مدير الفرع — مركزي»): التعديل والحفظ يصحّحها.
     await runPython(
       'from apps.accounts.models import User; from apps.approvals.models import ApprovalStep, ApprovalWorkflow; ' +

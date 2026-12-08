@@ -200,6 +200,8 @@ export interface Delegation {
   revoked_at: string | null;
 }
 
+export type FilerRole = 'branch_manager' | 'regional_manager';
+
 export interface WorkflowTemplate {
   id: string;
   name: string;
@@ -211,6 +213,8 @@ export interface WorkflowTemplate {
   allow_presigned?: boolean;
   /** «بعد التنفيذ يدققه». */
   auditor?: UserRef | null;
+  /** «من يقدّمه»: [] كل الموظفين. */
+  filer_roles?: FilerRole[];
   /** في «طلب جديد»: من يمكن ذكره موقّعًا (معتمدو النوع لي). */
   presigned_signers?: UserRef[];
   /** في «طلب جديد»: مسار الاعتماد لي بالأسماء، ومن يصله للعلم تلقائيًا. */
@@ -325,6 +329,7 @@ export const approvalsApi = {
     executor_id?: string | null;
     allow_presigned?: boolean;
     auditor_id?: string | null;
+    filer_roles?: FilerRole[];
   }) => apiFetch<WorkflowTemplate>('/approvals/workflows/', { method: 'POST', body }),
   /** «لم أوقّعه»: الموقّع المذكور لطلب رُفع موقّعًا مسبقًا. */
   dispute: (id: string, note: string) =>
@@ -344,6 +349,7 @@ export const approvalsApi = {
       executor_id?: string | null;
       allow_presigned?: boolean;
       auditor_id?: string | null;
+      filer_roles?: FilerRole[];
     },
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
   /** الأنواع التي يستطيع المستخدم تقديمها من «طلب جديد». */

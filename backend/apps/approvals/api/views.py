@@ -725,6 +725,8 @@ class WorkflowSerializer(serializers.Serializer):
     allow_presigned = serializers.BooleanField(default=False)
     # «بعد التنفيذ يدققه»: one employee, or none (needs an executor).
     auditor_id = serializers.UUIDField(required=False, allow_null=True)
+    # «من يقدّمه»: [] every employee, or role codes.
+    filer_roles = serializers.ListField(child=serializers.CharField(), required=False, max_length=4)
 
 
 def _active_executor(executor_id, field="executor_id"):
@@ -767,6 +769,7 @@ def _workflow_dict(w) -> dict:
         "executor": _user_ref(w.executor) if w.executor_id else None,
         "allow_presigned": w.allow_presigned,
         "auditor": _user_ref(w.auditor) if w.auditor_id else None,
+        "filer_roles": w.filer_roles or [],
         "steps": [
             {"step_order": s.step_order, "type": s.step_type, "approver_selectors": [_named(sel) for sel in s.approver_selectors]}
             for s in w.steps.order_by("step_order")
@@ -811,6 +814,7 @@ class WorkflowListCreateView(APIView):
                 signable=data["signable"],
                 executor=executor,
                 allow_presigned=data["allow_presigned"] and data["signable"],
+                filer_roles=services.clean_filer_roles(data.get("filer_roles")),
                 created_by=request.user,
             )
             for i, step in enumerate(data["steps"], start=1):
@@ -830,6 +834,7 @@ class WorkflowEditSerializer(serializers.Serializer):
     executor_id = serializers.UUIDField(required=False, allow_null=True)
     allow_presigned = serializers.BooleanField(required=False)
     auditor_id = serializers.UUIDField(required=False, allow_null=True)
+    filer_roles = serializers.ListField(child=serializers.CharField(), required=False, max_length=4)
 
 
 class WorkflowDetailView(APIView):
@@ -845,7 +850,7 @@ class WorkflowDetailView(APIView):
         w = ApprovalWorkflow.objects.filter(id=workflow_id).first()
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
-        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id")):
+        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id", "filer_roles")):
             if not w.is_active:
                 raise ValidationError({"detail": "النوع موقوف."})
             edit = WorkflowEditSerializer(data=request.data)
@@ -860,6 +865,9 @@ class WorkflowDetailView(APIView):
                 if "allow_presigned" in data:
                     w.allow_presigned = data["allow_presigned"] and w.signable
                     w.save(update_fields=["allow_presigned"])
+                if "filer_roles" in data:
+                    w.filer_roles = services.clean_filer_roles(data["filer_roles"])
+                    w.save(update_fields=["filer_roles"])
                 if "auditor_id" in data or "executor_id" in data:
                     auditor = (_active_executor(data["auditor_id"], "auditor_id") if "auditor_id" in data
                                else w.auditor)
@@ -882,7 +890,7 @@ class WorkflowDetailView(APIView):
                 w.save(update_fields=["name", "version"])
             log(actor=request.user, action="approval_workflow_updated", target_type="approval_workflow", target_id=w.id,
                 metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned,
-                          "auditor": w.auditor_id is not None})
+                          "auditor": w.auditor_id is not None, "filer_roles": len(w.filer_roles or [])})
         if request.data.get("is_active") is False and w.is_active:
             w.is_active = False
             w.save(update_fields=["is_active"])
