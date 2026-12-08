@@ -1302,7 +1302,7 @@ async function main() {
     await admin.page.selectOption('#rt-role-0', 'executive').catch(() => undefined);
     await admin.page.selectOption('#rt-filer', 'bm').catch(() => undefined);
     await admin.page.getByRole('button', { name: 'حفظ النوع' }).click({ timeout: 10000 }).catch(() => undefined);
-    const filerSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب للمديرين") [data-testid="request-type-filer"]:has-text("مديرو الفروع")')
+    const filerSaved = await admin.page.locator('[data-testid="request-type-group-bm"] [data-testid="request-type-row"]:has-text("طلب للمديرين")')
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     const typeOptions = async (dev) => {
       await dev.page.goto(`${UI}/approvals?new=1`);
@@ -1314,7 +1314,18 @@ async function main() {
     check('أنواع الطلبات: «من يقدّمه» — نوع مديري الفروع يظهر للمدير لا للموظف',
       filerSaved && empTypes.includes('طلب صرف') && !empTypes.includes('طلب للمديرين') && bmTypes.includes('طلب للمديرين'),
       `saved=${filerSaved} emp=${empTypes.join('|')} bm=${bmTypes.join('|')}`);
-    await runPython('from apps.approvals.models import ApprovalWorkflow as W; W.objects.filter(name="طلب للمديرين").update(is_active=False)');
+    // «إخفاء»: يختفي من «طلب جديد» ويبقى في «أنواع الطلبات» باهتًا بزر «إظهار»؛ والبحث بالاسم.
+    await admin.page.goto(`${UI}/request-types`);
+    const mgrRow = admin.page.locator('[data-testid="request-type-row"]:has-text("طلب للمديرين")');
+    await mgrRow.getByTestId('request-type-visibility').click({ timeout: 15000 }).catch(() => undefined);
+    const hiddenBadge = await mgrRow.getByTestId('request-type-hidden').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const showLabel = ((await mgrRow.getByTestId('request-type-visibility').innerText({ timeout: 5000 }).catch(() => '')) || '').includes('إظهار');
+    await admin.page.fill('[data-testid="request-type-search"]', 'للمديرين').catch(() => undefined);
+    const searchRows = await admin.page.getByTestId('request-type-row').count().catch(() => 0);
+    const bmAfterHide = await typeOptions(manager);
+    check('أنواع الطلبات: «إخفاء» — يختفي من «طلب جديد» ويبقى «مخفي» بزر «إظهار»، والبحث بالاسم',
+      hiddenBadge && showLabel && searchRows === 1 && !bmAfterHide.includes('طلب للمديرين') && bmAfterHide.includes('طلب صرف'),
+      `badge=${hiddenBadge} show=${showLabel} search=${searchRows} bm=${bmAfterHide.join('|')}`);
     // نوع قديم محفوظ بتوليفة معطوبة («مدير الفرع — مركزي»): التعديل والحفظ يصحّحها.
     await runPython(
       'from apps.accounts.models import User; from apps.approvals.models import ApprovalStep, ApprovalWorkflow; ' +

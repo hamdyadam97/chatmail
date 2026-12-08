@@ -207,6 +207,8 @@ export interface WorkflowTemplate {
   name: string;
   version: number;
   signable?: boolean;
+  /** false = «مخفي» (أنواع الطلبات فقط). */
+  is_active?: boolean;
   /** «بعد الاعتماد يُنفّذه». */
   executor?: UserRef | null;
   /** «يقبل طلبات موقّعة مسبقًا»: تذهب للمنفّذ مباشرة. */
@@ -321,7 +323,7 @@ export const approvalsApi = {
     apiFetch<Delegation>(`/approvals/delegations/${id}/revoke/`, { method: 'POST' }),
   workflows: () => apiFetch<WorkflowTemplate[]>('/approvals/workflows/'),
   /** أنواع الطلبات بتوقيع (للمسؤول): إنشاء وإيقاف. */
-  signableTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/workflows/?signable=1'),
+  signableTypes: () => apiFetch<WorkflowTemplate[]>('/approvals/workflows/?signable=1&all=1'),
   createType: (body: {
     name: string;
     signable: true;
@@ -339,7 +341,9 @@ export const approvalsApi = {
   comment: (id: string, text: string, replyTo?: string | null) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo ?? null } }),
   remind: (id: string) => apiFetch<ApprovalRequest & { reminded: number }>(`/approvals/${id}/remind/`, { method: 'POST' }),
-  retireType: (id: string) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body: { is_active: false } }),
+  /** «إخفاء» / «إظهار»: المخفي لا يظهر في «طلب جديد»، وطلباته القائمة تكمل. */
+  setTypeVisible: (id: string, visible: boolean) =>
+    apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body: { is_active: visible } }),
   /** تعديل الاسم والخطوات: الطلبات المقدّمة تبقى بخطواتها، والجديدة تأخذ المعدَّلة. */
   updateType: (
     id: string,

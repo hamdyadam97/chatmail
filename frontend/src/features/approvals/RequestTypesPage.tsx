@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileSignature, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, FileSignature, Pencil, Plus, Trash2 } from 'lucide-react';
+import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
@@ -163,7 +164,12 @@ export function RequestTypesPage() {
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
   });
-  const retire = useMutation({ mutationFn: approvalsApi.retireType, onSuccess: refresh });
+  const visibility = useMutation({
+    mutationFn: ({ id, visible }: { id: string; visible: boolean }) => approvalsApi.setTypeVisible(id, visible),
+    onSuccess: refresh,
+  });
+  const [search, setSearch] = useState('');
+  const q = search.trim();
   const setStep = (i: number, patch: Partial<DraftStep>) => setSteps((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
 
   return (
@@ -326,44 +332,76 @@ export function RequestTypesPage() {
       ) : !data?.length ? (
         <EmptyState icon={FileSignature} title="لا أنواع بعد" description="أضف نوعًا مثل «طلب صرف» أو «طلب إجازة»." />
       ) : (
-        <Card className="divide-y divide-gray-100">
-          {data.map((t) => (
-            <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm" data-testid="request-type-row">
-              <span>
-                <span className="font-medium text-gray-900">{t.name}</span>
-                <span className="ms-2 text-gray-500">{describe(t)}</span>
-                <span className="ms-2 text-xs text-gray-400">
-                  ({t.steps.map((s) => (s.approver_selectors[0]?.scope ? scopeLabel(s.approver_selectors[0].scope) : 'بالاسم')).join('، ')})
-                </span>
-                {(t.filer_roles?.length ?? 0) > 0 && (
-                  <span className="ms-2 text-xs text-amber-700" data-testid="request-type-filer">
-                    · يقدّمه {FILER_OPTIONS.find((o) => o.key === filerKey(t.filer_roles))?.label}
-                  </span>
-                )}
-                {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
-                {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
-                {t.auditor && <span className="ms-2 text-xs text-sky-700">← يدققه {t.auditor.full_name}</span>}
-              </span>
-              <span className="flex gap-1">
-                <Button size="sm" variant="ghost" onClick={() => startEdit(t)} data-testid="request-type-edit">
-                  <Pencil className="h-4 w-4" />
-                  تعديل
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  loading={retire.isPending && retire.variables === t.id}
-                  onClick={() => {
-                    if (editing?.id === t.id) reset();
-                    retire.mutate(t.id);
-                  }}
-                >
-                  إيقاف
-                </Button>
-              </span>
-            </div>
-          ))}
-        </Card>
+        <div className="space-y-3">
+          <div className="md:w-1/2">
+            <Input
+              aria-label="بحث في الأنواع"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="بحث باسم النوع…"
+              data-testid="request-type-search"
+            />
+          </div>
+          {FILER_OPTIONS.map((group) => {
+            const rows = data.filter((t) => filerKey(t.filer_roles) === group.key && (!q || t.name.includes(q)));
+            if (!rows.length) return null;
+            const hiddenCount = rows.filter((t) => t.is_active === false).length;
+            return (
+              <Card key={group.key} className="overflow-hidden" data-testid={`request-type-group-${group.key}`}>
+                <div className="border-b border-gray-100 bg-gray-50 px-4 py-2 text-sm font-semibold text-gray-800">
+                  يقدّمها: {group.label} ({rows.length}){hiddenCount ? ` — مخفي ${hiddenCount}` : ''}
+                </div>
+                <div className="divide-y divide-gray-100">
+                  {rows.map((t) => {
+                    const hidden = t.is_active === false;
+                    return (
+                      <div
+                        key={t.id}
+                        className={cn('flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm', hidden && 'bg-gray-50/70')}
+                        data-testid="request-type-row"
+                      >
+                        <span className={cn(hidden && 'opacity-60')}>
+                          <span className="font-medium text-gray-900">{t.name}</span>
+                          {hidden && (
+                            <span className="ms-2 rounded bg-gray-200 px-1.5 py-0.5 text-xs text-gray-700" data-testid="request-type-hidden">
+                              مخفي
+                            </span>
+                          )}
+                          <span className="ms-2 text-gray-500">{describe(t)}</span>
+                          <span className="ms-2 text-xs text-gray-400">
+                            ({t.steps.map((s) => (s.approver_selectors[0]?.scope ? scopeLabel(s.approver_selectors[0].scope) : 'بالاسم')).join('، ')})
+                          </span>
+                          {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
+                          {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
+                          {t.auditor && <span className="ms-2 text-xs text-sky-700">← يدققه {t.auditor.full_name}</span>}
+                        </span>
+                        <span className="flex gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => startEdit(t)} data-testid="request-type-edit">
+                            <Pencil className="h-4 w-4" />
+                            تعديل
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={hidden ? 'outline' : 'ghost'}
+                            loading={visibility.isPending && visibility.variables?.id === t.id}
+                            onClick={() => visibility.mutate({ id: t.id, visible: hidden })}
+                            data-testid="request-type-visibility"
+                          >
+                            {hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                            {hidden ? 'إظهار' : 'إخفاء'}
+                          </Button>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            );
+          })}
+          <p className="text-xs text-gray-500">
+            المخفي لا يظهر في «طلب جديد» لأحد، والطلبات المقدّمة منه تكمل عادي. «إظهار» يعيده بمساره وإعداداته.
+          </p>
+        </div>
       )}
     </div>
   );

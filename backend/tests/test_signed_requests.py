@@ -341,10 +341,22 @@ def test_reject_needs_no_signature_and_types_are_admin_defined(api_client, org):
     bad = api_client.post(f"{API}workflows/", {"name": "x", "signable": True, "steps": [
         {"type": "any", "approver_selectors": [{"role": "executive", "scope": "central"}]}]}, format="json", **h["sr_emp"])
     assert bad.status_code == 403
-    # retired types disappear from «طلب جديد»
-    assert api_client.patch(f"{API}workflows/{org['wf']['id']}/", {"is_active": False}, format="json",
-                            **h["sr_admin"]).status_code == 200
+    # «إخفاء»: the type leaves «طلب جديد» (and cannot be filed by id), stays in «أنواع الطلبات»
+    url = f"{API}workflows/{org['wf']['id']}/"
+    assert api_client.patch(url, {"is_active": False}, format="json", **h["sr_emp"]).status_code == 403
+    hidden = api_client.patch(url, {"is_active": False}, format="json", **h["sr_admin"])
+    assert hidden.status_code == 200 and hidden.json()["is_active"] is False
     assert api_client.get(f"{API}request-types/", **h["sr_emp"]).json() == []
+    assert _file(api_client, org).status_code == 400
+    assert org["wf"]["id"] not in [w["id"] for w in api_client.get(f"{API}workflows/?signable=1", **h["sr_admin"]).json()]
+    listed = {w["id"]: w for w in api_client.get(f"{API}workflows/?signable=1&all=1", **h["sr_admin"]).json()}
+    assert listed[org["wf"]["id"]]["is_active"] is False
+    # edited while hidden, then «إظهار»: back in «طلب جديد» as it was (with the edit)
+    assert api_client.patch(url, {"name": "طلب صرف عاجل"}, format="json", **h["sr_admin"]).status_code == 200
+    shown = api_client.patch(url, {"is_active": True}, format="json", **h["sr_admin"])
+    assert shown.status_code == 200 and shown.json()["is_active"] is True
+    assert [t["name"] for t in api_client.get(f"{API}request-types/", **h["sr_emp"]).json()] == ["طلب صرف عاجل"]
+    assert AuditLog.objects.filter(action__in=["approval_workflow_hidden", "approval_workflow_shown"]).count() == 2
 
 
 def test_approver_places_the_signature_where_they_choose(api_client, org):

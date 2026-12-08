@@ -766,6 +766,8 @@ def _workflow_dict(w) -> dict:
         "branch_id": str(w.branch_id) if w.branch_id else None,
         "department_id": str(w.department_id) if w.department_id else None,
         "signable": w.signable,
+        # False = «مخفي»: out of «طلب جديد»; its requests carry on; «إظهار» brings it back.
+        "is_active": w.is_active,
         "executor": _user_ref(w.executor) if w.executor_id else None,
         "allow_presigned": w.allow_presigned,
         "auditor": _user_ref(w.auditor) if w.auditor_id else None,
@@ -781,7 +783,9 @@ class WorkflowListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = ApprovalWorkflow.objects.filter(is_active=True).prefetch_related("steps").order_by("name")
+        qs = ApprovalWorkflow.objects.prefetch_related("steps").order_by("name")
+        if request.query_params.get("all") != "1":  # «أنواع الطلبات» lists the hidden ones too
+            qs = qs.filter(is_active=True)
         if request.query_params.get("signable") in ("0", "1"):
             qs = qs.filter(signable=request.query_params["signable"] == "1")
         return Response([_workflow_dict(w) for w in qs])
@@ -839,8 +843,10 @@ class WorkflowEditSerializer(serializers.Serializer):
 
 class WorkflowDetailView(APIView):
     """PATCH (approvals.define in its unit):
-      {is_active: false} — retire a workflow / request type;
-      {name?, steps?}   — edit it. Requests already filed keep the steps they
+      {is_active: false|true} — «إخفاء» / «إظهار» a request type (user decision
+                          2026-12-08): hidden, nobody files it; requests already
+                          filed carry on; shown again, it is back as it was;
+      {name?, steps?}   — edit it (hidden or not). Requests already filed keep the steps they
                           were filed with (each request snapshots its steps);
                           new requests use the edited ones."""
 
@@ -851,8 +857,6 @@ class WorkflowDetailView(APIView):
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
         if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id", "filer_roles")):
-            if not w.is_active:
-                raise ValidationError({"detail": "النوع موقوف."})
             edit = WorkflowEditSerializer(data=request.data)
             edit.is_valid(raise_exception=True)
             data = edit.validated_data
@@ -891,10 +895,12 @@ class WorkflowDetailView(APIView):
             log(actor=request.user, action="approval_workflow_updated", target_type="approval_workflow", target_id=w.id,
                 metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned,
                           "auditor": w.auditor_id is not None, "filer_roles": len(w.filer_roles or [])})
-        if request.data.get("is_active") is False and w.is_active:
-            w.is_active = False
+        visible = request.data.get("is_active")
+        if isinstance(visible, bool) and visible != w.is_active:
+            w.is_active = visible
             w.save(update_fields=["is_active"])
-            log(actor=request.user, action="approval_workflow_retired", target_type="approval_workflow", target_id=w.id)
+            log(actor=request.user, action="approval_workflow_shown" if visible else "approval_workflow_hidden",
+                target_type="approval_workflow", target_id=w.id)
         return Response(_workflow_dict(w))
 
 
