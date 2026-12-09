@@ -695,6 +695,44 @@ async function main() {
       check('ahmed: الرد والأصل معروضان معًا في المحادثة', text.includes('تم الاستلام.') && text.includes(body.slice(0, 20)));
     }
 
+    // لوحات البريد (مثل Outlook): تصغير المجلدات، سحب الفاصل، و«توسيع» — وتُحفظ بعد إعادة التحميل.
+    {
+      const pg = ahmed.page;
+      const folders = pg.getByTestId('mail-folders');
+      const list = pg.getByTestId('mail-list');
+      const wide0 = (await folders.boundingBox().catch(() => null))?.width ?? 0;
+      await pg.getByTestId('mail-folders-toggle').click({ timeout: 10000 }).catch(() => undefined);
+      await pg.locator('[data-testid="mail-folders"][data-collapsed="1"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+      const narrow = (await folders.boundingBox().catch(() => null))?.width ?? 0;
+      const list0 = (await list.boundingBox().catch(() => null))?.width ?? 0;
+      const sp = await pg.getByTestId('mail-splitter').boundingBox().catch(() => null);
+      if (sp) {
+        // RTL: القائمة يمين الفاصل، فالسحب يسارًا يوسّعها.
+        await pg.mouse.move(sp.x + sp.width / 2, sp.y + 200);
+        await pg.mouse.down();
+        await pg.mouse.move(sp.x + sp.width / 2 - 150, sp.y + 200, { steps: 8 });
+        await pg.mouse.up();
+      }
+      const list1 = (await list.boundingBox().catch(() => null))?.width ?? 0;
+      await pg.reload();
+      await list.waitFor({ timeout: 20000 }).catch(() => undefined);
+      const keptCollapsed = (await folders.getAttribute('data-collapsed').catch(() => null)) === '1';
+      const list2 = (await list.boundingBox().catch(() => null))?.width ?? 0;
+      await pg.getByTestId('mail-focus').click({ timeout: 15000 }).catch(() => undefined);
+      const focusHides = await list.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true).catch(() => false)
+        && !(await folders.isVisible().catch(() => true));
+      await pg.getByTestId('mail-focus').click({ timeout: 5000 }).catch(() => undefined);
+      const focusBack = await list.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
+      // يرجع كما كان لباقي الاختبار.
+      await pg.getByTestId('mail-folders-toggle').click({ timeout: 5000 }).catch(() => undefined);
+      await pg.getByTestId('mail-splitter').dblclick({ timeout: 5000 }).catch(() => undefined);
+      const list3 = (await list.boundingBox().catch(() => null))?.width ?? 0;
+      check('البريد: تصغير المجلدات وسحب الفاصل يُحفظان، و«توسيع» يخفي القائمة والمجلدات ويرجعهما',
+        wide0 > 200 && narrow < 80 && list1 > list0 + 100 && keptCollapsed && Math.abs(list2 - list1) < 3 && focusHides && focusBack
+          && Math.abs(list3 - 380) < 3,
+        `folders=${Math.round(wide0)}→${Math.round(narrow)} list=${Math.round(list0)}→${Math.round(list1)}→${Math.round(list2)}→${Math.round(list3)} kept=${keptCollapsed} focus=${focusHides}/${focusBack}`);
+    }
+
     section('5) الشات: إرسال، استلام، وبقاء بعد إعادة التحميل');
     await ahmed.page.goto(`${UI}/chat`);
     const newChat = ahmed.page.locator('button[aria-label="رسالة مباشرة جديدة"]');

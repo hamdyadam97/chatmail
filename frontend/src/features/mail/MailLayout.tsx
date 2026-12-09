@@ -22,6 +22,8 @@ import {
   Inbox,
   Lock,
   Mail,
+  PanelRightClose,
+  PanelRightOpen,
   PenSquare,
   Globe,
   Reply,
@@ -36,6 +38,7 @@ import { correspondenceApi, FOLDER_LABELS, type CorrespondenceSummary, type Fold
 import { ComposeForm } from '../correspondence/ComposePage';
 import { ExternalMail, useMailbox } from '../external/ExternalMail';
 import { Details } from '../correspondence/DetailsPage';
+import { MailPanesProvider, PaneSplitter, useListWidthRef, useMailPanes } from './panes';
 
 const FOLDERS: Array<{ key: Folder; slug: string; icon: typeof Inbox }> = [
   { key: 'inbox', slug: 'inbox', icon: Inbox },
@@ -74,9 +77,10 @@ function FolderSelect({ value }: { value: string }) {
 // لوحة المجلدات
 // ---------------------------------------------------------------------------
 
-function FolderPane({ folder }: { folder: Folder | 'external' }) {
+function FolderPane({ folder, hidden = false }: { folder: Folder | 'external'; hidden?: boolean }) {
   const { data: mailbox } = useMailbox();
   const navigate = useNavigate();
+  const { foldersCollapsed: mini, toggleFolders } = useMailPanes();
   const { data: counts } = useQuery({
     queryKey: ['correspondence-counts'],
     queryFn: correspondenceApi.counts,
@@ -86,56 +90,99 @@ function FolderPane({ folder }: { folder: Folder | 'external' }) {
     inbox: counts?.inbox_unread,
     pending_replies: counts?.pending_replies,
   };
+  // مصغّرة (شريط أيقونات): الاسم في التلميح، والعدد شارة صغيرة على الأيقونة.
+  const count = (n: number | undefined, strong: boolean) =>
+    n ? (
+      mini ? (
+        <span
+          className={cn(
+            'absolute -top-1 end-0.5 min-w-[1.1rem] rounded-full px-1 text-center text-[10px] font-bold leading-4 text-white',
+            strong ? 'bg-primary-600' : 'bg-gray-400',
+          )}
+        >
+          {n > 99 ? '99+' : n}
+        </span>
+      ) : (
+        <span className={cn('text-xs font-semibold', strong ? 'text-primary-700' : 'text-gray-500')}>{n}</span>
+      )
+    ) : null;
+  const item = (active: boolean) =>
+    cn(
+      'relative flex items-center rounded-md text-sm',
+      mini ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-1.5',
+      active ? 'bg-primary-100 font-semibold text-primary-900' : 'text-gray-700 hover:bg-gray-200/60',
+    );
   return (
-    <aside className="hidden w-56 shrink-0 flex-col border-e border-gray-200 bg-gray-50 md:flex">
-      <div className="p-3">
+    <aside
+      className={cn(
+        'hidden shrink-0 flex-col border-e border-gray-200 bg-gray-50',
+        hidden ? 'md:hidden' : 'md:flex',
+        mini ? 'w-14' : 'w-56',
+      )}
+      data-testid="mail-folders"
+      data-collapsed={mini ? '1' : '0'}
+    >
+      <div className={cn('flex gap-1.5 p-3', mini ? 'flex-col items-center px-2' : 'items-center')}>
         <button
           type="button"
           // كما في Outlook: الرسالة الجديدة تُفتح في لوحة القراءة والمجلد والقائمة باقيان.
           onClick={() => navigate(`/mail/${folder === 'external' ? 'inbox' : folderToSlug(folder)}/compose`)}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700"
+          title="رسالة جديدة"
+          aria-label={mini ? 'رسالة جديدة' : undefined}
+          className={cn(
+            'flex items-center justify-center gap-2 rounded-md bg-primary-600 text-sm font-medium text-white shadow-sm hover:bg-primary-700',
+            mini ? 'h-9 w-9' : 'flex-1 px-3 py-2',
+          )}
         >
           <PenSquare className="h-4 w-4" />
-          رسالة جديدة
+          {!mini && 'رسالة جديدة'}
+        </button>
+        <button
+          type="button"
+          onClick={toggleFolders}
+          title={mini ? 'إظهار أسماء المجلدات' : 'تصغير قائمة المجلدات'}
+          aria-label={mini ? 'إظهار أسماء المجلدات' : 'تصغير قائمة المجلدات'}
+          aria-expanded={!mini}
+          className={cn('rounded-md p-2 text-gray-500 hover:bg-gray-200/70', mini && 'order-first')}
+          data-testid="mail-folders-toggle"
+        >
+          {mini ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
         </button>
       </div>
-      <nav className="flex-1 space-y-0.5 px-2" aria-label="المجلدات">
+      <nav className={cn('flex-1 space-y-0.5', mini ? 'px-1.5' : 'px-2')} aria-label="المجلدات">
         {FOLDERS.map(({ key, slug, icon: Icon }) => {
           const active = key === folder;
-          const n = badge[key];
           return (
-            <Link
-              key={key}
-              to={`/mail/${slug}`}
-              className={cn(
-                'flex items-center gap-3 rounded-md px-3 py-1.5 text-sm',
-                active ? 'bg-primary-100 font-semibold text-primary-900' : 'text-gray-700 hover:bg-gray-200/60',
-              )}
-            >
-              <Icon className={cn('h-4 w-4', active ? 'text-primary-700' : 'text-gray-500')} />
-              <span className="flex-1">{FOLDER_LABELS[key]}</span>
-              {n ? <span className={cn('text-xs font-semibold', key === 'inbox' ? 'text-primary-700' : 'text-gray-500')}>{n}</span> : null}
+            <Link key={key} to={`/mail/${slug}`} className={item(active)} title={mini ? FOLDER_LABELS[key] : undefined} aria-label={mini ? FOLDER_LABELS[key] : undefined}>
+              <Icon className={cn(mini ? 'h-5 w-5' : 'h-4 w-4', active ? 'text-primary-700' : 'text-gray-500')} />
+              {!mini && <span className="flex-1">{FOLDER_LABELS[key]}</span>}
+              {count(badge[key], key === 'inbox')}
             </Link>
           );
         })}
         {mailbox?.receiving_configured && (
           <Link
             to="/mail/external"
-            className={cn(
-              'mt-3 flex items-center gap-3 rounded-md border-t border-gray-200 px-3 pb-1.5 pt-3 text-sm',
-              folder === 'external' ? 'bg-primary-100 font-semibold text-primary-900' : 'text-gray-700 hover:bg-gray-200/60',
-            )}
+            title={mini ? 'البريد الخارجي' : undefined}
+            aria-label={mini ? 'البريد الخارجي' : undefined}
+            className={cn(item(folder === 'external'), 'mt-3 border-t border-gray-200', mini ? 'pt-3' : 'pb-1.5 pt-3')}
           >
-            <Globe className={cn('h-4 w-4', folder === 'external' ? 'text-primary-700' : 'text-gray-500')} />
-            <span className="flex-1">البريد الخارجي</span>
-            {mailbox.unread ? <span className="text-xs font-semibold text-primary-700">{mailbox.unread}</span> : null}
+            <Globe className={cn(mini ? 'h-5 w-5' : 'h-4 w-4', folder === 'external' ? 'text-primary-700' : 'text-gray-500')} />
+            {!mini && <span className="flex-1">البريد الخارجي</span>}
+            {count(mailbox.unread, true)}
           </Link>
         )}
       </nav>
-      <p className="flex items-start gap-1.5 p-3 text-[11px] leading-5 text-gray-500">
-        <Lock className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
-        الرسائل محفوظة مشفّرة على الخادم ولا تُعرض إلا لأطرافها.
-      </p>
+      {mini ? (
+        <span className="flex justify-center p-3" title="الرسائل محفوظة مشفّرة على الخادم ولا تُعرض إلا لأطرافها.">
+          <Lock className="h-3.5 w-3.5 text-emerald-600" />
+        </span>
+      ) : (
+        <p className="flex items-start gap-1.5 p-3 text-[11px] leading-5 text-gray-500">
+          <Lock className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+          الرسائل محفوظة مشفّرة على الخادم ولا تُعرض إلا لأطرافها.
+        </p>
+      )}
     </aside>
   );
 }
@@ -250,8 +297,19 @@ function MessageRow({
   );
 }
 
-function MessageList({ folder, selectedId, mobileHidden }: { folder: Folder; selectedId?: string; mobileHidden: boolean }) {
+function MessageList({
+  folder,
+  selectedId,
+  mobileHidden,
+  hidden = false,
+}: {
+  folder: Folder;
+  selectedId?: string;
+  mobileHidden: boolean;
+  hidden?: boolean;
+}) {
   const navigate = useNavigate();
+  const widthRef = useListWidthRef();
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
@@ -269,10 +327,13 @@ function MessageList({ folder, selectedId, mobileHidden }: { folder: Folder; sel
 
   return (
     <section
+      ref={widthRef}
       className={cn(
-        'w-full shrink-0 flex-col border-e border-gray-200 bg-white md:flex md:w-[380px]',
+        'w-full shrink-0 flex-col bg-white md:w-[var(--mail-list-w,380px)]',
         mobileHidden ? 'hidden' : 'flex',
+        hidden ? 'md:hidden' : 'md:flex',
       )}
+      data-testid="mail-list"
     >
       <div className="space-y-2 border-b border-gray-200 p-3">
         <div className="flex items-center justify-between">
@@ -385,25 +446,53 @@ export function MailLayout({ mode }: { mode?: 'compose' | 'legacy' }) {
   const navigate = useNavigate();
   const folder = mode === 'legacy' ? 'inbox' : slugToFolder(params.folder);
   const composeKey = useMemo(() => location.search, [location.search]);
-  const selectedId = params.id;
   const composing = mode === 'compose';
 
-  if (params.folder === 'external') {
+  return (
+    <MailPanesProvider>
+      <MailPanes folder={params.folder === 'external' ? 'external' : folder} id={params.id} composing={composing} composeKey={composeKey}
+        onCancelCompose={() => navigate(`/mail/${folderToSlug(folder)}`)} />
+    </MailPanesProvider>
+  );
+}
+
+function MailPanes({
+  folder,
+  id: selectedId,
+  composing,
+  composeKey,
+  onCancelCompose,
+}: {
+  folder: Folder | 'external';
+  id?: string;
+  composing: boolean;
+  composeKey: string;
+  onCancelCompose: () => void;
+}) {
+  const { focus, setFocus } = useMailPanes();
+  // «توسيع» للرسالة المفتوحة فقط؛ بلا رسالة يعود التقسيم العادي.
+  const focused = focus && Boolean(selectedId || composing);
+  useEffect(() => {
+    if (!selectedId && !composing) setFocus(false);
+  }, [selectedId, composing, setFocus]);
+
+  if (folder === 'external') {
     return (
       <div className="flex h-full">
-        <FolderPane folder="external" />
-        <ExternalMail id={params.id} composing={composing} folderSelect={<FolderSelect value="external" />} />
+        <FolderPane folder="external" hidden={focused} />
+        <ExternalMail id={selectedId} composing={composing} folderSelect={<FolderSelect value="external" />} focused={focused} />
       </div>
     );
   }
 
   return (
     <div className="flex h-full">
-      <FolderPane folder={folder} />
-      <MessageList folder={folder} selectedId={selectedId} mobileHidden={Boolean(selectedId) || composing} />
+      <FolderPane folder={folder} hidden={focused} />
+      <MessageList folder={folder} selectedId={selectedId} mobileHidden={Boolean(selectedId) || composing} hidden={focused} />
+      {!focused && <PaneSplitter />}
       <section className={cn('min-w-0 flex-1 overflow-y-auto bg-gray-50', !selectedId && !composing && 'hidden md:block')}>
         {composing ? (
-          <ComposeForm key={composeKey} embedded onCancel={() => navigate(`/mail/${folderToSlug(folder)}`)} />
+          <ComposeForm key={composeKey} embedded onCancel={onCancelCompose} />
         ) : selectedId ? (
           <Details key={selectedId} id={selectedId} embedded />
         ) : (

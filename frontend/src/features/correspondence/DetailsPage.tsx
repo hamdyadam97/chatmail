@@ -49,6 +49,7 @@ import {
 } from './components';
 import { downloadAttachment, formatBytes } from './content';
 import { replyToCorrespondence } from './service';
+import { FocusToggle } from '../mail/panes';
 
 const EVENT_LABELS: Record<string, string> = {
   created: 'أُنشئت',
@@ -504,6 +505,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
             <ArrowRight className="h-5 w-5" />
           </button>
         )}
+        {embedded && <FocusToggle className="order-last ms-auto items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100" />}
         {canReply && (
           <button
             type="button"

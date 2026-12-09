@@ -29,6 +29,7 @@ import { toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { formatDate, useExternalContacts } from '../correspondence/components';
 import { AttachmentRow } from '../correspondence/DetailsPage';
+import { FocusToggle, PaneSplitter, useListWidthRef } from '../mail/panes';
 import { correspondenceApi, type AttachmentMeta } from '../correspondence/api';
 import { downloadAttachment, formatBytes } from '../correspondence/content';
 import {
@@ -63,13 +64,16 @@ function ExternalList({
   selectedId,
   mobileHidden,
   folderSelect,
+  hidden = false,
 }: {
   mailbox: MailboxInfo;
   selectedId?: string;
   mobileHidden: boolean;
   folderSelect: React.ReactNode;
+  hidden?: boolean;
 }) {
   const navigate = useNavigate();
+  const widthRef = useListWidthRef();
   const [box, setBox] = useState<'all' | 'in' | 'out'>('all');
   const [page, setPage] = useState(1);
   const { data, isLoading } = useQuery({
@@ -81,7 +85,11 @@ function ExternalList({
   const items = data?.results ?? NO_ITEMS;
 
   return (
-    <section className={cn('w-full shrink-0 flex-col border-e border-gray-200 bg-white md:flex md:w-[380px]', mobileHidden ? 'hidden' : 'flex')}>
+    <section
+      ref={widthRef}
+      className={cn('w-full shrink-0 flex-col bg-white md:w-[var(--mail-list-w,380px)]', mobileHidden ? 'hidden' : 'flex', hidden ? 'md:hidden' : 'md:flex')}
+      data-testid="mail-list"
+    >
       <div className="space-y-2 border-b border-gray-200 p-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="hidden items-center gap-2 text-base font-semibold text-gray-900 md:flex">
@@ -430,6 +438,7 @@ function ExternalReader({ id, mailbox, embedded = false }: { id: string; mailbox
         {canSend && incoming && action('رد', Reply, `/mail/external/compose?reply=${id}`)}
         {canSend && incoming && others.length > 0 && action('رد على الكل', ReplyAll, `/mail/external/compose?reply=${id}&all=1`)}
         {canSend && action('إعادة توجيه', Forward, `/mail/external/compose?forward=${id}`)}
+        <FocusToggle className="ms-auto items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100" />
       </div>
 
       <article className={cn('mx-auto max-w-4xl space-y-5', embedded ? 'px-3 py-4' : 'px-4 py-5 md:px-8')}>
@@ -798,7 +807,18 @@ function ExternalCompose({ mailbox }: { mailbox: MailboxInfo }) {
 
 // --- التخطيط ------------------------------------------------------------------------------------
 
-export function ExternalMail({ id, composing, folderSelect }: { id?: string; composing: boolean; folderSelect: React.ReactNode }) {
+export function ExternalMail({
+  id,
+  composing,
+  folderSelect,
+  focused = false,
+}: {
+  id?: string;
+  composing: boolean;
+  folderSelect: React.ReactNode;
+  /** «توسيع»: القائمة مخفية والرسالة على عرض الشاشة. */
+  focused?: boolean;
+}) {
   const { data: mailbox, isLoading } = useMailbox();
   const paneOpen = Boolean(id) || composing;
   const content = useMemo(() => {
@@ -825,7 +845,8 @@ export function ExternalMail({ id, composing, folderSelect }: { id?: string; com
   }
   return (
     <>
-      <ExternalList mailbox={mailbox} selectedId={id} mobileHidden={paneOpen} folderSelect={folderSelect} />
+      <ExternalList mailbox={mailbox} selectedId={id} mobileHidden={paneOpen} folderSelect={folderSelect} hidden={focused} />
+      {!focused && <PaneSplitter />}
       <section className={cn('min-w-0 flex-1 overflow-y-auto bg-gray-50', !paneOpen && 'hidden md:block')}>{content}</section>
     </>
   );
