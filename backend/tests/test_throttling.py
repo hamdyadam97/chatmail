@@ -28,6 +28,19 @@ def test_login_throttled_per_username(api_client, user_factory):
         assert login(api_client, "victim", "BadPassw0rd!").status_code == 401
     blocked = login(api_client, "victim", "BadPassw0rd!")
     assert blocked.status_code == 429
+    detail = blocked.json()["detail"]
+    assert "Expected" not in detail and "حاول مرة أخرى بعد" in detail and "دقيقة" in detail
+    assert blocked.has_header("Retry-After")
+
+
+def test_throttled_message_minutes():
+    from apps.audit.drf import throttled_message
+
+    assert throttled_message(2055).endswith("بعد 35 دقيقة.")
+    assert throttled_message(20).endswith("بعد دقيقة واحدة.")
+    assert throttled_message(100).endswith("بعد دقيقتين.")
+    assert throttled_message(300).endswith("بعد 5 دقائق.")
+    assert "بعد قليل" in throttled_message(None)
 
 
 def test_login_throttle_is_per_username_not_ip(api_client, user_factory):
