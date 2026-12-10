@@ -114,7 +114,55 @@ function RowBody({ r, showWaiting = true }: { r: ApprovalRequest; showWaiting?: 
   );
 }
 
+/** «وصلتني»: قراري في الطلب — بانتظاره، اعتمدته (وقّعته)، رفضته أو أعدته. */
+type MineFilter = 'all' | 'waiting' | 'approved' | 'closed';
+const MINE_FILTERS: Array<[MineFilter, string]> = [
+  ['all', 'الكل'],
+  ['waiting', 'بانتظار قراري'],
+  ['approved', 'اعتمدتها'],
+  ['closed', 'رفضتها / أعدتها'],
+];
+
+function mineStage(r: ApprovalRequest, me: string | undefined): MineFilter | null {
+  if (r.status === 'pending' && (r.my_slot || r.my_early_step != null)) return 'waiting';
+  for (const s of r.steps) {
+    for (const a of s.approvers) {
+      if (a.decision && (a.user.id === me || a.decision.approver.id === me)) {
+        return a.decision.decision === 'approved' ? 'approved' : 'closed';
+      }
+    }
+  }
+  return null;
+}
+
+/** بحث عربي متسامح: بلا تشكيل/تطويل، والألف والياء والتاء المربوطة موحّدة. */
+function norm(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[ً-ْـ]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+}
+
+function localDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-CA');
+}
+
+function countBy(rows: ApprovalRequest[], key: (r: ApprovalRequest) => [string, string] | null) {
+  const m = new Map<string, { label: string; count: number }>();
+  for (const r of rows) {
+    const k = key(r);
+    if (!k) continue;
+    const cur = m.get(k[0]);
+    m.set(k[0], { label: k[1], count: (cur?.count ?? 0) + 1 });
+  }
+  return [...m.entries()].sort((a, b) => b[1].count - a[1].count);
+}
+
 function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
+  const { user } = useAuth();
+  const me = user?.id != null ? String(user.id) : undefined;
   const { data: all, isLoading, error } = useQuery({
     queryKey: ['approvals', box],
     queryFn: () => approvalsApi.list(box),
@@ -122,11 +170,48 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   });
   // «طلباتي» و«وصلتني»: تصفية الطلبات التي لها منفّذ — بانتظار التنفيذ / منفَّذ.
   const [execFilter, setExecFilter] = useState<ExecFilter>('all');
-  const hasExecution = (box === 'requested_by_me' || box === 'received') && (all ?? []).some((r) => r.executor);
-  const data =
-    !hasExecution || execFilter === 'all'
-      ? all
-      : (all ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+  const [mine, setMine] = useState<MineFilter>('all');
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const [requester, setRequester] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const rows = all ?? [];
+  const hasExecution = (box === 'requested_by_me' || box === 'received') && rows.some((r) => r.executor);
+  const mineCounts: Record<MineFilter, number> = { all: rows.length, waiting: 0, approved: 0, closed: 0 };
+  if (box === 'received') {
+    for (const r of rows) {
+      const st = mineStage(r, me);
+      if (st) mineCounts[st] += 1;
+    }
+  }
+  const types = countBy(rows, (r) => (r.workflow_id && r.workflow_name ? [r.workflow_id, r.workflow_name] : null));
+  const requesters = box === 'requested_by_me' ? [] : countBy(rows, (r) => [r.requested_by.id, r.requested_by.full_name]);
+  const needle = norm(q.trim());
+  const filtersOn = Boolean(needle || type || requester || from || to);
+  const data = rows.filter((r) => {
+    if (hasExecution && execFilter !== 'all') {
+      if (!r.executor || (execFilter === 'done' ? r.status !== 'completed' : r.status !== 'approved')) return false;
+    }
+    if (box === 'received' && mine !== 'all' && mineStage(r, me) !== mine) return false;
+    if (type && r.workflow_id !== type) return false;
+    if (requester && r.requested_by.id !== requester) return false;
+    if (from && localDay(r.created_at) < from) return false;
+    if (to && localDay(r.created_at) > to) return false;
+    if (needle) {
+      const hay = norm([r.title, r.workflow_name, r.correspondence.reference_number, r.requested_by.full_name].filter(Boolean).join(' '));
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  });
+  const narrowed = filtersOn || (hasExecution && execFilter !== 'all') || (box === 'received' && mine !== 'all');
+  const clear = () => {
+    setQ('');
+    setType('');
+    setRequester('');
+    setFrom('');
+    setTo('');
+  };
   const { data: cancelled } = useQuery({
     queryKey: ['approvals', 'cancelled_mine'],
     queryFn: () => approvalsApi.list('cancelled_mine'),
@@ -143,6 +228,17 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   const greyed = box === 'pending_mine' ? cancelled ?? [] : [];
   return (
     <div className="space-y-3">
+      {box === 'received' && rows.length > 0 && (
+        <div role="group" aria-label="قراري" className="flex flex-wrap gap-1.5" data-testid="mine-filter">
+          {MINE_FILTERS.map(([k, label]) =>
+            k !== 'all' && mineCounts[k] === 0 && mine !== k ? null : (
+              <Chip key={k} active={mine === k} onClick={() => setMine(k)}>
+                {label} ({mineCounts[k]})
+              </Chip>
+            ),
+          )}
+        </div>
+      )}
       {hasExecution && (
         <div role="group" aria-label="التنفيذ" className="flex gap-1.5" data-testid="exec-filter">
           {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
@@ -152,8 +248,70 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
           ))}
         </div>
       )}
-      {!data?.length ? (
-        <EmptyState icon={CheckCheck} title={execFilter !== 'all' && hasExecution ? 'لا طلبات هنا' : EMPTY_TITLES[box]} />
+      {(rows.length > 1 || filtersOn) && (
+        <Card className="flex flex-wrap items-end gap-3 p-3" data-testid="list-filters">
+          <div className="min-w-[12rem] flex-1">
+            <Label htmlFor={`lf-q-${box}`}>بحث بالعنوان أو الرقم</Label>
+            <Input id={`lf-q-${box}`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="بنزين، FAS-QSM…" />
+          </div>
+          {types.length > 0 && (
+            <div>
+              <Label htmlFor={`lf-type-${box}`}>نوع الطلب</Label>
+              <select
+                id={`lf-type-${box}`}
+                value={type}
+                onChange={(e) => setType(e.target.value)}
+                className="h-10 w-56 rounded-lg border border-gray-300 bg-white px-2 text-sm"
+              >
+                <option value="">الكل</option>
+                {types.map(([id, t]) => (
+                  <option key={id} value={id}>
+                    {t.label} ({t.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {requesters.length > 1 && (
+            <div>
+              <Label htmlFor={`lf-req-${box}`}>مقدّم الطلب</Label>
+              <select
+                id={`lf-req-${box}`}
+                value={requester}
+                onChange={(e) => setRequester(e.target.value)}
+                className="h-10 w-56 rounded-lg border border-gray-300 bg-white px-2 text-sm"
+              >
+                <option value="">الكل</option>
+                {requesters.map(([id, p]) => (
+                  <option key={id} value={id}>
+                    {p.label} ({p.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div>
+            <Label htmlFor={`lf-from-${box}`}>من تاريخ</Label>
+            <Input id={`lf-from-${box}`} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor={`lf-to-${box}`}>إلى تاريخ</Label>
+            <Input id={`lf-to-${box}`} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          </div>
+          {filtersOn && (
+            <Button size="sm" variant="ghost" onClick={clear}>
+              مسح الفلاتر
+            </Button>
+          )}
+        </Card>
+      )}
+      {narrowed && rows.length > 0 && (
+        <p className="text-xs text-gray-500" data-testid="list-count">
+          {data.length} من {rows.length} طلب
+        </p>
+      )}
+      {!data.length ? (
+        <EmptyState icon={CheckCheck} title={narrowed ? 'لا طلبات بهذه الفلاتر' : EMPTY_TITLES[box]} />
       ) : (
         <Card className="overflow-hidden">
           {data.map((r) => (

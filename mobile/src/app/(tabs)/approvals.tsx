@@ -8,6 +8,7 @@ import { Text, TextInput } from '@/components/Text';
 import { StatusChip } from '@/components/approvals';
 import { Avatar, Empty, Header, Loading, T, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import {
   approvalsApi,
   requestTitle,
@@ -37,6 +38,35 @@ const STAGES: [ExecutorStage, string][] = [
   ['done', 'منفَّذ'],
   ['closed', 'مرفوض / معاد'],
 ];
+/** «وصلتني»: قراري في الطلب — بانتظاره، اعتمدته (وقّعته)، رفضته أو أعدته. */
+type MineFilter = 'all' | 'waiting' | 'approved' | 'closed';
+const MINE_FILTERS: [MineFilter, string][] = [
+  ['all', 'الكل'],
+  ['waiting', 'بانتظار قراري'],
+  ['approved', 'اعتمدتها'],
+  ['closed', 'رفضتها / أعدتها'],
+];
+function mineStage(r: ApprovalRequest, me: string | undefined): MineFilter | null {
+  if (r.status === 'pending' && (r.my_slot || r.my_early_step != null)) return 'waiting';
+  for (const s of r.steps) {
+    for (const a of s.approvers) {
+      if (a.decision && (a.user.id === me || a.decision.approver?.id === me)) {
+        return a.decision.decision === 'approved' ? 'approved' : 'closed';
+      }
+    }
+  }
+  return null;
+}
+/** بحث عربي متسامح: بلا تشكيل/تطويل، والألف والياء والتاء المربوطة موحّدة. */
+function norm(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+}
+
 function waitingOn(r: ApprovalRequest): string {
   const step = r.steps.find((s) => s.status === 'active');
   return (step?.approvers ?? []).filter((a) => !a.decision).map((a) => a.user.full_name).join(' أو ');
@@ -59,6 +89,13 @@ export default function ApprovalsScreen() {
   // المدقق: تبويب «للتدقيق» بمراحله.
   const [audit, setAudit] = useState<{ is_auditor: boolean; total: number; counts: Record<AuditStage, number> } | null>(null);
   const [auditStage, setAuditStage] = useState<AuditStage>('waiting');
+  // القوائم الأخرى: «قراري» (في «وصلتني») والبحث ونوع الطلب — تصفية على الجهاز.
+  const { user } = useAuth();
+  const me = user?.id != null ? String(user.id) : undefined;
+  const [mine, setMine] = useState<MineFilter>('all');
+  const [lq, setLq] = useState('');
+  const [typeSel, setTypeSel] = useState<{ id: string; name: string } | null>(null);
+  const [typePicking, setTypePicking] = useState(false);
 
   const load = useCallback(
     async (which: Box) => {
@@ -107,10 +144,41 @@ export default function ApprovalsScreen() {
     ...BOXES.slice(1),
   ];
   const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
+  const listBox = box !== 'executor' && box !== 'auditor';
+  const rows = items ?? [];
+  const mineCounts: Record<MineFilter, number> = { all: rows.length, waiting: 0, approved: 0, closed: 0 };
+  const typeCounts = new Map<string, { name: string; count: number }>();
+  if (listBox) {
+    for (const r of rows) {
+      if (box === 'received') {
+        const st = mineStage(r, me);
+        if (st) mineCounts[st] += 1;
+      }
+      if (r.workflow_id && r.workflow_name) {
+        const cur = typeCounts.get(r.workflow_id);
+        typeCounts.set(r.workflow_id, { name: r.workflow_name, count: (cur?.count ?? 0) + 1 });
+      }
+    }
+  }
+  const types = [...typeCounts.entries()].sort((a, b) => b[1].count - a[1].count);
+  const needle = norm(lq.trim());
+  const narrowed =
+    listBox && (Boolean(needle) || !!typeSel || (box === 'received' && mine !== 'all') || (filterable && execFilter !== 'all'));
   const shown =
-    box === 'executor' || !filterable || execFilter === 'all'
+    box === 'executor' || box === 'auditor'
       ? items
-      : (items ?? []).filter((r) => r.executor && (execFilter === 'done' ? r.status === 'completed' : r.status === 'approved'));
+      : rows.filter((r) => {
+          if (filterable && execFilter !== 'all') {
+            if (!r.executor || (execFilter === 'done' ? r.status !== 'completed' : r.status !== 'approved')) return false;
+          }
+          if (box === 'received' && mine !== 'all' && mineStage(r, me) !== mine) return false;
+          if (typeSel && r.workflow_id !== typeSel.id) return false;
+          if (needle) {
+            const hay = norm([r.title, r.workflow_name, r.correspondence.reference_number, r.requested_by.full_name].filter(Boolean).join(' '));
+            if (!hay.includes(needle)) return false;
+          }
+          return true;
+        });
 
   const segments = boxes.map((b) => {
     const active = b.key === box;
@@ -121,6 +189,9 @@ export default function ApprovalsScreen() {
           tap();
           setItems(null);
           setExecFilter('all');
+          setMine('all');
+          setLq('');
+          setTypeSel(null);
           setBox(b.key);
         }}
         style={[styles.segItem, boxes.length > 3 && styles.segItemScroll, active && styles.segActive]}
@@ -220,6 +291,71 @@ export default function ApprovalsScreen() {
           ))}
         </View>
       )}
+      {listBox && box === 'received' && rows.length > 0 && (
+        <View style={{ flexGrow: 0, marginBottom: 8 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: row, gap: 6, paddingHorizontal: 16 }}>
+            {MINE_FILTERS.map(([k, label]) =>
+              k !== 'all' && mineCounts[k] === 0 && mine !== k ? null : (
+                <Pressable key={k} onPress={() => setMine(k)} style={[styles.filter, mine === k && { backgroundColor: colors.navyFill }]}>
+                  <Text style={[styles.filterText, mine === k && { color: '#fff' }]}>
+                    {label} ({mineCounts[k]})
+                  </Text>
+                </Pressable>
+              ),
+            )}
+          </ScrollView>
+        </View>
+      )}
+      {listBox && (rows.length > 1 || !!lq || !!typeSel) && (
+        <View style={{ flexDirection: row, gap: 8, marginHorizontal: 16, marginBottom: 8 }}>
+          <View style={[styles.search, { flexDirection: row }]}>
+            <Ionicons name="search" size={16} color={colors.textMuted} />
+            <TextInput
+              value={lq}
+              onChangeText={setLq}
+              returnKeyType="search"
+              placeholder="بحث بالعنوان أو الرقم أو الاسم"
+              placeholderTextColor={colors.textMuted}
+              style={[{ flex: 1, fontSize: font.small, color: colors.text, paddingVertical: 0 }, textRight]}
+            />
+            {!!lq && (
+              <Pressable onPress={() => setLq('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+              </Pressable>
+            )}
+          </View>
+          {types.length > 0 && (
+            <Pressable onPress={() => setTypePicking(true)} style={[styles.search, { flexDirection: row, flex: 0, maxWidth: 170 }]}>
+              <Ionicons name="pricetag-outline" size={16} color={typeSel ? colors.navy : colors.textMuted} />
+              <Text numberOfLines={1} style={{ fontSize: font.small, color: typeSel ? colors.navy : colors.textMuted, fontWeight: typeSel ? '700' : '400' }}>
+                {typeSel ? typeSel.name : 'نوع الطلب'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <Modal visible={typePicking} transparent animationType="slide" onRequestClose={() => setTypePicking(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} onPress={() => setTypePicking(false)} />
+        <View style={styles.sheet}>
+          <T style={{ fontWeight: '800', fontSize: font.body }}>نوع الطلب</T>
+          <ScrollView style={{ maxHeight: 420 }}>
+            {[['', { name: 'الكل', count: rows.length }] as const, ...types].map(([id, t]) => (
+              <Pressable
+                key={id || 'all'}
+                onPress={() => {
+                  setTypePicking(false);
+                  setTypeSel(id ? { id, name: t.name } : null);
+                }}
+                style={({ pressed }) => [styles.pickRow, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+              >
+                <T style={{ flex: 1, fontSize: font.body, fontWeight: (typeSel?.id ?? '') === id ? '700' : '400' }}>{t.name}</T>
+                <Text style={{ fontSize: font.tiny, color: colors.textMuted }}>{t.count}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
 
       <Modal visible={picking} transparent animationType="slide" onRequestClose={() => setPicking(false)}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} onPress={() => setPicking(false)} />
@@ -270,7 +406,9 @@ export default function ApprovalsScreen() {
             ) : (
               <Empty
                 icon="checkmark-done-circle-outline"
-                title={box === 'pending_mine' ? 'لا طلبات بانتظارك' : box === 'executor' ? 'لا طلبات بهذه الفلاتر' : 'لا طلبات'}
+                title={
+                  narrowed || box === 'executor' ? 'لا طلبات بهذه الفلاتر' : box === 'pending_mine' ? 'لا طلبات بانتظارك' : 'لا طلبات'
+                }
                 hint={box === 'requested_by_me' ? 'قدّم طلب إجازة أو صرف من زر «طلب جديد».' : undefined}
               />
             )

@@ -34,13 +34,14 @@ export interface ApprovalRequest {
   status: RequestStatus;
   current_step_order: number;
   requested_by: UserRef;
+  workflow_id?: string | null;
   created_at: string;
   decided_at: string | null;
   steps: {
     step_order: number;
     step_type: 'all' | 'any';
     status: StepStatus;
-    approvers: { user: UserRef; decision: { decision: Decision; decided_at: string; verify_code: string | null } | null; deferred_at: string | null }[];
+    approvers: { user: UserRef; decision: { decision: Decision; decided_at: string; verify_code: string | null; approver?: UserRef } | null; deferred_at: string | null }[];
   }[];
   my_slot: { slot_user_id: string; delegated: boolean } | null;
   my_early_step: number | null;

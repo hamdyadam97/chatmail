@@ -1536,6 +1536,34 @@ async function main() {
     // المدير يجد الطلب بعد توقيعه في «وصلتني» وينزّل النسخة الموقّعة.
     await manager.page.goto(`${UI}/approvals`);
     await manager.page.getByRole('button', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
+    {
+      // «قراري» والفلاتر: الطلب الموقّع تحت «اعتمدتها»، والبحث يضيّق ويرجع.
+      const mp = manager.page;
+      const signedRow = mp.locator(`a[href$="${requestUrl.split('/').pop()}"]`);
+      const mineChips = mp.locator('[data-testid="mine-filter"] button');
+      await mineChips.first().waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mineChips.filter({ hasText: 'اعتمدتها' }).click({ timeout: 10000 }).catch(() => undefined);
+      const underApproved = await signedRow.first().isVisible({ timeout: 5000 }).catch(() => false);
+      const waitingChip = mineChips.filter({ hasText: 'بانتظار قراري' });
+      let notWaiting = true;
+      if (await waitingChip.count()) {
+        await waitingChip.click().catch(() => undefined);
+        notWaiting = (await signedRow.count()) === 0;
+      }
+      await mineChips.filter({ hasText: 'الكل' }).click().catch(() => undefined);
+      // شريط البحث يظهر حين يكون في القائمة أكثر من طلب.
+      const total = await mp.locator('a[href^="/approvals/"]').count().catch(() => 0);
+      const hasSearch = (await mp.locator('#lf-q-received').count()) > 0;
+      let emptyShown = !hasSearch && total <= 1;
+      if (hasSearch) {
+        await mp.locator('#lf-q-received').fill('لا-يوجد-طلب-بهذا-الاسم').catch(() => undefined);
+        emptyShown = await mp.getByText('لا طلبات بهذه الفلاتر').isVisible({ timeout: 5000 }).catch(() => false);
+        await mp.getByRole('button', { name: 'مسح الفلاتر' }).click({ timeout: 5000 }).catch(() => undefined);
+      }
+      const back = await signedRow.first().isVisible({ timeout: 5000 }).catch(() => false);
+      check('«وصلتني»: فلتر «اعتمدتها» يجمع ما وقّعه المدير، والبحث يضيّق ثم «مسح الفلاتر» يرجع',
+        underApproved && notWaiting && emptyShown && back, `approved=${underApproved} notWaiting=${notWaiting} rows=${total} search=${hasSearch} empty=${emptyShown} back=${back}`);
+    }
     await manager.page.locator(`a[href$="${requestUrl.split('/').pop()}"]`).first().click({ timeout: 15000 }).catch(() => undefined);
     const [bmDl] = await Promise.all([
       manager.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
@@ -1928,6 +1956,26 @@ async function main() {
     check('التدقيق بعد التنفيذ: يصل للمدقق، «ملاحظة تدقيق» تعيده للمنفّذ، يرد بإيصال جديد، ثم «سليم»',
       auditorSaved && toAuditBadge && inAuditTab && flaggedBadge && resendShown && passedBadge && auditDb,
       `type=${auditorSaved} pending=${toAuditBadge} tab=${inAuditTab} flagged=${flaggedBadge} resend=${resendShown} passed=${passedBadge} db=${auditDb}`);
+
+    {
+      // مدير النظام (أكثر من طلب في «وصلتني»): البحث والنوع يضيّقان ثم يرجعان.
+      const ap = admin.page;
+      await ap.goto(`${UI}/approvals`);
+      await ap.getByRole('button', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
+      const rowsSel = 'a[href^="/approvals/"]:not([href*="verify"])';
+      await ap.locator('#lf-q-received').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const before = await ap.locator(rowsSel).count();
+      const ref = ((await ap.locator(`${rowsSel} span.font-mono`).first().innerText({ timeout: 5000 }).catch(() => '')) || '').trim();
+      await ap.locator('#lf-q-received').fill(ref.toLowerCase()).catch(() => undefined);
+      await ap.locator('[data-testid="list-count"]').waitFor({ timeout: 5000 }).catch(() => undefined);
+      const one = await ap.locator(rowsSel).count();
+      await ap.locator('#lf-q-received').fill('لا-يوجد-طلب-بهذا-الاسم').catch(() => undefined);
+      const empty = await ap.getByText('لا طلبات بهذه الفلاتر').isVisible({ timeout: 5000 }).catch(() => false);
+      await ap.getByRole('button', { name: 'مسح الفلاتر' }).click({ timeout: 5000 }).catch(() => undefined);
+      const after = await ap.locator(rowsSel).count();
+      check('فلاتر «وصلتني»: البحث برقم الطلب يُظهره وحده، وبلا نتيجة «لا طلبات بهذه الفلاتر»، و«مسح الفلاتر» يرجع الكل',
+        before > 1 && one === 1 && empty && after === before, `before=${before} ref=${ref} one=${one} empty=${empty} after=${after}`);
+    }
 
     section('8و) التذكيرات');
     // أحمد يكلّف محمدًا بمهمة بعد ساعتين، ومحمد يجدها ويعلّمها «تمّت»؛ والإشعار بلا عنوانها.
