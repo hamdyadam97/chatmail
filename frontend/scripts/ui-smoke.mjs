@@ -2004,6 +2004,37 @@ async function main() {
         before > 1 && one === 1 && empty && after === before, `before=${before} ref=${ref} one=${one} empty=${empty} after=${after}`);
     }
 
+    {
+      // «مرحلة الطلب»: الموقّع ورقيًا تحت «عند المنفّذ مباشرة»، وليس «عند المعتمدين»، والعدد يطابق.
+      const ap = ahmed.page;
+      const pid = presignedUrl.split('/').pop();
+      // الطلب الموقّع ورقيًا رُفض بـ«لم أوقّعه» فوق؛ نعيده «بانتظار التنفيذ» ليظهر في مرحلته.
+      await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+          `R.objects.filter(id=${JSON.stringify(pid)}).update(status="approved", presigned_disputed_at=None, decided_at=None)`,
+      ).catch(() => undefined);
+      await ap.goto(`${UI}/approvals`);
+      await ap.getByRole('button', { name: 'طلباتي' }).click({ timeout: 10000 }).catch(() => undefined);
+      const chips = ap.locator('[data-testid="stage-filter-list"] button');
+      await chips.first().waitFor({ timeout: 15000 }).catch(() => undefined);
+      const directChip = chips.filter({ hasText: 'عند المنفّذ مباشرة' });
+      await directChip.waitFor({ timeout: 10000 }).catch(() => undefined);
+      const directLabel = (await directChip.textContent({ timeout: 5000 }).catch((e) => `ERR ${e.message.slice(0, 80)}`)) || '';
+      await directChip.click({ timeout: 5000 }).catch(() => undefined);
+      const shownDirect = await ap.locator(`a[href$="${pid}"]`).isVisible({ timeout: 5000 }).catch(() => false);
+      const n = Number((directLabel.match(/\((\d+)\)/) || [])[1] || -1);
+      const rowsNow = await ap.locator('a[href^="/approvals/"]:not([href*="verify"])').count();
+      const apprChip = chips.filter({ hasText: 'عند المعتمدين' });
+      let notUnderApprovers = true;
+      if (await apprChip.count()) {
+        await apprChip.click().catch(() => undefined);
+        notUnderApprovers = (await ap.locator(`a[href$="${pid}"]`).count()) === 0;
+      }
+      await chips.filter({ hasText: 'كل المراحل' }).click().catch(() => undefined);
+      check('«مرحلة الطلب»: الموقّع ورقيًا تحت «عند المنفّذ مباشرة» لا «عند المعتمدين»، والعدد يطابق القائمة',
+        shownDirect && n === rowsNow && notUnderApprovers, `direct=${shownDirect} chip=${n} label=${directLabel} rows=${rowsNow} notApprovers=${notUnderApprovers}`);
+    }
+
     section('8و) التذكيرات');
     // أحمد يكلّف محمدًا بمهمة بعد ساعتين، ومحمد يجدها ويعلّمها «تمّت»؛ والإشعار بلا عنوانها.
     await ahmed.page.goto(`${UI}/reminders`);

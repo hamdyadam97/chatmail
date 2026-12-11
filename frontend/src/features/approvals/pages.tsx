@@ -29,7 +29,24 @@ import { NoteBanner, StatusBadge, StepsView, Timeline, formatDate } from './comp
 
 type Tab = 'pending_mine' | 'received' | 'watching' | 'requested_by_me' | 'executor' | 'auditor' | 'delegations';
 type Box = Exclude<Tab, 'delegations' | 'auditor'>;
-type ExecFilter = 'all' | 'waiting' | 'done';
+/**
+ * أين الطلب الآن (للقوائم غير «للتنفيذ»): عند المعتمدين، عند المنفّذ (كالمحاسب) بعد اكتمال
+ * التوقيع، أو وصله مباشرة لأنه رُفع موقّعًا ورقيًا (لم يُوقَّع في النظام)، منفَّذ، مرفوض / معاد.
+ */
+type ListStage = 'approvers' | 'executor' | 'direct' | 'done' | 'closed';
+const LIST_STAGES: Array<[ListStage, string]> = [
+  ['approvers', 'عند المعتمدين — لم يكتمل التوقيع'],
+  ['executor', 'عند المنفّذ — موقّع وبانتظار التنفيذ'],
+  ['direct', 'عند المنفّذ مباشرة — موقّع ورقيًا'],
+  ['done', 'منفَّذ'],
+  ['closed', 'مرفوض / معاد / ملغى'],
+];
+function listStage(r: ApprovalRequest): ListStage | null {
+  if (r.status === 'pending') return 'approvers';
+  if (r.status === 'approved') return r.executor ? (r.presigned_by ? 'direct' : 'executor') : null;
+  if (r.status === 'completed') return 'done';
+  return 'closed';
+}
 
 const EMPTY_TITLES: Record<Box, string> = {
   pending_mine: 'لا طلبات بانتظار قرارك',
@@ -169,7 +186,7 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
     refetchInterval: 60_000,
   });
   // «طلباتي» و«وصلتني»: تصفية الطلبات التي لها منفّذ — بانتظار التنفيذ / منفَّذ.
-  const [execFilter, setExecFilter] = useState<ExecFilter>('all');
+  const [stage, setStage] = useState<ListStage | 'all'>('all');
   const [mine, setMine] = useState<MineFilter>('all');
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
@@ -177,7 +194,14 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const rows = all ?? [];
-  const hasExecution = (box === 'requested_by_me' || box === 'received') && rows.some((r) => r.executor);
+  const stageCounts: Partial<Record<ListStage, number>> = {};
+  if (box !== 'pending_mine') {
+    for (const r of rows) {
+      const st = listStage(r);
+      if (st) stageCounts[st] = (stageCounts[st] ?? 0) + 1;
+    }
+  }
+  const showStages = Object.keys(stageCounts).length > 1 || stage !== 'all';
   const mineCounts: Record<MineFilter, number> = { all: rows.length, waiting: 0, approved: 0, closed: 0 };
   if (box === 'received') {
     for (const r of rows) {
@@ -190,9 +214,7 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   const needle = norm(q.trim());
   const filtersOn = Boolean(needle || type || requester || from || to);
   const data = rows.filter((r) => {
-    if (hasExecution && execFilter !== 'all') {
-      if (!r.executor || (execFilter === 'done' ? r.status !== 'completed' : r.status !== 'approved')) return false;
-    }
+    if (stage !== 'all' && listStage(r) !== stage) return false;
     if (box === 'received' && mine !== 'all' && mineStage(r, me) !== mine) return false;
     if (type && r.workflow_id !== type) return false;
     if (requester && r.requested_by.id !== requester) return false;
@@ -204,7 +226,7 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
     }
     return true;
   });
-  const narrowed = filtersOn || (hasExecution && execFilter !== 'all') || (box === 'received' && mine !== 'all');
+  const narrowed = filtersOn || stage !== 'all' || (box === 'received' && mine !== 'all');
   const clear = () => {
     setQ('');
     setType('');
@@ -239,13 +261,18 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
           )}
         </div>
       )}
-      {hasExecution && (
-        <div role="group" aria-label="التنفيذ" className="flex gap-1.5" data-testid="exec-filter">
-          {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
-            <Chip key={k} active={execFilter === k} onClick={() => setExecFilter(k)}>
-              {label}
-            </Chip>
-          ))}
+      {showStages && (
+        <div role="group" aria-label="مرحلة الطلب" className="flex flex-wrap gap-1.5" data-testid="stage-filter-list">
+          <Chip active={stage === 'all'} onClick={() => setStage('all')}>
+            كل المراحل ({rows.length})
+          </Chip>
+          {LIST_STAGES.map(([k, label]) =>
+            !stageCounts[k] && stage !== k ? null : (
+              <Chip key={k} active={stage === k} onClick={() => setStage(k)}>
+                {label} ({stageCounts[k] ?? 0})
+              </Chip>
+            ),
+          )}
         </div>
       )}
       {(rows.length > 1 || filtersOn) && (

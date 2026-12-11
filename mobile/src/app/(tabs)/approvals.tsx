@@ -28,7 +28,21 @@ const BOXES: { key: Box; label: string }[] = [
   { key: 'watching', label: 'للعلم' },
 ];
 
-type ExecFilter = 'all' | 'waiting' | 'done';
+/** أين الطلب الآن: عند المعتمدين، عند المنفّذ بعد التوقيع، أو مباشرة (موقّع ورقيًا)، منفَّذ، مرفوض. */
+type ListStage = 'approvers' | 'executor' | 'direct' | 'done' | 'closed';
+const LIST_STAGES: [ListStage, string][] = [
+  ['approvers', 'عند المعتمدين'],
+  ['executor', 'عند المنفّذ — موقّع'],
+  ['direct', 'عند المنفّذ مباشرة — ورقي'],
+  ['done', 'منفَّذ'],
+  ['closed', 'مرفوض / معاد'],
+];
+function listStage(r: ApprovalRequest): ListStage | null {
+  if (r.status === 'pending') return 'approvers';
+  if (r.status === 'approved') return r.executor ? (r.presigned_by ? 'direct' : 'executor') : null;
+  if (r.status === 'completed') return 'done';
+  return 'closed';
+}
 
 /** أين الطلب الآن (للمنفّذ) — الخادم يحدده ويصفّي به. */
 const STAGES: [ExecutorStage, string][] = [
@@ -79,7 +93,7 @@ export default function ApprovalsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   // المنفّذ (مثل المحاسب): تبويب «للتنفيذ» بفلتر المرحلة ومقدّم الطلب والبحث.
   const [summary, setSummary] = useState<ExecutorSummary | null>(null);
-  const [execFilter, setExecFilter] = useState<ExecFilter>('all');
+  const [stageF, setStageF] = useState<ListStage | 'all'>('all');
   const [stage, setStage] = useState<ExecutorStage | 'all' | null>(null);
   const [requester, setRequester] = useState<{ id: string; full_name: string } | null>(null);
   const [q, setQ] = useState('');
@@ -143,7 +157,6 @@ export default function ApprovalsScreen() {
     ...(isAuditor ? [{ key: 'auditor' as Box, label: toAudit ? `للتدقيق (${toAudit})` : 'للتدقيق' }] : []),
     ...BOXES.slice(1),
   ];
-  const filterable = (box === 'requested_by_me' || box === 'received') && (items ?? []).some((r) => r.executor);
   const listBox = box !== 'executor' && box !== 'auditor';
   const rows = items ?? [];
   const mineCounts: Record<MineFilter, number> = { all: rows.length, waiting: 0, approved: 0, closed: 0 };
@@ -161,16 +174,22 @@ export default function ApprovalsScreen() {
     }
   }
   const types = [...typeCounts.entries()].sort((a, b) => b[1].count - a[1].count);
+  const stageCounts: Partial<Record<ListStage, number>> = {};
+  if (listBox && box !== 'pending_mine') {
+    for (const r of rows) {
+      const st = listStage(r);
+      if (st) stageCounts[st] = (stageCounts[st] ?? 0) + 1;
+    }
+  }
+  const showStages = listBox && (Object.keys(stageCounts).length > 1 || stageF !== 'all');
   const needle = norm(lq.trim());
   const narrowed =
-    listBox && (Boolean(needle) || !!typeSel || (box === 'received' && mine !== 'all') || (filterable && execFilter !== 'all'));
+    listBox && (Boolean(needle) || !!typeSel || (box === 'received' && mine !== 'all') || stageF !== 'all');
   const shown =
     box === 'executor' || box === 'auditor'
       ? items
       : rows.filter((r) => {
-          if (filterable && execFilter !== 'all') {
-            if (!r.executor || (execFilter === 'done' ? r.status !== 'completed' : r.status !== 'approved')) return false;
-          }
+          if (stageF !== 'all' && listStage(r) !== stageF) return false;
           if (box === 'received' && mine !== 'all' && mineStage(r, me) !== mine) return false;
           if (typeSel && r.workflow_id !== typeSel.id) return false;
           if (needle) {
@@ -188,7 +207,7 @@ export default function ApprovalsScreen() {
         onPress={() => {
           tap();
           setItems(null);
-          setExecFilter('all');
+          setStageF('all');
           setMine('all');
           setLq('');
           setTypeSel(null);
@@ -278,17 +297,21 @@ export default function ApprovalsScreen() {
           ))}
         </View>
       )}
-      {filterable && (
-        <View style={{ flexDirection: row, gap: 6, marginHorizontal: 16, marginBottom: 8 }}>
-          {([['all', 'الكل'], ['waiting', 'بانتظار التنفيذ'], ['done', 'منفَّذ']] as const).map(([k, label]) => (
-            <Pressable
-              key={k}
-              onPress={() => setExecFilter(k)}
-              style={[styles.filter, execFilter === k && { backgroundColor: colors.navyFill }]}
-            >
-              <Text style={[styles.filterText, execFilter === k && { color: '#fff' }]}>{label}</Text>
-            </Pressable>
-          ))}
+      {showStages && (
+        <View style={{ flexGrow: 0, marginBottom: 8 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: row, gap: 6, paddingHorizontal: 16 }}>
+            {([['all', 'كل المراحل'] as const, ...LIST_STAGES]).map(([k, label]) => {
+              const n = k === 'all' ? rows.length : stageCounts[k] ?? 0;
+              if (k !== 'all' && n === 0 && stageF !== k) return null;
+              return (
+                <Pressable key={k} onPress={() => setStageF(k)} style={[styles.filter, stageF === k && { backgroundColor: colors.navyFill }]}>
+                  <Text style={[styles.filterText, stageF === k && { color: '#fff' }]}>
+                    {label} ({n})
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
       )}
       {listBox && box === 'received' && rows.length > 0 && (
