@@ -271,7 +271,7 @@ cd frontend && npm run test:ui          # الواجهة الحقيقية في E
     1. التدقيقات المنتظرة بلا مهلة في نوع له مهلة تبدأ ساعتها الآن، ولا تُغلق دفعة واحدة. هذا يشمل ما كان عند المدقق قبل النشر، أو قبل ضبط المهلة. ونوع أُزيلت مهلته تُمسح من تدقيقاته المنتظرة.
     2. تذكير واحد للمدقق قبل الانتهاء بـ4 ساعات (أو نصف المهلة إن كانت أقصر): `approval_audit_due` (`audit_reminded_at`).
     3. بعد الانتهاء: `audit_state="passed"` و`audit_auto=True`، وحدث `audit_auto_passed` (الفاعل هو المدقق الذي انتهت مهلته)، وإشعار `approval_audit_auto` للمدقق ومقدّم الطلب والمنفّذ، وفي سجل التدقيق `approval_audit_auto_passed` بـ`{"hours": N}` و`actor=None`.
-  - **العرض:** الشارة «تدقيق تلقائي» بدل «مدقَّق ✓»، ولوحة المدقق تعرض «مهلة التدقيق حتى…» (`audit-due`)، في الويب والتطبيق. `request_dict` فيه `audit_due_at` و`audit_auto`.
+  - **العرض:** الشارة «تدقيق تلقائي» بدل «مدقَّق ✓»، بلون رمادي (`data-auto="1"`) ليتميّز عن الأخضر (طلب المستخدم 2026-12-11)، ولوحة المدقق تعرض «مهلة التدقيق حتى…» (`audit-due`)، في الويب والتطبيق. `request_dict` فيه `audit_due_at` و`audit_auto`.
   - **Migrations:** `approvals/0020_audit_deadline`، `notifications/0020_audit_deadline`.
   - **درس PostgreSQL:** `select_for_update()` مع `select_related` على FK يقبل NULL يفشل («FOR UPDATE cannot be applied to the nullable side of an outer join»)، وSQLite لا يظهره. استخدم `select_for_update(of=("self",))`.
   - **اختبارات:** `test_request_audit.py` (+4، المجموع 401). ui-smoke: مهلة 24 من الواجهة، وتظهر للمدقق، ثم `expire_audits` يغلقه «تدقيق تلقائي» بلا لوحة. 148/148 على SQLite وعلى PostgreSQL بدور `corr_app`.

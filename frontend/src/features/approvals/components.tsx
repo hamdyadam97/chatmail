@@ -42,11 +42,18 @@ export function StatusBadge({
       flagged: 'ملاحظة تدقيق — عند المنفّذ',
       passed: request.audit_auto ? 'تدقيق تلقائي' : 'مدقَّق ✓',
     }[request.audit_state];
-    const style = { pending: 'bg-sky-50 text-sky-700', flagged: 'bg-amber-50 text-amber-800', passed: 'bg-emerald-100 text-emerald-800' }[
-      request.audit_state
-    ];
+    // «تدقيق تلقائي» (انتهت المهلة ولم يدققه أحد): رمادي، ليتميّز عن «مدقَّق ✓» الأخضر.
+    const style = {
+      pending: 'bg-sky-50 text-sky-700',
+      flagged: 'bg-amber-50 text-amber-800',
+      passed: request.audit_auto ? 'bg-gray-200 text-gray-700' : 'bg-emerald-100 text-emerald-800',
+    }[request.audit_state];
     return (
-      <span data-testid="audit-badge" className={cn('rounded-full px-2 py-0.5 text-xs font-medium', style)}>
+      <span
+        data-testid="audit-badge"
+        data-auto={request.audit_auto ? '1' : undefined}
+        className={cn('rounded-full px-2 py-0.5 text-xs font-medium', style)}
+      >
         {label}
       </span>
     );

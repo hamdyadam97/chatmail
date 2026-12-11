@@ -1967,8 +1967,12 @@ async function main() {
         'call_command("expire_audits")',
     ).catch(() => undefined);
     await manager.page.goto(followUrl);
-    const autoBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("تدقيق تلقائي")').first()
-      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const autoBadge = await manager.page.locator('[data-testid="audit-badge"][data-auto="1"]:has-text("تدقيق تلقائي")').first()
+      .waitFor({ timeout: 15000 }).then(async () => {
+        // لون مختلف عن «مدقَّق ✓» الأخضر.
+        const bg = await manager.page.locator('[data-testid="audit-badge"][data-auto="1"]').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+        return bg !== 'rgb(209, 250, 229)' && bg !== 'rgba(0, 0, 0, 0)';
+      }).catch(() => false);
     const noPanel = (await manager.page.locator('[data-testid="audit-panel"]').count()) === 0;
     const autoEvent = await manager.page.getByText('انتهت مهلة تدقيقه').first().isVisible({ timeout: 5000 }).catch(() => false);
     const autoDb = await runPython(

@@ -20,7 +20,10 @@ export function StatusChip({ status, request }: {
   const exec = request ? executionLabel(request) : null;
   if (exec) {
     const audit = status === 'completed' ? request?.audit_state : '';
-    const s = audit === 'pending'
+    // «تدقيق تلقائي»: رمادي، ليتميّز عن «مدقَّق ✓» الأخضر.
+    const s = audit === 'passed' && request?.audit_auto
+      ? { color: colors.textSoft, bg: colors.chip }
+      : audit === 'pending'
       ? { color: colors.info, bg: colors.navySoft }
       : audit === 'flagged'
         ? { color: colors.goldText, bg: colors.goldSoft }
