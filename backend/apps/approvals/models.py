@@ -48,6 +48,9 @@ class ApprovalWorkflow(models.Model):
     auditor = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # «مهلة التدقيق» (user decision 2026-12-11): hours the auditor has; past them
+    # the audit closes by itself («تدقيق تلقائي»). None = no deadline.
+    audit_hours = models.PositiveSmallIntegerField(null=True, blank=True)
     # «من يقدّمه» (user decision 2026-12-08): role codes allowed to file it
     # ("branch_manager", "regional_manager"); empty = every employee.
     FILER_ROLES = ("branch_manager", "regional_manager")
@@ -179,6 +182,11 @@ class ApprovalRequest(models.Model):
     )
     audit_state = models.CharField(max_length=8, choices=AUDIT_STATES, default="", blank=True)
     audited_at = models.DateTimeField(null=True, blank=True)
+    # «مهلة التدقيق»: while pending, when it closes by itself; the reminder sent;
+    # and whether «مدقَّق» came from the deadline («تدقيق تلقائي») not the auditor.
+    audit_due_at = models.DateTimeField(null=True, blank=True)
+    audit_reminded_at = models.DateTimeField(null=True, blank=True)
+    audit_auto = models.BooleanField(default=False)
 
     class Meta:
         db_table = "approval_requests"
@@ -334,6 +342,8 @@ class ApprovalEvent(models.Model):
         ("audit_passed", "تم التدقيق — سليم"),
         ("audit_flagged", "ملاحظة تدقيق"),
         ("audit_resent", "أُعيد للتدقيق"),
+        # «مهلة التدقيق» passed: closed as audited by itself (actor = the auditor whose time ran out).
+        ("audit_auto_passed", "تدقيق تلقائي — انتهت مهلة المدقق"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

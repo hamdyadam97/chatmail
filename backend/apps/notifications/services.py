@@ -62,6 +62,8 @@ TITLES = {
     "approval_to_audit": "طلب منفَّذ بانتظار تدقيقك",
     "approval_audit_flagged": "ملاحظة تدقيق على طلب نفّذته — راجعها وأعده للتدقيق",
     "approval_audited": "تم تدقيق طلب — سليم",
+    "approval_audit_due": "مهلة تدقيق طلب تنتهي قريبًا — دقّقه قبل أن يُغلق تلقائيًا",
+    "approval_audit_auto": "تدقيق تلقائي لطلب — انتهت مهلة المدقق",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

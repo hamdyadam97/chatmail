@@ -574,6 +574,11 @@ function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r:
         <Ionicons name="shield-checkmark-outline" size={24} color={colors.navy} />
         <T style={[styles.section, { flex: 1 }]}>نُفّذ الطلب وبانتظار تدقيقك</T>
       </View>
+      {!!request.audit_due_at && (
+        <T style={[styles.meta, { color: colors.goldText }]}>
+          مهلة التدقيق حتى {fullDate(request.audit_due_at)} — بعدها يُغلق «تدقيق تلقائي» ولا يمكن تدقيقه.
+        </T>
+      )}
       <View style={{ flexDirection: row, gap: 8 }}>
         {([['passed', 'سليم'], ['flagged', 'ملاحظة تدقيق']] as const).map(([k, label]) => (
           <Pressable

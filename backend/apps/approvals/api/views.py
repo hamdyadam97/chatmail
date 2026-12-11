@@ -171,6 +171,9 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "auditor": _user_ref(req.auditor) if req.auditor_id else None,
         "audit_state": req.audit_state,
         "audited_at": req.audited_at.isoformat() if req.audited_at else None,
+        # «مهلة التدقيق»: until when the auditor may audit; «تدقيق تلقائي» when it ran out.
+        "audit_due_at": req.audit_due_at.isoformat() if req.audit_due_at else None,
+        "audit_auto": req.audit_auto,
         "can_audit": services.can_audit(viewer, req),
         "can_resend_audit": services.can_resend_audit(viewer, req),
     }
@@ -725,6 +728,8 @@ class WorkflowSerializer(serializers.Serializer):
     allow_presigned = serializers.BooleanField(default=False)
     # «بعد التنفيذ يدققه»: one employee, or none (needs an executor).
     auditor_id = serializers.UUIDField(required=False, allow_null=True)
+    # «مهلة التدقيق» in hours (up to 30 days), or none.
+    audit_hours = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=720)
     # «من يقدّمه»: [] every employee, or role codes.
     filer_roles = serializers.ListField(child=serializers.CharField(), required=False, max_length=4)
 
@@ -771,6 +776,7 @@ def _workflow_dict(w) -> dict:
         "executor": _user_ref(w.executor) if w.executor_id else None,
         "allow_presigned": w.allow_presigned,
         "auditor": _user_ref(w.auditor) if w.auditor_id else None,
+        "audit_hours": w.audit_hours,
         "filer_roles": w.filer_roles or [],
         "steps": [
             {"step_order": s.step_order, "type": s.step_type, "approver_selectors": [_named(sel) for sel in s.approver_selectors]}
@@ -811,6 +817,7 @@ class WorkflowListCreateView(APIView):
         with transaction.atomic():
             w = ApprovalWorkflow.objects.create(
                 auditor=auditor,
+                audit_hours=data.get("audit_hours") if auditor else None,
                 name=data["name"],
                 institute=unit if isinstance(unit, Institute) else getattr(unit, "institute", None),
                 branch=unit if isinstance(unit, Branch) else getattr(unit, "branch", None),
@@ -838,6 +845,7 @@ class WorkflowEditSerializer(serializers.Serializer):
     executor_id = serializers.UUIDField(required=False, allow_null=True)
     allow_presigned = serializers.BooleanField(required=False)
     auditor_id = serializers.UUIDField(required=False, allow_null=True)
+    audit_hours = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=720)
     filer_roles = serializers.ListField(child=serializers.CharField(), required=False, max_length=4)
 
 
@@ -856,7 +864,8 @@ class WorkflowDetailView(APIView):
         w = ApprovalWorkflow.objects.filter(id=workflow_id).first()
         if w is None or not has_permission(request.user, "approvals.define", unit=_workflow_unit(w)):
             raise PermissionDenied("approvals.define is not granted in this unit.")
-        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id", "filer_roles")):
+        if any(k in request.data for k in ("name", "steps", "executor_id", "allow_presigned", "auditor_id", "audit_hours",
+                                           "filer_roles")):
             edit = WorkflowEditSerializer(data=request.data)
             edit.is_valid(raise_exception=True)
             data = edit.validated_data
@@ -882,6 +891,12 @@ class WorkflowDetailView(APIView):
                         w.auditor = auditor
                         w.save(update_fields=["auditor"])
                         services.assign_auditor(w, auditor)
+                # «مهلة التدقيق»: waiting audits pick it up (or drop it) at the next hourly run.
+                hours = data["audit_hours"] if "audit_hours" in data else w.audit_hours
+                hours = hours if w.auditor_id else None
+                if hours != w.audit_hours:
+                    w.audit_hours = hours
+                    w.save(update_fields=["audit_hours"])
                 if "name" in data:
                     w.name = data["name"].strip() or w.name
                 if "steps" in data:
@@ -894,7 +909,8 @@ class WorkflowDetailView(APIView):
                 w.save(update_fields=["name", "version"])
             log(actor=request.user, action="approval_workflow_updated", target_type="approval_workflow", target_id=w.id,
                 metadata={"version": w.version, "steps": w.steps.count(), "allow_presigned": w.allow_presigned,
-                          "auditor": w.auditor_id is not None, "filer_roles": len(w.filer_roles or [])})
+                          "auditor": w.auditor_id is not None, "audit_hours": w.audit_hours,
+                          "filer_roles": len(w.filer_roles or [])})
         visible = request.data.get("is_active")
         if isinstance(visible, bool) and visible != w.is_active:
             w.is_active = visible

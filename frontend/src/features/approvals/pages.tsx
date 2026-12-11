@@ -1691,6 +1691,11 @@ function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: () 
         <ShieldCheck className="h-4 w-4 text-sky-700" />
         نُفّذ الطلب وبانتظار تدقيقك — راجع الملف والإيصال والسجل
       </p>
+      {request.audit_due_at && (
+        <p className="text-xs text-amber-800" data-testid="audit-due">
+          مهلة التدقيق حتى {formatDate(request.audit_due_at)} — بعدها يُغلق الطلب «تدقيق تلقائي» ولا يمكن تدقيقه.
+        </p>
+      )}
       <div role="group" className="flex gap-1.5">
         {([['passed', 'سليم'], ['flagged', 'ملاحظة تدقيق']] as const).map(([k, label]) => (
           <button

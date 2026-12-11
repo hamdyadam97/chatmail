@@ -114,6 +114,8 @@ export function RequestTypesPage() {
   const [allowPresigned, setAllowPresigned] = useState(false);
   /** «بعد التنفيذ يدققه»: موظف واحد أو لا أحد (يحتاج منفّذًا). */
   const [auditor, setAuditor] = useState<string[]>([]);
+  /** «مهلة التدقيق» بالساعات ('' = بلا مهلة). */
+  const [auditHours, setAuditHours] = useState('');
   const [filer, setFiler] = useState('all');
   /** النوع الجاري تعديله (null = نوع جديد). */
   const [editing, setEditing] = useState<WorkflowTemplate | null>(null);
@@ -123,6 +125,7 @@ export function RequestTypesPage() {
     setExecutor([]);
     setAllowPresigned(false);
     setAuditor([]);
+    setAuditHours('');
     setFiler('all');
     setError(null);
     setEditing(null);
@@ -134,6 +137,7 @@ export function RequestTypesPage() {
     setExecutor(t.executor ? [t.executor.id] : []);
     setAllowPresigned(!!t.allow_presigned);
     setAuditor(t.auditor ? [t.auditor.id] : []);
+    setAuditHours(t.audit_hours ? String(t.audit_hours) : '');
     setFiler(filerKey(t.filer_roles));
     setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -154,6 +158,7 @@ export function RequestTypesPage() {
         executor_id: executor[0] ?? null,
         allow_presigned: allowPresigned && executor.length > 0,
         auditor_id: executor.length > 0 ? auditor[0] ?? null : null,
+        audit_hours: executor.length > 0 && auditor.length > 0 && Number(auditHours) > 0 ? Math.round(Number(auditHours)) : null,
         filer_roles: FILER_OPTIONS.find((o) => o.key === filer)?.roles ?? [],
       };
       return editing ? approvalsApi.updateType(editing.id, body) : approvalsApi.createType({ ...body, signable: true });
@@ -303,6 +308,26 @@ export function RequestTypesPage() {
               أول ما يضغط المنفّذ «تم التنفيذ» يصل الطلب للمدقق بالملف والإيصال. «سليم» يقفله، و«ملاحظة تدقيق» تعيده للمنفّذ
               ليصحّح ويرد، ثم يعود للمدقق.{!executor.length && ' (يحتاج منفّذًا.)'}
             </p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <div className="w-40">
+                <Label htmlFor="rt-audit-hours">مهلة التدقيق (ساعات)</Label>
+                <Input
+                  id="rt-audit-hours"
+                  type="number"
+                  min={1}
+                  max={720}
+                  inputMode="numeric"
+                  value={auditHours}
+                  disabled={!executor.length || !auditor.length}
+                  onChange={(e) => setAuditHours(e.target.value)}
+                  placeholder="بلا مهلة"
+                />
+              </div>
+              <p className="flex-1 pb-2 text-xs text-gray-500">
+                مثل 24: إن لم يدقق المدقق خلالها يُغلق الطلب «تدقيق تلقائي» ولا يدققه بعدها، ويُذكَّر قبل انتهائها بـ4 ساعات.
+                تبدأ من وصول الطلب إليه، وتتوقف أثناء «ملاحظة تدقيق» ثم تبدأ من جديد حين يعيده المنفّذ.
+              </p>
+            </div>
           </div>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
@@ -373,7 +398,12 @@ export function RequestTypesPage() {
                           </span>
                           {t.executor && <span className="ms-2 text-xs text-violet-700">← يُنفّذه {t.executor.full_name}</span>}
                           {t.allow_presigned && <span className="ms-2 text-xs text-gray-500">· يقبل الموقّع مسبقًا</span>}
-                          {t.auditor && <span className="ms-2 text-xs text-sky-700">← يدققه {t.auditor.full_name}</span>}
+                          {t.auditor && (
+                            <span className="ms-2 text-xs text-sky-700">
+                              ← يدققه {t.auditor.full_name}
+                              {t.audit_hours ? ` خلال ${t.audit_hours} ساعة` : ''}
+                            </span>
+                          )}
                         </span>
                         <span className="flex gap-1">
                           <Button size="sm" variant="ghost" onClick={() => startEdit(t)} data-testid="request-type-edit">

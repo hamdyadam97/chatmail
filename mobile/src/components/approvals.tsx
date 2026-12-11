@@ -15,7 +15,7 @@ const STYLES: Record<RequestStatus, { color: string; bg: string }> = {
 
 export function StatusChip({ status, request }: {
   status: RequestStatus;
-  request?: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state'>;
+  request?: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state' | 'audit_auto'>;
 }) {
   const exec = request ? executionLabel(request) : null;
   if (exec) {

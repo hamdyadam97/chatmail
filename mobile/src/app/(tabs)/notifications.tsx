@@ -30,6 +30,8 @@ const ICONS: Record<string, IconName> = {
   approval_to_audit: 'shield-checkmark-outline',
   approval_audit_flagged: 'alert-circle-outline',
   approval_audited: 'shield-checkmark',
+  approval_audit_due: 'timer-outline',
+  approval_audit_auto: 'shield-checkmark-outline',
   approval_presigned: 'create-outline',
   approval_disputed: 'alert-circle',
   reminder_meeting: 'people-outline',

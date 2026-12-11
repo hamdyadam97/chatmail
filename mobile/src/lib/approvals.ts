@@ -77,6 +77,9 @@ export interface ApprovalRequest {
   auditor?: UserRef | null;
   audit_state?: '' | 'pending' | 'flagged' | 'passed';
   audited_at?: string | null;
+  /** «مهلة التدقيق»: حتى متى يستطيع المدقق التدقيق؛ و«تدقيق تلقائي» حين انتهت. */
+  audit_due_at?: string | null;
+  audit_auto?: boolean;
   can_audit?: boolean;
   can_resend_audit?: boolean;
 }
@@ -120,9 +123,11 @@ export interface ExecutorSummary {
 }
 
 /** الحالة كما تُعرض: لطلب له منفّذ «بانتظار التنفيذ» / «تعذّر التنفيذ» / «منفَّذ». */
-export function executionLabel(r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state'>): string | null {
+export function executionLabel(
+  r: Pick<ApprovalRequest, 'status' | 'executor' | 'execution_blocked_at' | 'audit_state' | 'audit_auto'>,
+): string | null {
   if (r.status === 'completed' && r.audit_state) {
-    return { pending: 'بانتظار التدقيق', flagged: 'ملاحظة تدقيق', passed: 'مدقَّق ✓' }[r.audit_state];
+    return { pending: 'بانتظار التدقيق', flagged: 'ملاحظة تدقيق', passed: r.audit_auto ? 'تدقيق تلقائي' : 'مدقَّق ✓' }[r.audit_state];
   }
   if (!r.executor) return null;
   if (r.status === 'completed') return 'منفَّذ ✓';
@@ -168,6 +173,7 @@ export const EVENT_LABELS: Record<string, string> = {
   audit_passed: 'دقّق الطلب — سليم',
   audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
   audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
+  audit_auto_passed: 'انتهت مهلة تدقيقه — أُغلق «تدقيق تلقائي»',
 };
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */

@@ -33,6 +33,8 @@ const INVALIDATES: Record<string, string[][]> = {
   approval_to_audit: [['approvals']],
   approval_audit_flagged: [['approvals']],
   approval_audited: [['approvals']],
+  approval_audit_due: [['approvals']],
+  approval_audit_auto: [['approvals']],
   approval_presigned: [['approvals']],
   approval_disputed: [['approvals']],
   reminder_meeting: [['reminders']],

@@ -61,6 +61,8 @@ class Notification(models.Model):
         ("approval_to_audit", "طلب منفَّذ بانتظار تدقيقك"),
         ("approval_audit_flagged", "ملاحظة تدقيق على طلب نفّذته"),
         ("approval_audited", "تم تدقيق طلب"),
+        ("approval_audit_due", "مهلة تدقيق طلب تنتهي قريبًا"),
+        ("approval_audit_auto", "تدقيق تلقائي لطلب — انتهت مهلة المدقق"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

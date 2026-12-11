@@ -1367,8 +1367,9 @@ def execute(user, req, *, note: str = "", data: bytes | None = None, filename: s
         auditor = req.workflow.auditor if req.workflow_id else None
         if auditor is not None and auditor.is_active and auditor.id != user.id:
             req.auditor, req.audit_state = auditor, "pending"
+            _start_audit_clock(req)
         req.save(update_fields=["status", "completed_at", "execution_blocked_at", "execution_file",
-                                "auditor", "audit_state"])
+                                "auditor", "audit_state", "audit_due_at", "audit_reminded_at"])
         _record(req, "executed", user, req.current_step_order or 1, note=note)
         notify(_execution_audience(req, user), "approval_executed", ref_type="approval_request", ref_id=req.id, actor=user)
         if req.audit_state == "pending":
@@ -1385,7 +1386,21 @@ AUDIT_STAGES = ("waiting", "flagged", "passed")
 
 
 def can_audit(user, req) -> bool:
-    return req.status == "completed" and req.audit_state == "pending" and req.auditor_id == user.id
+    return (req.status == "completed" and req.audit_state == "pending" and req.auditor_id == user.id
+            and not audit_overdue(req))
+
+
+def audit_overdue(req, now=None) -> bool:
+    """«مهلة التدقيق» ran out: the auditor can no longer audit; the hourly
+    expire_audits closes it as «تدقيق تلقائي»."""
+    return req.audit_due_at is not None and req.audit_due_at <= (now or timezone.now())
+
+
+def _start_audit_clock(req, now=None) -> None:
+    """The request is with the auditor (again): the type's «مهلة التدقيق» starts now."""
+    hours = req.workflow.audit_hours if req.workflow_id else None
+    req.audit_due_at = (now or timezone.now()) + timedelta(hours=hours) if hours else None
+    req.audit_reminded_at = None
 
 
 def can_resend_audit(user, req) -> bool:
@@ -1419,7 +1434,8 @@ def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
             raise Conflict("الطلب ليس بانتظار التدقيق.")
         req.audit_state = "passed" if passed else "flagged"
         req.audited_at = timezone.now() if passed else None
-        req.save(update_fields=["audit_state", "audited_at"])
+        req.audit_due_at = None  # flagged: the clock stops while the executor answers
+        req.save(update_fields=["audit_state", "audited_at", "audit_due_at"])
         _record(req, "audit_passed" if passed else "audit_flagged", user, req.current_step_order or 1, note=note)
         if passed:
             to = sorted({req.requested_by_id, req.executor_id} - {None, user.id}, key=str)
@@ -1445,7 +1461,8 @@ def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filena
         if not can_resend_audit(user, req):
             raise Conflict("الطلب ليس عليه ملاحظة تدقيق.")
         req.audit_state = "pending"
-        fields = ["audit_state"]
+        _start_audit_clock(req)  # the auditor gets the full time again
+        fields = ["audit_state", "audit_due_at", "audit_reminded_at"]
         if stored is not None:
             req.execution_file = stored
             fields.append("execution_file")
@@ -1471,10 +1488,67 @@ def assign_auditor(workflow, auditor) -> int:
         if req.auditor_id == auditor.id or req.executor_id == auditor.id:
             continue
         req.auditor = auditor
-        req.save(update_fields=["auditor"])
+        fields = ["auditor"]
+        if req.audit_state == "pending":
+            _start_audit_clock(req)  # the new auditor gets the full time
+            fields += ["audit_due_at", "audit_reminded_at"]
+        req.save(update_fields=fields)
         _add_cc_reader(req, auditor)
         moved += 1
     return moved
+
+
+AUDIT_REMIND_BEFORE_HOURS = 4
+
+
+def expire_audits(now=None) -> dict:
+    """Hourly («مهلة التدقيق»، user decision 2026-12-11), idempotent:
+    1. audits waiting without a deadline in a type that has one (filed before
+       it was set, or before this existed) start their clock now — never at once;
+       a type whose deadline was removed drops it from its waiting audits;
+    2. the auditor is reminded once, 4 hours before (half the time if shorter);
+    3. past the deadline: closed as audited by itself («تدقيق تلقائي») — the
+       auditor, the requester and the executor are told."""
+    now = now or timezone.now()
+    waiting = ApprovalRequest.objects.filter(status="completed", audit_state="pending")
+    started = 0
+    for req in waiting.filter(audit_due_at__isnull=True, workflow__audit_hours__isnull=False).select_related("workflow"):
+        _start_audit_clock(req, now)
+        req.save(update_fields=["audit_due_at", "audit_reminded_at"])
+        started += 1
+    dropped = waiting.filter(audit_due_at__isnull=False, workflow__audit_hours__isnull=True).update(
+        audit_due_at=None, audit_reminded_at=None)
+
+    reminded = 0
+    for req in waiting.filter(audit_due_at__gt=now, audit_reminded_at__isnull=True).select_related("workflow"):
+        hours = (req.workflow.audit_hours if req.workflow_id else None) or 0
+        lead = timedelta(hours=min(AUDIT_REMIND_BEFORE_HOURS, hours / 2)) if hours else timedelta(0)
+        if req.audit_due_at - lead > now:
+            continue
+        with transaction.atomic():
+            n = ApprovalRequest.objects.filter(pk=req.pk, audit_state="pending", audit_reminded_at__isnull=True).update(
+                audit_reminded_at=now)
+            if n and req.auditor_id:
+                notify([req.auditor_id], "approval_audit_due", ref_type="approval_request", ref_id=req.id, actor=None)
+        reminded += n
+
+    closed = 0
+    for pk in list(waiting.filter(audit_due_at__lte=now).values_list("pk", flat=True)):
+        with transaction.atomic():
+            req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workflow").get(pk=pk)
+            if req.status != "completed" or req.audit_state != "pending" or not audit_overdue(req, now):
+                continue
+            hours = req.workflow.audit_hours if req.workflow_id else None
+            req.audit_state, req.audited_at, req.audit_auto, req.audit_due_at = "passed", now, True, None
+            req.save(update_fields=["audit_state", "audited_at", "audit_auto", "audit_due_at"])
+            actor = req.auditor or req.executor or req.requested_by
+            _record(req, "audit_auto_passed", actor, req.current_step_order or 1)
+            to = sorted({req.auditor_id, req.requested_by_id, req.executor_id} - {None}, key=str)
+            notify(to, "approval_audit_auto", ref_type="approval_request", ref_id=req.id, actor=None)
+        log(actor=None, action="approval_audit_auto_passed", target_type="approval_request", target_id=req.id,
+            metadata={"hours": hours})
+        closed += 1
+    return {"started": started, "dropped": dropped, "reminded": reminded, "closed": closed}
 
 
 def auditor_requests(user, *, stage=""):

@@ -134,3 +134,107 @@ def test_changing_the_auditor_moves_open_audits(api_client, setup, user_factory)
     req = ApprovalRequest.objects.get(id=rid)
     assert req.auditor_id == other.id
     assert api_client.get(f"{API}{rid}/", **auth(api_client, "au_aud2")).json()["can_audit"]
+
+
+# --- «مهلة التدقيق» (user decision 2026-12-11) -------------------------------------------------
+
+def _with_deadline(api_client, s, hours=24):
+    r = api_client.patch(s["wf_url"], {"executor_id": str(s["acc"].id), "auditor_id": str(s["aud"].id),
+                                       "audit_hours": hours}, format="json", **s["h"]["sr_admin"])
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def test_admin_sets_the_audit_deadline(api_client, setup):
+    s, h = setup, setup["h"]
+    assert _with_deadline(api_client, s)["audit_hours"] == 24
+    for bad in (0, 721):
+        assert api_client.patch(s["wf_url"], {"audit_hours": bad}, format="json", **h["sr_admin"]).status_code == 400
+    assert api_client.patch(s["wf_url"], {"audit_hours": None}, format="json", **h["sr_admin"]).json()["audit_hours"] is None
+    _with_deadline(api_client, s, 48)
+    # No auditor, no deadline.
+    assert api_client.patch(s["wf_url"], {"auditor_id": None}, format="json", **h["sr_admin"]).json()["audit_hours"] is None
+    assert AuditLog.objects.filter(action="approval_workflow_updated").last().metadata["audit_hours"] is None
+
+
+def test_overdue_audit_closes_by_itself(api_client, setup):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 24)
+    rid = _approved(api_client, s)
+    start = timezone.now()
+    done = api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"]).json()
+    due = ApprovalRequest.objects.get(id=rid).audit_due_at
+    assert done["audit_due_at"] and timedelta(hours=23, minutes=59) < due - start < timedelta(hours=24, minutes=1)
+
+    # Not yet: nothing; 4 hours before: one reminder to the auditor (once).
+    assert expire_audits(start + timedelta(hours=10)) == {"started": 0, "dropped": 0, "reminded": 0, "closed": 0}
+    assert expire_audits(start + timedelta(hours=21))["reminded"] == 1
+    assert expire_audits(start + timedelta(hours=22))["reminded"] == 0
+    assert Notification.objects.filter(user=s["aud"], kind="approval_audit_due", ref_id=rid).count() == 1
+
+    # Past the deadline the auditor can no longer audit, even before the hourly run.
+    ApprovalRequest.objects.filter(id=rid).update(audit_due_at=timezone.now() - timedelta(minutes=1))
+    assert not api_client.get(f"{API}{rid}/", **h["au_aud"]).json()["can_audit"]
+    assert api_client.post(f"{API}{rid}/audit/", {"result": "passed"}, format="json", **h["au_aud"]).status_code == 403
+
+    assert expire_audits()["closed"] == 1
+    assert expire_audits()["closed"] == 0
+    got = api_client.get(f"{API}{rid}/", **h["au_aud"]).json()
+    assert got["audit_state"] == "passed" and got["audit_auto"] and got["audited_at"] and got["audit_due_at"] is None
+    assert got["events"][-1]["kind"] == "audit_auto_passed" and got["events"][-1]["actor"]["id"] == str(s["aud"].id)
+    for u in (s["aud"], s["emp"], s["acc"]):
+        assert Notification.objects.filter(user=u, kind="approval_audit_auto", ref_id=rid).count() == 1
+    assert AuditLog.objects.get(action="approval_audit_auto_passed").metadata == {"hours": 24}
+    assert api_client.get(f"{API}audit-summary/", **h["au_aud"]).json()["counts"]["passed"] == 1
+
+
+def test_audit_note_stops_the_clock_and_resend_restarts_it(api_client, setup):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 24)
+    rid = _approved(api_client, s)
+    api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"])
+    api_client.post(f"{API}{rid}/audit/", {"result": "flagged", "note": "ناقص"}, format="json", **h["au_aud"])
+    assert ApprovalRequest.objects.get(id=rid).audit_due_at is None
+    assert expire_audits(timezone.now() + timedelta(days=5))["closed"] == 0
+    assert ApprovalRequest.objects.get(id=rid).audit_state == "flagged"
+    before = timezone.now()
+    api_client.post(f"{API}{rid}/audit-resend/", {"note": "تم"}, format="json", **h["au_acc"])
+    due = ApprovalRequest.objects.get(id=rid).audit_due_at
+    assert due - before >= timedelta(hours=23, minutes=59)
+
+
+def test_waiting_audits_start_their_clock_when_the_deadline_is_set(api_client, setup):
+    """Audits already waiting when the type gets a deadline: it starts then, never closing them at once."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    s, h = setup, setup["h"]
+    api_client.patch(s["wf_url"], {"executor_id": str(s["acc"].id), "auditor_id": str(s["aud"].id)},
+                     format="json", **h["sr_admin"])
+    rid = _approved(api_client, s)
+    api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"])
+    ApprovalRequest.objects.filter(id=rid).update(completed_at=timezone.now() - timedelta(days=10))
+    assert ApprovalRequest.objects.get(id=rid).audit_due_at is None
+    api_client.patch(s["wf_url"], {"audit_hours": 24}, format="json", **h["sr_admin"])
+    now = timezone.now()
+    assert expire_audits(now) == {"started": 1, "dropped": 0, "reminded": 0, "closed": 0}
+    assert ApprovalRequest.objects.get(id=rid).audit_due_at == now + timedelta(hours=24)
+    # The deadline removed: waiting audits drop it.
+    api_client.patch(s["wf_url"], {"audit_hours": None}, format="json", **h["sr_admin"])
+    assert expire_audits(now)["dropped"] == 1
+    assert expire_audits(now + timedelta(days=3))["closed"] == 0

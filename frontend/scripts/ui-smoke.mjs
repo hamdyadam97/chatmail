@@ -1908,8 +1908,10 @@ async function main() {
     await admin.page.fill('#rt-auditor', 'خالد').catch(() => undefined);
     await admin.page.locator('[role="listbox"] [role="option"]:has-text("خالد الدوسري")').first().click({ timeout: 10000 }).catch(() => undefined);
     await admin.page.locator('h2:has-text("أنواع الطلبات بتوقيع")').click().catch(() => undefined);
+    // «مهلة التدقيق»: 24 ساعة.
+    await admin.page.fill('#rt-audit-hours', '24').catch(() => undefined);
     await admin.page.getByRole('button', { name: 'حفظ التعديل' }).click({ timeout: 10000 }).catch(() => undefined);
-    const auditorSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف"):has-text("يدققه خالد الدوسري")')
+    const auditorSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف"):has-text("يدققه خالد الدوسري خلال 24 ساعة")')
       .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     if (!auditorSaved) console.log(`    لقطة: ${await shot(admin, 'type-auditor')}`);
     // نعيد الطلب نفسه «بانتظار التنفيذ» لينفّذه محمد من جديد بعد تحديد المدقق.
@@ -1927,6 +1929,7 @@ async function main() {
     const inAuditTab = await manager.page.locator(`[data-testid="audit-list"] a[href="/approvals/${followId}"]`).waitFor({ timeout: 15000 })
       .then(() => true).catch(() => false);
     await manager.page.goto(followUrl);
+    const dueShown = await manager.page.locator('[data-testid="audit-due"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await manager.page.getByTestId('audit-mode-flagged').click({ timeout: 15000 }).catch(() => undefined);
     await manager.page.fill('#audit-note', 'الإيصال غير واضح — أرفق نسخة أوضح').catch(() => undefined);
     await manager.page.getByTestId('audit-submit').click({ timeout: 10000 }).catch(() => undefined);
@@ -1956,6 +1959,26 @@ async function main() {
     check('التدقيق بعد التنفيذ: يصل للمدقق، «ملاحظة تدقيق» تعيده للمنفّذ، يرد بإيصال جديد، ثم «سليم»',
       auditorSaved && toAuditBadge && inAuditTab && flaggedBadge && resendShown && passedBadge && auditDb,
       `type=${auditorSaved} pending=${toAuditBadge} tab=${inAuditTab} flagged=${flaggedBadge} resend=${resendShown} passed=${passedBadge} db=${auditDb}`);
+    // «مهلة التدقيق»: الطلب نفسه بانتظار التدقيق ومهلته انتهت ← المهمة الدورية تغلقه «تدقيق تلقائي».
+    await runPython(
+      'from datetime import timedelta; from django.utils import timezone; from django.core.management import call_command; ' +
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+        `R.objects.filter(id=${JSON.stringify(followId)}).update(audit_state="pending", audited_at=None, audit_due_at=timezone.now() - timedelta(minutes=5)); ` +
+        'call_command("expire_audits")',
+    ).catch(() => undefined);
+    await manager.page.goto(followUrl);
+    const autoBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("تدقيق تلقائي")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const noPanel = (await manager.page.locator('[data-testid="audit-panel"]').count()) === 0;
+    const autoEvent = await manager.page.getByText('انتهت مهلة تدقيقه').first().isVisible({ timeout: 5000 }).catch(() => false);
+    const autoDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.audit_state == "passed" and r.audit_auto; ` +
+        'assert N.objects.filter(user=r.auditor, ref_id=r.id, kind="approval_audit_auto").exists()',
+    ).then(() => true).catch(() => false);
+    check('مهلة التدقيق: 24 ساعة من «أنواع الطلبات»، تظهر للمدقق، وبعد انتهائها يُغلق الطلب «تدقيق تلقائي» بلا لوحة تدقيق',
+      dueShown && autoBadge && noPanel && autoEvent && autoDb,
+      `due=${dueShown} badge=${autoBadge} noPanel=${noPanel} event=${autoEvent} db=${autoDb}`);
 
     {
       // مدير النظام (أكثر من طلب في «وصلتني»): البحث والنوع يضيّقان ثم يرجعان.

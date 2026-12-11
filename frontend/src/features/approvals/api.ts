@@ -40,7 +40,7 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent';
+  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
@@ -148,6 +148,9 @@ export interface ApprovalRequest {
   auditor?: UserRef | null;
   audit_state?: AuditState;
   audited_at?: string | null;
+  /** «مهلة التدقيق»: حتى متى يستطيع المدقق التدقيق؛ و«تدقيق تلقائي» حين انتهت. */
+  audit_due_at?: string | null;
+  audit_auto?: boolean;
   /** أنا المدقق والطلب بانتظار التدقيق: «سليم» / «ملاحظة تدقيق». */
   can_audit?: boolean;
   /** أنا المنفّذ وعلى الطلب ملاحظة تدقيق: «أُعيد للتدقيق». */
@@ -215,6 +218,8 @@ export interface WorkflowTemplate {
   allow_presigned?: boolean;
   /** «بعد التنفيذ يدققه». */
   auditor?: UserRef | null;
+  /** «مهلة التدقيق» بالساعات؛ بعدها يُغلق «تدقيق تلقائي». */
+  audit_hours?: number | null;
   /** «من يقدّمه»: [] كل الموظفين. */
   filer_roles?: FilerRole[];
   /** في «طلب جديد»: من يمكن ذكره موقّعًا (معتمدو النوع لي). */
@@ -331,6 +336,7 @@ export const approvalsApi = {
     executor_id?: string | null;
     allow_presigned?: boolean;
     auditor_id?: string | null;
+    audit_hours?: number | null;
     filer_roles?: FilerRole[];
   }) => apiFetch<WorkflowTemplate>('/approvals/workflows/', { method: 'POST', body }),
   /** «لم أوقّعه»: الموقّع المذكور لطلب رُفع موقّعًا مسبقًا. */
@@ -353,6 +359,7 @@ export const approvalsApi = {
       executor_id?: string | null;
       allow_presigned?: boolean;
       auditor_id?: string | null;
+      audit_hours?: number | null;
       filer_roles?: FilerRole[];
     },
   ) => apiFetch<WorkflowTemplate>(`/approvals/workflows/${id}/`, { method: 'PATCH', body }),
@@ -457,4 +464,5 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   audit_passed: 'دقّق الطلب — سليم',
   audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
   audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
+  audit_auto_passed: 'انتهت مهلة تدقيقه — أُغلق «تدقيق تلقائي»',
 };
