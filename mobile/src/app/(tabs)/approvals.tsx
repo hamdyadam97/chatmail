@@ -9,6 +9,7 @@ import { StatusChip } from '@/components/approvals';
 import { Avatar, Empty, Header, Loading, T, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { branchAuditsApi, type BranchAuditMeta } from '@/lib/branchAudits';
 import {
   approvalsApi,
   requestTitle,
@@ -110,6 +111,8 @@ export default function ApprovalsScreen() {
   const [lq, setLq] = useState('');
   const [typeSel, setTypeSel] = useState<{ id: string; name: string } | null>(null);
   const [typePicking, setTypePicking] = useState(false);
+  // «طلبات التدقيق» للفروع: الرابط لمن له فيها شيء.
+  const [auditMeta, setAuditMeta] = useState<BranchAuditMeta | null>(null);
 
   const load = useCallback(
     async (which: Box) => {
@@ -121,6 +124,7 @@ export default function ApprovalsScreen() {
         /* التبويب اختياري */
       }
       approvalsApi.auditSummary().then(setAudit).catch(() => undefined);
+      branchAuditsApi.meta().then(setAuditMeta).catch(() => undefined);
       try {
         if (which === 'auditor') {
           setItems(await approvalsApi.auditList(auditStage));
@@ -222,7 +226,21 @@ export default function ApprovalsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title="الموافقات" />
+      <Header
+        title="الموافقات"
+        right={
+          auditMeta && (auditMeta.can_file || auditMeta.is_executive || auditMeta.has_any || auditMeta.can_report) ? (
+            <Pressable
+              hitSlop={8}
+              onPress={() => router.push('/branch-audits')}
+              style={{ flexDirection: row, alignItems: 'center', gap: 4 }}
+            >
+              <Ionicons name="clipboard-outline" size={20} color={colors.navy} />
+              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14 }}>طلبات التدقيق</Text>
+            </Pressable>
+          ) : undefined
+        }
+      />
       {boxes.length > 3 ? (
         <View style={{ flexGrow: 0 }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.segment, { flexDirection: row }]}>

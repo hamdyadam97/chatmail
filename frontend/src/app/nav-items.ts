@@ -23,7 +23,7 @@ export const RAIL_ITEMS: RailItem[] = [
   { to: '/mail/inbox', label: 'البريد', icon: Mail, match: ['/mail', '/correspondence', '/compose', '/inbox', '/sent', '/drafts'] },
   { to: '/chat', label: 'المحادثات', icon: MessagesSquare, match: ['/chat', '/direct-messages', '/group-chats', '/channels'] },
   { to: '/announcements', label: 'التعاميم', icon: Megaphone, match: ['/announcements'] },
-  { to: '/approvals', label: 'الموافقات', icon: CheckCheck, match: ['/approvals'] },
+  { to: '/approvals', label: 'الموافقات', icon: CheckCheck, match: ['/approvals', '/branch-audits'] },
   { to: '/reminders', label: 'التذكيرات', icon: AlarmClock, match: ['/reminders'] },
   { to: '/appointments', label: 'المواعيد', icon: CalendarDays, match: ['/appointments'] },
   { to: '/search', label: 'البحث', icon: Search, match: ['/search'] },

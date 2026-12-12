@@ -788,13 +788,20 @@ def can_download(user, stored_file) -> bool:
         # The signed copy of a request, or a document that replaced the original
         # on resubmission: whoever reads the request's correspondence.
         from apps.approvals.models import ApprovalRequest
+        from apps.branch_audits.models import BranchAuditRequest
 
-        return any(
+        if any(
             can_read(user, r.correspondence)
             for r in ApprovalRequest.objects.filter(
                 Q(signed_file=stored_file) | Q(source_file=stored_file) | Q(execution_file=stored_file)
                 | Q(files__source_file=stored_file) | Q(files__signed_file=stored_file)
             ).distinct().select_related("correspondence")
+        ):
+            return True
+        # A file of a branch's answer to an audit request: whoever reads the request.
+        return any(
+            can_read(user, r.correspondence)
+            for r in BranchAuditRequest.objects.filter(events__files=stored_file).distinct().select_related("correspondence")
         )
     return any(can_read(user, b.correspondence) for b in bindings) or officer_may_download(user, stored_file)
 

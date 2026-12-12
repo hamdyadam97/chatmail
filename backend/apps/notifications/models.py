@@ -63,6 +63,15 @@ class Notification(models.Model):
         ("approval_audited", "تم تدقيق طلب"),
         ("approval_audit_due", "مهلة تدقيق طلب تنتهي قريبًا"),
         ("approval_audit_auto", "تدقيق تلقائي لطلب — انتهت مهلة المدقق"),
+        ("branch_audit_new", "طلب تدقيق جديد للفرع"),
+        ("branch_audit_due", "مهلة طلب تدقيق تنتهي قريبًا"),
+        ("branch_audit_overdue", "إنذار — انتهت مهلة طلب تدقيق"),
+        ("branch_audit_escalated", "طلب تدقيق متأخر — بانتظار قرار"),
+        ("branch_audit_still_open", "طلب تدقيق متأخر ما زال دون رد"),
+        ("branch_audit_answered", "رد الفرع على طلب تدقيق"),
+        ("branch_audit_returned", "أُعيد طلب تدقيق للفرع"),
+        ("branch_audit_closed", "أُغلق طلب تدقيق"),
+        ("branch_audit_decision", "قرار على طلب تدقيق متأخر"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

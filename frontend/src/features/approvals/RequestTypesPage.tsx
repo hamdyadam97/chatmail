@@ -5,6 +5,7 @@ import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
+import { BranchAuditSettingsCard } from '../branch-audits/pages';
 import { approvalsApi, ROLE_OPTIONS, ROLE_SCOPE, SCOPE_OPTIONS, type FilerRole, type SelectorScope, type WorkflowTemplate } from './api';
 
 /** role = USER_PICK: موظف محدد بالاسم بدل الدور. */
@@ -349,6 +350,8 @@ export function RequestTypesPage() {
       </Card>
 
       <ObserversCard />
+
+      <BranchAuditSettingsCard />
 
       {isLoading ? (
         <div className="flex justify-center py-8">

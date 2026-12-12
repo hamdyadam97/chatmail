@@ -6,6 +6,7 @@ import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
+import { useBranchAuditMeta } from '../branch-audits/pages';
 import { correspondenceApi } from '../correspondence/api';
 import { RecipientPicker } from '../correspondence/components';
 import {
@@ -1018,6 +1019,7 @@ export function Approvals() {
   // «للتدقيق»: لمدقق نوع، أو لمن وصله طلب ليدققه.
   const { data: auditSummary } = useQuery({ queryKey: ['approvals', 'audit-summary'], queryFn: approvalsApi.auditSummary });
   const toAudit = auditSummary?.counts.waiting ?? 0;
+  const { data: auditMeta } = useBranchAuditMeta();
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
     ...((executorSummary?.total ?? 0) > 0
@@ -1039,6 +1041,11 @@ export function Approvals() {
           <Link to="/verify-signature" className="me-auto ms-3 text-sm text-primary-700 hover:underline">
             التحقق من توقيع
           </Link>
+          {auditMeta && (auditMeta.can_file || auditMeta.is_executive || auditMeta.has_any || auditMeta.can_report) && (
+            <Link to="/branch-audits" className="text-sm text-primary-700 hover:underline" data-testid="ba-link">
+              طلبات التدقيق
+            </Link>
+          )}
           {(types?.length ?? 0) > 0 && !creating && (
             <Button size="sm" onClick={() => setCreating(true)}>
               <FilePlus2 className="h-4 w-4" />

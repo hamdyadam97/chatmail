@@ -5,6 +5,7 @@ import LoginPage from '../features/auth/LoginPage';
 import { MailLayout } from '../features/mail/MailLayout';
 import { ChatWorkspace } from '../features/chat/ChatWorkspace';
 import { ApprovalsPages } from '../features/approvals/pages';
+import { BranchAuditsPages } from '../features/branch-audits/pages';
 import { AnnouncementsPages } from '../features/announcements/pages';
 import { EmployeesPages } from '../features/employees/pages';
 import { OrgPages } from '../features/org/pages';
@@ -68,6 +69,8 @@ export const router = createBrowserRouter([
 
       { path: 'approvals', element: <ApprovalsPages.Approvals /> },
       { path: 'approvals/:id', element: <ApprovalsPages.Detail /> },
+      { path: 'branch-audits', element: <BranchAuditsPages.List /> },
+      { path: 'branch-audits/:id', element: <BranchAuditsPages.Detail /> },
       { path: 'announcements', element: <AnnouncementsPages.Announcements /> },
       { path: 'announcements/new', element: <AnnouncementsPages.Compose /> },
       { path: 'announcements/:id', element: <AnnouncementsPages.Detail /> },

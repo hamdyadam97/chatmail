@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     "apps.correspondence",
     "apps.notifications",
     "apps.approvals",
+    "apps.branch_audits",
     "apps.announcements",
     "apps.reports",
     "apps.archive",

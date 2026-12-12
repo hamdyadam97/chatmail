@@ -64,6 +64,15 @@ TITLES = {
     "approval_audited": "تم تدقيق طلب — سليم",
     "approval_audit_due": "مهلة تدقيق طلب تنتهي قريبًا — دقّقه قبل أن يُغلق تلقائيًا",
     "approval_audit_auto": "تدقيق تلقائي لطلب — انتهت مهلة المدقق",
+    "branch_audit_new": "وصل فرعك طلب تدقيق — الرد خلال المهلة",
+    "branch_audit_due": "مهلة طلب تدقيق تنتهي قريبًا — رُدّ قبل تسجيل إنذار",
+    "branch_audit_overdue": "انتهت مهلة طلب تدقيق دون رد — سُجّل إنذار",
+    "branch_audit_escalated": "طلب تدقيق أُرسل لفرع ولم يُنجَز في المهلة — برجاء اتخاذ قرار",
+    "branch_audit_still_open": "طلب تدقيق متأخر ما زال دون رد",
+    "branch_audit_answered": "رد الفرع على طلب تدقيق",
+    "branch_audit_returned": "أُعيد طلب تدقيق للفرع بملاحظة — مهلة جديدة",
+    "branch_audit_closed": "أُغلق طلب تدقيق",
+    "branch_audit_decision": "قرار من المدير التنفيذي على طلب تدقيق متأخر",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -91,6 +100,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/correspondence/{ref_id}"
     if ref_type == "approval_request" and ref_id:
         return f"/approvals/{ref_id}"
+    if ref_type == "branch_audit" and ref_id:
+        return f"/branch-audits/{ref_id}"
     if ref_type == "announcement" and ref_id:
         return f"/announcements/{ref_id}"
     if ref_type == "external_message" and ref_id:

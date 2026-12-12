@@ -2089,6 +2089,96 @@ async function main() {
     check('«تذكير بموعد» من رد في محادثة بدأتها: الحضور جاهزون والعنوان عنوان الأصل',
       fromReplyTitle.trim() === subject && fromReplyPeople.includes('محمد الشهري'), `title=${fromReplyTitle.slice(0, 30)} people=${fromReplyPeople.includes('محمد الشهري')}`);
 
+    section('8ز) طلبات التدقيق للفروع');
+    {
+      // المسؤول: سارة ترسل طلبات التدقيق، ومحمد محاسب فرع الرياض (مديره خالد).
+      const ap = admin.page;
+      await ap.goto(`${UI}/request-types`);
+      await ap.locator('[data-testid="ba-settings"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await ap.fill('#ba-filers', 'سارة').catch(() => undefined);
+      await ap.locator('[role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await ap.locator('[data-testid="ba-settings"] h3').click().catch(() => undefined);
+      const row = ap.locator('[data-testid="ba-branch-row"]:has-text("خالد الدوسري")').first();
+      await row.locator('input').first().fill('محمد').catch(() => undefined);
+      await row.locator('[role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await ap.locator('[data-testid="ba-settings"] h3').click().catch(() => undefined);
+      await ap.getByTestId('ba-settings-save').click({ timeout: 10000 }).catch(() => undefined);
+      const settingsSaved = await ap.locator('[data-testid="ba-settings-msg"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!settingsSaved) console.log(`    لقطة: ${await shot(admin, 'ba-settings')}`);
+
+      // سارة: «طلبات التدقيق» من الموافقات ← طلب جديد لفرع الرياض.
+      const sp = sara.page;
+      await sp.goto(`${UI}/approvals`);
+      const linkShown = await sp.getByTestId('ba-link').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await sp.goto(`${UI}/branch-audits`);
+      await sp.getByTestId('ba-new-btn').click({ timeout: 15000 }).catch(() => undefined);
+      await sp.locator('#ba-branch option:has-text("الرياض")').first().waitFor({ state: 'attached', timeout: 15000 }).catch(() => undefined);
+      const ryd = await sp.evaluate(() => [...document.querySelectorAll('#ba-branch option')].find((o) => o.textContent?.includes('الرياض'))?.value ?? '');
+      await sp.selectOption('#ba-branch', ryd).catch(() => undefined);
+      await sp.fill('#ba-title', 'إيراد يوم الخميس').catch(() => undefined);
+      await sp.fill('#ba-note', 'راجعوا إيراد الخميس وأرسلوا الكشف').catch(() => undefined);
+      await sp.getByTestId('ba-send').click({ timeout: 10000 }).catch(() => undefined);
+      await sp.waitForURL(/\/branch-audits\/[0-9a-f-]{36}$/, { timeout: 15000 }).catch(() => undefined);
+      const baUrl = sp.url();
+      const baId = baUrl.split('/').pop() ?? '';
+      const recipients = await sp.getByTestId('ba-recipients').innerText({ timeout: 15000 }).catch(() => '');
+      const sentOk = /[0-9a-f-]{36}$/.test(baUrl) && recipients.includes('خالد الدوسري') && recipients.includes('محمد الشهري');
+      if (!sentOk) console.log(`    لقطة: ${await shot(sara, 'ba-new')}`);
+      check('طلب تدقيق: المسؤول يحدد المرسِل ومحاسب الفرع، وسارة ترسله لفرع الرياض فيصل لمديره ومحاسبه في طلب واحد',
+        settingsSaved && linkShown && sentOk, `settings=${settingsSaved} link=${linkShown} sent=${sentOk} to=${recipients.slice(0, 60)}`);
+
+      // المحاسب يرد ← سارة تعيده بملاحظة ← تنتهي المهلة (المهمة الدورية) ← إنذار والمدير التنفيذي يقرر.
+      await mohamed2.page.goto(`${UI}/branch-audits/${baId}`);
+      await mohamed2.page.fill('#ba-answer-note', 'أرسلنا الكشف').catch(() => undefined);
+      await mohamed2.page.getByTestId('ba-answer-send').click({ timeout: 15000 }).catch(() => undefined);
+      const answered = await mohamed2.page.locator('[data-testid="ba-status"][data-status="answered"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await sp.goto(`${UI}/branch-audits/${baId}`);
+      await sp.fill('#ba-review-note', 'الكشف ناقص يوم الجمعة').catch(() => undefined);
+      await sp.getByTestId('ba-return').click({ timeout: 15000 }).catch(() => undefined);
+      const returned = await sp.locator('[data-testid="ba-status"][data-status="open"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await runPython(
+        'from datetime import timedelta; from django.utils import timezone; from django.core.management import call_command; ' +
+          'from apps.branch_audits.models import BranchAuditRequest as R; ' +
+          `R.objects.filter(id=${JSON.stringify(baId)}).update(due_at=timezone.now() - timedelta(minutes=5)); ` +
+          'call_command("branch_audit_deadlines")',
+      ).catch(() => undefined);
+      const xp = archivist.page;
+      await xp.goto(`${UI}/branch-audits/${baId}`);
+      const overdueShown = await xp.locator('[data-testid="ba-status"][data-status="overdue"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const warningEvent = await xp.locator('[data-testid="ba-event"][data-kind="overdue"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await xp.locator('[data-testid="ba-decide-panel"] button:has-text("خصم")').click({ timeout: 15000 }).catch(() => undefined);
+      await xp.fill('#ba-amount', '1').catch(() => undefined);
+      await xp.fill('#ba-decide-note', 'تأخر بدون عذر').catch(() => undefined);
+      await xp.getByTestId('ba-decide').click({ timeout: 10000 }).catch(() => undefined);
+      const decided = await xp.locator('[data-testid="ba-event"][data-kind="decision"]:has-text("خصم يوم")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!(overdueShown && decided)) console.log(`    لقطة: ${await shot(archivist, 'ba-decide')}`);
+
+      // المدير يرد متأخرًا ← سارة تقبل وتغلق ← التقرير: إنذار واحد على الفرع.
+      await manager.page.goto(`${UI}/branch-audits/${baId}`);
+      await manager.page.fill('#ba-answer-note', 'أرسلنا كشف الجمعة').catch(() => undefined);
+      await manager.page.getByTestId('ba-answer-send').click({ timeout: 15000 }).catch(() => undefined);
+      await manager.page.locator('[data-testid="ba-status"][data-status="answered"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await sp.goto(`${UI}/branch-audits/${baId}`);
+      await sp.getByTestId('ba-close').click({ timeout: 15000 }).catch(() => undefined);
+      const closed = await sp.locator('[data-testid="ba-status"][data-status="closed"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await xp.goto(`${UI}/branch-audits`);
+      await xp.getByRole('button', { name: 'تقرير الفروع' }).click({ timeout: 15000 }).catch(() => undefined);
+      const reportWarn = await xp.locator('[data-testid="ba-report-row"]:has-text("الرياض") [data-testid="ba-report-warnings"]').first()
+        .innerText({ timeout: 15000 }).catch(() => '');
+      const baDb = await runPython(
+        'from apps.branch_audits.models import BranchAuditRequest as R; from apps.notifications.models import Notification as N; ' +
+          `r = R.objects.get(id=${JSON.stringify(baId)}); assert r.status == "closed" and r.warnings == 1; ` +
+          'assert list(r.events.order_by("created_at").values_list("kind", flat=True)) == ' +
+          '["filed", "answered", "returned", "overdue", "decision", "answered", "closed"]; ' +
+          'assert N.objects.filter(user__username="archivist", ref_id=r.id, kind="branch_audit_escalated").exists(); ' +
+          'assert N.objects.filter(user__username="mohamed", ref_id=r.id, kind="branch_audit_decision").exists(); ' +
+          'assert all("إيراد" not in n.title_generic for n in N.objects.filter(ref_id=r.id))',
+      ).then(() => true).catch(() => false);
+      check('طلب تدقيق: المحاسب يرد، سارة تعيده، تنتهي المهلة فيُسجَّل إنذار ويقرر المدير التنفيذي «خصم يوم»، يرد المدير وتغلقه سارة، والتقرير يعدّ الإنذار',
+        answered && returned && overdueShown && warningEvent && decided && closed && reportWarn.trim() === '1' && baDb,
+        `answered=${answered} returned=${returned} overdue=${overdueShown} warning=${warningEvent} decided=${decided} closed=${closed} report=${reportWarn} db=${baDb}`);
+    }
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

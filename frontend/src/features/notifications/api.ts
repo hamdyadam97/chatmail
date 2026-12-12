@@ -43,7 +43,16 @@ export type NotificationKind =
   | 'correspondence_due_soon'
   | 'correspondence_overdue'
   | 'correspondence_overdue_sender'
-  | 'external_mail';
+  | 'external_mail'
+  | 'branch_audit_new'
+  | 'branch_audit_due'
+  | 'branch_audit_overdue'
+  | 'branch_audit_escalated'
+  | 'branch_audit_still_open'
+  | 'branch_audit_answered'
+  | 'branch_audit_returned'
+  | 'branch_audit_closed'
+  | 'branch_audit_decision';
 
 export interface AppNotification {
   id: string;
@@ -75,6 +84,7 @@ export const notificationsApi = {
 export function notificationTarget(n: AppNotification): string {
   if (n.ref_type === 'correspondence' && n.ref_id) return `/correspondence/${n.ref_id}`;
   if (n.ref_type === 'approval_request' && n.ref_id) return `/approvals/${n.ref_id}`;
+  if (n.ref_type === 'branch_audit' && n.ref_id) return `/branch-audits/${n.ref_id}`;
   if (n.ref_type === 'announcement' && n.ref_id) return `/announcements/${n.ref_id}`;
   if (n.ref_type === 'external_message' && n.ref_id) return `/mail/external/${n.ref_id}`;
   if (n.ref_type === 'reminder' && n.ref_id) return `/reminders/${n.ref_id}`;
