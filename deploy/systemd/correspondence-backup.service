@@ -1,5 +1,5 @@
 [Unit]
-Description=Correspondence System — nightly backup (PostgreSQL dump + encrypted blobs)
+Description=Correspondence System — nightly backup (PostgreSQL dump + blob snapshot, off-site copy via rclone)
 After=postgresql.service
 
 [Service]

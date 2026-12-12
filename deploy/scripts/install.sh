@@ -51,7 +51,7 @@ fi
 
 echo "== 1. system packages (only what is missing; nothing is upgraded)"
 need=()
-for p in python3 python3-venv python3-dev build-essential curl ca-certificates xz-utils postgresql-client; do
+for p in python3 python3-venv python3-dev build-essential curl ca-certificates xz-utils postgresql-client rsync; do
     installed "$p" || need+=("$p")
 done
 installed postgresql || need+=(postgresql postgresql-contrib)

@@ -16,10 +16,12 @@ WORK=$(mktemp -d /var/lib/correspondence/restore-test.XXXXXX)
 trap 'rm -rf "$WORK"; sudo -u postgres dropdb --if-exists "$SCRATCH_DB"' EXIT
 
 echo "== backup: $SRC"
+# Current format: db.dump + blobs/ (hard-link snapshot). Older ones: blobs.tar.
+# SHA256SUMS covers the plain files (taken before any gpg step).
 for f in db.dump blobs.tar; do
     if [ -f "$SRC/$f.gpg" ]; then
         gpg --batch --yes --output "$WORK/$f" --decrypt "$SRC/$f.gpg"
-    else
+    elif [ -f "$SRC/$f" ]; then
         cp "$SRC/$f" "$WORK/$f"
     fi
 done
@@ -30,7 +32,11 @@ sudo -u postgres dropdb --if-exists "$SCRATCH_DB"
 sudo -u postgres createdb -O corr_owner -E UTF8 "$SCRATCH_DB"
 SCRATCH_URL="${MIGRATE_DATABASE_URL%/*}/$SCRATCH_DB"
 pg_restore --no-owner --no-privileges --exit-on-error --dbname="$SCRATCH_URL" "$WORK/db.dump"
-mkdir -p "$WORK/blobs" && tar --extract --file="$WORK/blobs.tar" --directory="$WORK/blobs"
+if [ -d "$SRC/blobs" ]; then
+    cp -a "$SRC/blobs" "$WORK/blobs"   # a copy: the snapshot's hard links stay untouched
+else
+    mkdir -p "$WORK/blobs" && tar --extract --file="$WORK/blobs.tar" --directory="$WORK/blobs"
+fi
 chown -R correspondence:correspondence "$WORK"
 
 echo "== verify_integrity on the restored copy"

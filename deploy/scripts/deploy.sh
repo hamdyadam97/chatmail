@@ -54,6 +54,8 @@ echo "== frontend build (same-origin API)"
 echo "== systemd units (ours only, refreshed on every update)"
 install -m 0644 "$APP"/deploy/systemd/correspondence-*.service "$APP"/deploy/systemd/correspondence-*.timer /etc/systemd/system/
 systemctl daemon-reload
+# The nightly backup links unchanged blobs to the previous night with rsync.
+command -v rsync >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-upgrade rsync
 # Timers added after the first install are enabled here (idempotent).
 systemctl enable --now correspondence-user-reminders.timer
 

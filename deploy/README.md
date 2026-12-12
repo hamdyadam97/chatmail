@@ -105,8 +105,24 @@ sudo bash -c 'set -a; . /etc/correspondence/correspondence.env; set +a; cd /opt/
 
 ## 6. النسخ الاحتياطي واختبار الاسترجاع
 
-- ليلًا عبر `correspondence-backup.timer` إلى `/var/backups/correspondence/<stamp>/` (احتفاظ 14 يومًا: `BACKUP_KEEP_DAYS`).
-- خارج السيرفر: انسخ المجلد إلى وسيط آخر، ويُنصح بضبط `BACKUP_GPG_RECIPIENT` في `/etc/correspondence/backup.env` لتشفيره.
+- ليلًا عبر `correspondence-backup.timer` إلى `/var/backups/correspondence/<stamp>/{db.dump, blobs/}`.
+  - `blobs/` لقطة تُربط ملفاتها غير المتغيرة بالليلة السابقة (hard links). كل لقطة كاملة، والقرص يحمل كل ملف مرة واحدة.
+  - يُحتفظ بآخر 7 لقطات. يمكن تغيير العدد بـ`BACKUP_KEEP` في `/etc/correspondence/backup.env`.
+- **خارج السيرفر (Dropbox عبر rclone):** يعمل تلقائيًا متى وُجد `/etc/correspondence/rclone.conf` فيه ريموت `corrbackup` من نوع crypt فوق Dropbox. الإعداد مرة واحدة:
+  1. `sudo apt install -y rclone`.
+  2. `sudo rclone --config /etc/correspondence/rclone.conf config`.
+  3. أضف ريموت `dropbox` (نوع `dropbox`، والتفويض عبر `rclone authorize "dropbox"` على جهاز فيه متصفح).
+  4. أضف ريموت `corrbackup` (نوع `crypt`، والـ remote هو `dropbox:correspondence-backup`، وباسوردان مولَّدان).
+  5. `chmod 600` على الملف.
+  - **احفظ الباسوردين خارج السيرفر وبعيدًا عن Dropbox، فبدونهما لا تُفتح النسخة.**
+  - الهيكل على Dropbox:
+    - `db/daily` (آخر 7)، و`db/weekly` (آخر 4)، و`db/monthly` (آخر 6).
+    - `blobs/current` (يُرفع الجديد فقط).
+    - `blobs/deleted/<stamp>` (ما حُذف من السيرفر، يبقى 30 يومًا).
+  - فشل الرفع لا يوقف النسخة المحلية، لكنه يُظهر الوحدة فاشلة في `systemctl --failed`.
+  - الاسترجاع من Dropbox: `rclone --config … copy corrbackup:blobs/current <مجلد>` و`rclone --config … copy corrbackup:db/daily/<stamp>.dump <مجلد>`، ثم `pg_restore`، ثم `verify_integrity`.
+- `CONTENT_ENCRYPTION_KEY` (ملف `/etc/correspondence`) لا يُرفع مع النسخة أبدًا. احفظه في مكانين آمنين منفصلين.
+- `BACKUP_GPG_RECIPIENT` (اختياري) يشفّر `db.dump` المحلي أيضًا بـgpg.
 - **اختبار الاسترجاع شهريًا** (لا يمس الإنتاج):
 
   ```bash
