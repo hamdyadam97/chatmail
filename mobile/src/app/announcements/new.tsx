@@ -22,6 +22,7 @@ import {
   type TargetType,
 } from '@/lib/chat';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
+import { pickFile, uploadAttachment, type LocalFile } from '@/lib/upload';
 import type { DirectoryUser } from '@/lib/types';
 
 const TARGET_LABELS: Record<TargetType, string> = {
@@ -55,6 +56,7 @@ export default function NewAnnouncementScreen() {
   const [users, setUsers] = useState<DirectoryUser[]>([]);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<LocalFile[]>([]);
   const [priority, setPriority] = useState<Announcement['priority']>('normal');
   const [requiresAck, setRequiresAck] = useState(true);
   const [dueDays, setDueDays] = useState<number | null>(3);
@@ -113,7 +115,7 @@ export default function NewAnnouncementScreen() {
 
   const prepare = async () => {
     if (!title.trim()) return Alert.alert('العنوان مطلوب');
-    if (!body.trim()) return Alert.alert('النص مطلوب');
+    if (!body.trim() && !files.length) return Alert.alert('اكتب نص التعميم أو أرفق ملفًا');
     if (!type) return;
     if ((type === 'institute' || type === 'branch') && !unitId) return Alert.alert('اختر الوحدة');
     if (type === 'users' && !users.length) return Alert.alert('اختر موظفًا واحدًا على الأقل');
@@ -140,6 +142,9 @@ export default function NewAnnouncementScreen() {
     setBusy(true);
     try {
       const due = requiresAck && dueDays ? new Date(Date.now() + dueDays * 86400000).toISOString() : null;
+      // الملفات تُرفع عند النشر فقط، ثم تُربط بالتعميم في الطلب نفسه.
+      const attachmentIds: string[] = [];
+      for (const f of files) attachmentIds.push((await uploadAttachment(f)).id);
       const a = await announcementsApi.publish({
         ...review.target,
         priority,
@@ -148,6 +153,7 @@ export default function NewAnnouncementScreen() {
         client_ref: newId(),
         title: title.trim(),
         body,
+        attachment_ids: attachmentIds,
       });
       success();
       router.replace(`/announcements/report/${a.id}`);
@@ -165,9 +171,19 @@ export default function NewAnnouncementScreen() {
         <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 150 }}>
           <View style={styles.card}>
             <T style={{ fontWeight: '800', fontSize: font.title }}>{title}</T>
-            <T style={{ color: colors.textSoft }} numberOfLines={4}>
-              {body}
-            </T>
+            {!!body && (
+              <T style={{ color: colors.textSoft }} numberOfLines={4}>
+                {body}
+              </T>
+            )}
+            {files.map((f, i) => (
+              <View key={`${f.uri}-${i}`} style={[styles.file, { flexDirection: row }]}>
+                <Ionicons name="document-attach-outline" size={18} color={colors.navy} />
+                <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+                  {f.name}
+                </T>
+              </View>
+            ))}
           </View>
           <View style={styles.card}>
             <T style={{ fontWeight: '700' }}>
@@ -247,6 +263,24 @@ export default function NewAnnouncementScreen() {
             placeholder="نص التعميم…"
             placeholderTextColor={colors.textMuted}
           />
+          {files.map((f, i) => (
+            <View key={`${f.uri}-${i}`} style={[styles.file, { flexDirection: row }]}>
+              <Ionicons name="document-text" size={20} color={colors.navy} />
+              <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+                {f.name}
+              </T>
+              <Pressable hitSlop={8} onPress={() => setFiles((prev) => prev.filter((_, j) => j !== i))} accessibilityLabel={`إزالة ${f.name}`}>
+                <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          ))}
+          <Button
+            title="إرفاق خطاب أو ملف"
+            icon="attach"
+            variant="secondary"
+            disabled={files.length >= 20}
+            onPress={() => pickFile((f) => setFiles((prev) => [...prev, f]))}
+          />
         </View>
 
         <View style={styles.card}>
@@ -296,6 +330,7 @@ function Chip({ label, active, onPress }: { label: string; active: boolean; onPr
 
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 14, gap: 10 },
+  file: { alignItems: 'center', gap: 10, padding: 10, borderRadius: radius.md, backgroundColor: colors.bg },
   label: { fontSize: font.small, color: colors.textMuted, fontWeight: '600' },
   hint: { fontSize: font.tiny + 1, color: colors.textMuted },
   input: { backgroundColor: colors.bg, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10, fontSize: font.body, color: colors.text },

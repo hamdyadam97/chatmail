@@ -1159,12 +1159,28 @@ async function main() {
     const bmTargets = await manager.page.locator('#target option').allTextContents().catch(() => []);
     const bmUnits = await manager.page.locator('#unit option').allTextContents().catch(() => []);
     await manager.page.fill('#ann-subject', 'تعميم فرع الرياض').catch(() => undefined);
+    // خطاب PDF مع التعميم (بلا نص): يُرفع عند النشر ويصل للمستلمين.
+    const annPdf = path.join(work, 'circular-letter.pdf');
+    await runPython(`from PIL import Image; Image.new("RGB", (1240, 1754), "white").save(${JSON.stringify(annPdf)}, "PDF")`);
+    await manager.page.setInputFiles('#ann-files', annPdf).catch(() => undefined);
+    const annFileListed = await manager.page.locator('[data-testid="ann-files-list"]', { hasText: 'circular-letter.pdf' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
     await manager.page.locator('button[type="submit"]').last().click({ timeout: 10000 }).catch(() => undefined);
     await manager.page.getByRole('button', { name: 'نشر' }).click({ timeout: 15000 }).catch(() => undefined);
     const publishedOk = await manager.page.waitForURL(/\/announcements\/[0-9a-f-]{36}$/, { timeout: 15000 }).then(() => true).catch(() => false);
     check('التعاميم: مدير الفرع ينشر على فرعه فقط',
       bmTargets[0] === 'فرع' && !bmTargets.includes('جميع المعاهد') && bmUnits.filter((u) => u !== 'اختر…').length === 1 && publishedOk,
       `targets=${bmTargets.join('|')} units=${bmUnits.join('|')} published=${publishedOk}`);
+    const annUrl = manager.page.url();
+    const pubSeesFile = await manager.page.locator('[data-testid="ann-file"]', { hasText: 'circular-letter.pdf' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    // أحمد (موظف فرع الرياض) يفتح التعميم وينزّل الخطاب.
+    await ahmed.page.goto(annUrl);
+    const [annDl] = await Promise.all([
+      ahmed.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
+      ahmed.page.locator('[data-testid="ann-file"]', { hasText: 'circular-letter.pdf' }).click({ timeout: 15000 }).catch(() => undefined),
+    ]);
+    check('التعاميم: خطاب PDF يُرفق بالتعميم، ويظهر للناشر، والمستلم ينزّله',
+      annFileListed && pubSeesFile && Boolean(annDl) && annDl.suggestedFilename() === 'circular-letter.pdf',
+      `listed=${annFileListed} publisher=${pubSeesFile} dl=${annDl?.suggestedFilename()}`);
 
     // مدير النظام: «متابعة التعاميم» يعرض تعميم مدير الفرع بأعداده، والضغط يفتح تقرير الالتزام —
     // والعنوان لا يظهر له إلا إن كان من المستلمين.

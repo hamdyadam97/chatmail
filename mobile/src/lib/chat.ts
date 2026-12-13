@@ -1,6 +1,6 @@
 /** المحادثات والتعاميم — نفس عقد الموقع (`/conversations/`، `/announcements/`). */
 import { api } from './api';
-import type { Page } from './types';
+import type { AttachmentMeta, Page } from './types';
 
 export interface Member {
   id: string;
@@ -65,6 +65,8 @@ export interface Announcement {
   status: 'draft' | 'published' | 'withdrawn';
   published_at: string | null;
   content: { title: string; body: string } | null;
+  /** ملفات التعميم (خطاب PDF وغيره) — فارغة لمن لا يرى المحتوى؛ غائبة من خادم أقدم. */
+  attachments?: AttachmentMeta[];
   mine: { delivered_at: string | null; read_at: string | null; acknowledged_at: string | null; /** نسخة المدير التنفيذي: اطلاع فقط بلا إقرار. */ observer?: boolean } | null;
   recipient_count?: number;
   is_publisher?: boolean;
@@ -132,6 +134,7 @@ export const announcementsApi = {
       client_ref: string;
       title: string;
       body: string;
+      attachment_ids?: string[];
     },
   ) => api<Announcement>('/announcements/', { method: 'POST', body }),
   compliance: (id: string) => api<Compliance>(`/announcements/${id}/compliance/`),

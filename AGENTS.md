@@ -338,6 +338,20 @@ cd frontend && npm run test:ui          # الواجهة الحقيقية في E
   - **Migrations:** `branch_audits/0001_branch_audits`، `notifications/0021_branch_audits`.
   - **اختبارات:** `test_branch_audits.py` (5، والمجموع 406). ui-smoke: المسؤول يحدد سارة مرسِلة ومحمد محاسبًا، وسارة ترسل لفرع الرياض، ثم محمد يرد، وسارة تعيد. بعدها تنتهي المهلة فيظهر إنذار، والتنفيذية تقرر «خصم يوم». يرد خالد بعدها وتغلق سارة، والتقرير يعدّ الإنذار. 151/151 على SQLite وعلى PostgreSQL بدور `corr_app`.
 
+- **2026-12-13 — مرفقات التعميم** (طلب المستخدم: «ف التعميم عايز اضيف pdf خطاب او شيء»).
+  - **الرفع:** نفس رفع البريد `/api/v1/attachments/`. ثم `publish` يقبل `attachment_ids` (حتى 20)، بنفس قاعدة البريد `_resolve_attachments`: ملف يحق للناشر تنزيله فقط، وإلا 403.
+  - **الربط:** `EncryptedAttachment(stored_file, message=announcement.content_message)`، أي رسالة محتوى التعميم. وتدخل المعرّفات في المحتوى المختوم (`content["attachments"]`)، فيغطيها `content_hash`، ويغطيها الإقرار بالاطلاع.
+  - **القراءة:** `announcement_dict` يعيد `attachments` (اسم وحجم ومعرّف) لمن يرى المحتوى فقط، وتكون فارغة بعد السحب للمستلم وفي «متابعة التعاميم» لغير المستلم.
+  - **التنزيل:** `correspondence.can_download` في فرع «ملف بلا مراسلة» يسأل `announcements.can_download_file`. يسمح لمن يرى التعميم وهو غير مسحوب، وللناشر دائمًا.
+  - **النص اختياري:** تعميم بعنوان وخطاب PDF فقط مقبول، على الويب والتطبيق.
+  - **الويب:**
+    - في «تعميم جديد» حقل «مرفقات» متعدد، ويظهر في مراجعة الجمهور. الملفات تُرفع عند «نشر» فقط.
+    - في صفحة التعميم أزرار تنزيل.
+  - **التطبيق:** «إرفاق خطاب أو ملف» في `announcements/new` (تصوير أو صور أو ملف)، وعرض الملفات وفتحها في `announcements/[id]`.
+  - **إصلاح مرافق:** `accounts/deletion.purge` كان يعدّ ملفات ردود طلبات التدقيق يتيمة فيحذفها عند حذف حساب رافعها. أصبحت محفوظة (`BranchAuditEvent.files`). ملفات التعاميم محفوظة أصلًا لأنها مربوطة بـ`EncryptedAttachment`.
+  - **بلا migrations.**
+  - **اختبارات:** `test_announcement_attachments.py` (2)، و`test_branch_audits.py::test_answer_files_survive_the_uploaders_purge` (المجموع 409). ui-smoke: مدير الفرع ينشر تعميمًا بخطاب PDF، ويظهر له، وأحمد ينزّله. 152/152 على SQLite وعلى PostgreSQL بدور `corr_app`.
+
 ## قرارات افتراضية معتمدة (قابلة للرجوع)
 
 - BCC: مبني لكن معطّل افتراضيًا (feature flag) حتى طلب صريح.

@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, BellRing, CheckCircle2, Megaphone, Plus, Users } from 'lucide-react';
+import { AlarmClock, BellRing, CheckCircle2, Download, Megaphone, Paperclip, Plus, Users, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
 import { toUserMessage } from '../../shared/api';
 import { PrivacyNote, RecipientPicker, formatDate } from '../correspondence/components';
+import { correspondenceApi, type AttachmentMeta } from '../correspondence/api';
+import { downloadAttachment } from '../correspondence/content';
 import {
   announcementsApi,
   PRIORITY_LABELS,
@@ -266,6 +268,7 @@ function ComposeForm() {
   const [dueAt, setDueAt] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<{ target: AudienceTarget; recipients: UserRef[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -324,6 +327,9 @@ function ComposeForm() {
     setBusy(true);
     setError(null);
     try {
+      // الملفات تُرفع عند النشر فقط (لا ملفات يتيمة لو رجع للتعديل)، وتُربط بالتعميم في الطلب نفسه.
+      const attachmentIds: string[] = [];
+      for (const f of files) attachmentIds.push((await correspondenceApi.upload(f)).id);
       const published = await announcementsApi.publish({
         ...review.target,
         priority,
@@ -332,6 +338,7 @@ function ComposeForm() {
         client_ref: crypto.randomUUID(),
         title: subject.trim(),
         body,
+        attachment_ids: attachmentIds,
       });
       await queryClient.invalidateQueries({ queryKey: ['announcements'] });
       navigate(`/announcements/${published.id}`, { replace: true });
@@ -369,6 +376,12 @@ function ComposeForm() {
           <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-200 p-3 text-sm text-gray-700">
             {review.recipients.map((u) => nameWithUnit(u)).join('، ')}
           </div>
+          {files.length > 0 && (
+            <p className="flex items-center gap-2 text-sm text-gray-700">
+              <Paperclip className="h-4 w-4" />
+              مرفقات: {files.map((f) => f.name).join('، ')}
+            </p>
+          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onCancelReview} disabled={busy}>
@@ -497,6 +510,39 @@ function ComposeForm() {
             className="w-full rounded-lg border border-gray-300 p-3 text-sm leading-7 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100"
           />
         </div>
+        <div>
+          <Label htmlFor="ann-files">مرفقات (خطاب PDF أو غيره — اختياري)</Label>
+          <input
+            id="ann-files"
+            type="file"
+            multiple
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              if (files.length + picked.length > 20) setError('الحد الأقصى ٢٠ ملفًا');
+              else setFiles([...files, ...picked]);
+              e.target.value = '';
+            }}
+            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+          />
+          {files.length > 0 && (
+            <ul className="mt-2 flex flex-wrap gap-2" data-testid="ann-files-list">
+              {files.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-700">
+                  <Paperclip className="h-3.5 w-3.5" />
+                  {f.name}
+                  <button
+                    type="button"
+                    aria-label={`إزالة ${f.name}`}
+                    onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                    className="rounded p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-800"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Card>
       {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="flex justify-end">
@@ -617,6 +663,29 @@ function ComplianceCard({ a }: { a: Announcement }) {
   );
 }
 
+function FileChip({ meta }: { meta: AttachmentMeta }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      data-testid="ann-file"
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await downloadAttachment(meta);
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"
+    >
+      {busy ? <Spinner size="sm" /> : <Download className="h-3.5 w-3.5" />}
+      {meta.name}
+    </button>
+  );
+}
+
 function Detail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { data: a, isLoading, error } = useQuery({ queryKey: ['announcements', 'detail', id], queryFn: () => announcementsApi.get(id) });
@@ -697,7 +766,22 @@ function Detail({ id }: { id: string }) {
           </p>
         )}
 
-        {a.content && <div className="whitespace-pre-wrap break-words text-sm leading-7 text-gray-800">{a.content.body || '—'}</div>}
+        {a.content && (a.content.body || !a.attachments.length) && (
+          <div className="whitespace-pre-wrap break-words text-sm leading-7 text-gray-800">{a.content.body || '—'}</div>
+        )}
+        {a.attachments.length > 0 && (
+          <div className="space-y-2" data-testid="ann-attachments">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-gray-600">
+              <Paperclip className="h-3.5 w-3.5" />
+              المرفقات
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {a.attachments.map((f) => (
+                <FileChip key={f.id} meta={f} />
+              ))}
+            </div>
+          </div>
+        )}
 
         {a.mine && !a.mine.observer && a.requires_ack && a.status === 'published' && (
           <div className="rounded-lg border border-gray-200 p-4">

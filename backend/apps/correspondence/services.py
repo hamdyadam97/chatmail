@@ -774,7 +774,9 @@ def file_meta(stored_file) -> dict:
 
 def can_download(user, stored_file) -> bool:
     """Uploader before binding, a reader of any correspondence it is bound
-    to, or an archive officer for archived correspondence."""
+    to, or an archive officer for archived correspondence; for files outside
+    mail (a request's documents, an audit answer, an announcement), whoever
+    reads that item."""
     from apps.archive.services import officer_may_download
 
     bindings = list(
@@ -799,10 +801,15 @@ def can_download(user, stored_file) -> bool:
         ):
             return True
         # A file of a branch's answer to an audit request: whoever reads the request.
-        return any(
+        if any(
             can_read(user, r.correspondence)
             for r in BranchAuditRequest.objects.filter(events__files=stored_file).distinct().select_related("correspondence")
-        )
+        ):
+            return True
+        # A file of an announcement (bound to its message): whoever reads the announcement.
+        from apps.announcements.services import can_download_file
+
+        return can_download_file(user, stored_file)
     return any(can_read(user, b.correspondence) for b in bindings) or officer_may_download(user, stored_file)
 
 

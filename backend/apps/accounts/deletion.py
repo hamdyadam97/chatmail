@@ -112,6 +112,11 @@ def purge(user: User) -> dict:
         kept |= {f for row in ApprovalRequestFile.objects.filter(
             _Q(source_file__uploader=user) | _Q(signed_file__uploader=user)
         ).values_list("source_file_id", "signed_file_id") for f in row if f}
+        # Files of a branch's answer to an audit request stay with the request too.
+        from apps.branch_audits.models import BranchAuditEvent
+
+        kept |= set(BranchAuditEvent.files.through.objects.filter(storedfile__uploader=user)
+                    .values_list("storedfile_id", flat=True))
         orphans = StoredFile.objects.filter(uploader=user, deleted_at__isnull=True).exclude(
             id__in=EncryptedAttachment.objects.values("stored_file_id")
         ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id")).exclude(id__in=kept)

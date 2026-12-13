@@ -47,6 +47,7 @@ def announcement_dict(a: Announcement, viewer, row=None) -> dict:
         "can_track": services.can_track(viewer, a),
         "content_hash": base64.b64encode(bytes(a.content_hash)).decode() if a.content_hash else None,
         "content": services.announcement_content(a, viewer),
+        "attachments": services.attachments(a, viewer),
         "mine": None,
     }
     if row is not None:
@@ -78,6 +79,7 @@ class PublishSerializer(serializers.Serializer):
     client_ref = serializers.UUIDField()
     title = serializers.CharField(max_length=300)
     body = serializers.CharField(max_length=50_000, allow_blank=True, default="", trim_whitespace=False)
+    attachment_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=20)
 
 
 class AnnouncementListCreateView(APIView):
@@ -118,6 +120,7 @@ class AnnouncementListCreateView(APIView):
                 d = announcement_dict(a, request.user)
                 if not services.can_view(request.user, a):
                     d["content"] = None
+                    d["attachments"] = []
                     d["content_hash"] = None
                 d["counts"] = {"recipients": a.n_recipients, "read": a.n_read, "acknowledged": a.n_acked}
                 items.append(d)
@@ -142,6 +145,7 @@ class AnnouncementListCreateView(APIView):
             client_ref=d["client_ref"],
             title=d["title"],
             body=d["body"],
+            attachment_ids=[str(i) for i in d["attachment_ids"]],
         )
         return Response(announcement_dict(a, request.user), status=status.HTTP_201_CREATED if created else 200)
 

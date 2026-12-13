@@ -288,6 +288,29 @@ def announcement_content(announcement, viewer) -> dict | None:
     return message_content(announcement.content_message)
 
 
+def attachments(announcement, viewer) -> list[dict]:
+    """The announcement's files (name, type, size) — only where its content shows."""
+    from apps.correspondence.models import EncryptedAttachment
+    from apps.correspondence.services import file_meta
+
+    if announcement_content(announcement, viewer) is None:
+        return []
+    rows = (EncryptedAttachment.objects.filter(message_id=announcement.content_message_id)
+            .select_related("stored_file").order_by("created_at"))
+    return [file_meta(r.stored_file) for r in rows if r.stored_file.deleted_at is None]
+
+
+def can_download_file(user, stored_file) -> bool:
+    """A file of an announcement: whoever may read its content (the publisher,
+    or a recipient while it is not withdrawn)."""
+    for a in Announcement.objects.filter(
+        content_message__attachments__stored_file=stored_file
+    ).select_related("content_message").distinct():
+        if can_view(user, a) and (a.status != "withdrawn" or a.publisher_id == user.id):
+            return True
+    return False
+
+
 def get_viewable(user, announcement_id) -> Announcement:
     a = Announcement.objects.select_related("publisher", "thread", "content_message").filter(id=announcement_id).first()
     if a is None or not can_view(user, a):
@@ -315,8 +338,13 @@ def preview_audience(*, publisher, target_type, target_id, user_ids, branch_ids=
 
 
 def publish(*, publisher, target_type, target_id, user_ids, priority, requires_ack, ack_due_at,
-            membership_id, client_ref, title, body, branch_ids=None) -> tuple[Announcement, bool]:
-    """Resolve the audience, seal {title, body}, issue the number, notify."""
+            membership_id, client_ref, title, body, branch_ids=None, attachment_ids=()) -> tuple[Announcement, bool]:
+    """Resolve the audience, seal {title, body, attachments}, issue the number,
+    notify. Files (e.g. the letter as PDF) are uploaded first like mail
+    attachments and bound to the announcement's message here."""
+    from apps.correspondence.models import EncryptedAttachment
+    from apps.correspondence.services import _resolve_attachments
+
     existing = Announcement.objects.filter(publisher=publisher, client_ref=client_ref).first()
     if existing is not None:
         return existing, False
@@ -331,7 +359,11 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
     unit = resolve_target(target_type, target_id, branch_ids)
     audience = resolve_audience(publisher=publisher, target_type=target_type, unit=unit, user_ids=user_ids)
     require_publish_permission(publisher, target_type, unit, audience)
+    files = _resolve_attachments(publisher, attachment_ids or [])
     content = {"title": title, "body": body or ""}
+    if files:
+        # The ids (and so the files, which never change) are part of what is acknowledged.
+        content["attachments"] = [str(f.id) for f in files]
 
     with transaction.atomic():
         thread = Conversation.objects.create(type="announcement", created_by=publisher)
@@ -343,6 +375,8 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
             conversation=thread, requester=publisher, content=content,
             client_msg_id=client_ref, via_correspondence=True,
         )
+        for f in files:
+            EncryptedAttachment.objects.get_or_create(stored_file=f, message=result.message)
         now = timezone.now()
         a = Announcement.objects.create(
             publisher=publisher,
@@ -377,7 +411,7 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
         target_type="announcement",
         target_id=a.id,
         metadata={"reference_number": a.reference_number, "target_type": target_type,
-                  "recipient_count": len(audience)},
+                  "recipient_count": len(audience), "files": len(files)},
     )
     return a, True
 

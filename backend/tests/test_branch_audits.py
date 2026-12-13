@@ -198,6 +198,19 @@ def test_deadline_warning_executive_decides(api_client, org):
     assert api_client.get(f"{API}report/", **h["ba_clerk"]).status_code == 403
 
 
+def test_answer_files_survive_the_uploaders_purge(api_client, org):
+    from apps.accounts.deletion import purge
+    from apps.correspondence.models import StoredFile
+
+    _setup(api_client, org)
+    rid = _file(api_client, org).json()["id"]
+    body = api_client.post(f"{API}{rid}/answer/", {"note": "x", "files": [SimpleUploadedFile("رد.pdf", b"%PDF-1.4 x", content_type="application/pdf")]},
+                           format="multipart", **org["h"]["ba_acc"]).json()
+    fid = body["events"][-1]["files"][0]["id"]
+    purge(org["acc"])
+    assert StoredFile.objects.get(id=fid).deleted_at is None
+
+
 def test_command_runs(org):
     call_command("branch_audit_deadlines")
     assert timezone.now()

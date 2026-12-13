@@ -1,5 +1,6 @@
 /** `/api/v1/announcements/*` — التعاميم. المحتوى محفوظ مشفّرًا على الخادم ويُعاد للناشر والمستلمين. */
 import { apiFetch } from '../../shared/api';
+import type { AttachmentMeta } from '../correspondence/api';
 
 export type TargetType = 'users' | 'department' | 'branch' | 'branches' | 'institute' | 'all';
 export type AnnouncementPriority = 'normal' | 'high' | 'urgent';
@@ -31,6 +32,8 @@ export interface Announcement {
   content_hash: string | null;
   /** null للمستلم بعد سحب التعميم. */
   content: { title: string; body: string } | null;
+  /** ملفات التعميم (خطاب PDF وغيره) — فارغة لمن لا يرى المحتوى. */
+  attachments: AttachmentMeta[];
   mine: { delivered_at: string | null; read_at: string | null; acknowledged_at: string | null; /** نسخة المدير التنفيذي: اطلاع فقط بلا إقرار. */ observer?: boolean } | null;
   /** تبويب «متابعة التعاميم» فقط. */
   counts?: { recipients: number; read: number; acknowledged: number };
@@ -84,6 +87,8 @@ export interface PublishBody extends AudienceTarget {
   client_ref: string;
   title: string;
   body: string;
+  /** ملفات رُفعت مسبقًا عبر `/attachments/` (correspondenceApi.upload). */
+  attachment_ids?: string[];
 }
 
 export interface OrgUnit {

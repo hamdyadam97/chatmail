@@ -2,13 +2,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Empty, Header, IconButton, Loading, T, success } from '@/components/ui';
+import { Button, Empty, Header, IconButton, Loading, T, success, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { announcementsApi, type Announcement } from '@/lib/chat';
+import { openAttachment } from '@/lib/files';
 import { fullDate } from '@/lib/format';
 import { colors, font, radius, row } from '@/lib/theme';
 
@@ -79,11 +80,33 @@ export default function AnnouncementScreen() {
               </T>
               {!!a.reference_number && <T style={styles.meta}>{a.reference_number}</T>}
             </View>
-            <View style={styles.card}>
-              <T style={styles.body} selectable>
-                {a.content?.body}
-              </T>
-            </View>
+            {(!!a.content?.body || !a.attachments?.length) && (
+              <View style={styles.card}>
+                <T style={styles.body} selectable>
+                  {a.content?.body}
+                </T>
+              </View>
+            )}
+            {!!a.attachments?.length && (
+              <View style={[styles.card, { gap: 8 }]}>
+                <T style={styles.meta}>المرفقات</T>
+                {a.attachments.map((f) => (
+                  <Pressable
+                    key={f.id}
+                    onPress={() => {
+                      tap();
+                      void openAttachment(f).catch((err) => Alert.alert('تعذر فتح الملف', errorText(err)));
+                    }}
+                    style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+                  >
+                    <Ionicons name="document-attach-outline" size={20} color={colors.navy} />
+                    <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+                      {f.name}
+                    </T>
+                  </Pressable>
+                ))}
+              </View>
+            )}
             {a.mine?.acknowledged_at && (
               <View style={[styles.done, { flexDirection: row }]}>
                 <Ionicons name="checkmark-circle" size={22} color={colors.success} />
@@ -119,6 +142,7 @@ const styles = StyleSheet.create({
   },
   card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 16 },
   body: { fontSize: 17, lineHeight: 29 },
+  file: { alignItems: 'center', gap: 10, padding: 10, borderRadius: radius.md, backgroundColor: colors.bg },
   done: { alignItems: 'center', gap: 8, backgroundColor: colors.successSoft, padding: 14, borderRadius: radius.md },
   bar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 8, backgroundColor: 'rgba(255,255,255,0.97)', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
 });
