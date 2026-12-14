@@ -291,16 +291,21 @@ def file_audit(*, requester, branch_id, title: str, note: str, files=()) -> Bran
         _start_clock(req, now, hours)
         req.save(force_insert=True)
         _record(req, "filed", requester)
-        # The executive director follows every request from the start (user
-        # decision 2026-12-14) — a CC reader, without a notification until a
-        # decision is needed at the deadline.
-        for uid in executive_ids():
-            if uid != str(requester.id):
-                _add_reader(req, uid)
+        # The executive director follows every request from the start, and is
+        # notified at each step like any «نسخة للعلم» (user decision 2026-12-14).
+        execs = [uid for uid in executive_ids() if uid != str(requester.id) and uid not in people]
+        for uid in execs:
+            _add_reader(req, uid)
     notify(people, "branch_audit_new", ref_type=REF, ref_id=req.id, actor=requester)
+    notify(execs, "branch_audit_watch_filed", ref_type=REF, ref_id=req.id, actor=requester)
     log(actor=requester, action="branch_audit_filed", target_type=REF, target_id=req.id,
         metadata={"files": len(stored), "hours": hours, "recipients": len(people)})
     return req
+
+
+def _with_executives(req, ids, actor) -> list[str]:
+    """`ids` plus the executives reading the request (they follow every step), not the actor."""
+    return sorted((set(ids) | set(_readers(req, executive_ids()))) - {str(actor.id)})
 
 
 def _locked(req) -> BranchAuditRequest:
@@ -322,9 +327,7 @@ def answer(user, req, *, note: str = "", files=()) -> BranchAuditRequest:
         req.status, req.answered_at = "answered", timezone.now()
         req.save(update_fields=["status", "answered_at"])
         _record(req, "answered", user, note=note, files=stored)
-    to = {str(req.requested_by_id)}
-    if req.warnings:
-        to |= set(_readers(req, executive_ids()))
+    to = {str(req.requested_by_id)} | set(_readers(req, executive_ids()))
     to.discard(str(user.id))
     notify(sorted(to), "branch_audit_answered", ref_type=REF, ref_id=req.id, actor=user)
     log(actor=user, action="branch_audit_answered", target_type=REF, target_id=req.id,
@@ -344,7 +347,7 @@ def close(user, req, *, note: str = "") -> BranchAuditRequest:
         req.status, req.closed_at = "closed", timezone.now()
         req.save(update_fields=["status", "closed_at"])
         _record(req, "closed", user, note=note)
-    notify(responder_ids(req), "branch_audit_closed", ref_type=REF, ref_id=req.id, actor=user)
+    notify(_with_executives(req, responder_ids(req), user), "branch_audit_closed", ref_type=REF, ref_id=req.id, actor=user)
     log(actor=user, action="branch_audit_closed", target_type=REF, target_id=req.id, metadata={"note": bool(note)})
     return req
 
@@ -365,7 +368,7 @@ def return_to_branch(user, req, *, note: str) -> BranchAuditRequest:
         _start_clock(req, timezone.now(), hours)
         req.save(update_fields=["status", "due_at", "reminded_at", "overdue_at", "followed_up_at"])
         _record(req, "returned", user, note=note)
-    notify(responder_ids(req), "branch_audit_returned", ref_type=REF, ref_id=req.id, actor=user)
+    notify(_with_executives(req, responder_ids(req), user), "branch_audit_returned", ref_type=REF, ref_id=req.id, actor=user)
     log(actor=user, action="branch_audit_returned", target_type=REF, target_id=req.id, metadata={"hours": hours})
     return req
 
@@ -397,9 +400,8 @@ def decide(user, req, *, decision: str, amount=None, note: str = "") -> BranchAu
             _start_clock(req, timezone.now(), amount)
             req.save(update_fields=["due_at", "reminded_at", "overdue_at", "followed_up_at"])
         _record(req, "decision", user, note=note, decision=decision, amount=amount)
-    to = set(responder_ids(req)) | {str(req.requested_by_id)}
-    to.discard(str(user.id))
-    notify(sorted(to), "branch_audit_decision", ref_type=REF, ref_id=req.id, actor=user)
+    to = _with_executives(req, set(responder_ids(req)) | {str(req.requested_by_id)}, user)
+    notify(to, "branch_audit_decision", ref_type=REF, ref_id=req.id, actor=user)
     log(actor=user, action="branch_audit_decision", target_type=REF, target_id=req.id,
         metadata={"decision": decision, "amount": amount, "note": bool(note)})
     return req

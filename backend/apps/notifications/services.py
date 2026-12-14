@@ -73,6 +73,7 @@ TITLES = {
     "branch_audit_returned": "أُعيد طلب تدقيق للفرع بملاحظة — مهلة جديدة",
     "branch_audit_closed": "أُغلق طلب تدقيق",
     "branch_audit_decision": "قرار من المدير التنفيذي على طلب تدقيق متأخر",
+    "branch_audit_watch_filed": "أُرسل طلب تدقيق لفرع — أنت نسخة فيه للعلم",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

@@ -2196,6 +2196,8 @@ async function main() {
           'assert list(r.events.order_by("created_at").values_list("kind", flat=True)) == ' +
           '["filed", "answered", "returned", "overdue", "decision", "answered", "closed"]; ' +
           'assert N.objects.filter(user__username="archivist", ref_id=r.id, kind="branch_audit_escalated").exists(); ' +
+          'assert N.objects.filter(user__username="archivist", ref_id=r.id, kind="branch_audit_watch_filed").exists(); ' +
+          'assert N.objects.filter(user__username="archivist", ref_id=r.id, kind="branch_audit_closed").exists(); ' +
           'assert N.objects.filter(user__username="mohamed", ref_id=r.id, kind="branch_audit_decision").exists(); ' +
           'assert all("إيراد" not in n.title_generic for n in N.objects.filter(ref_id=r.id))',
       ).then(() => true).catch(() => false);

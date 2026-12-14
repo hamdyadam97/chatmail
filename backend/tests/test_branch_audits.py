@@ -95,7 +95,7 @@ def test_file_answer_and_close(api_client, org):
         assert Notification.objects.filter(user=u, kind="branch_audit_new", ref_id=rid).count() == 1
 
     # Who sees it: the sender, the manager, the accountant, and the executive
-    # director from the start (a reader: not asked to answer, no notification yet).
+    # director from the start (a reader: not asked to answer), notified like a «نسخة للعلم».
     for who in ("ba_bm", "ba_acc", "ba_saeed", "ba_exec"):
         assert api_client.get(f"{API}{rid}/", **h[who]).status_code == 200
     for who in ("ba_clerk", "ba_other", "ba_admin"):
@@ -104,7 +104,7 @@ def test_file_answer_and_close(api_client, org):
     assert not seen["can_answer"] and not seen["can_decide"] and not seen["can_close"]
     assert [x["id"] for x in api_client.get(API, **h["ba_exec"]).json()] == [rid]
     assert api_client.get(f"{API}meta/", **h["ba_exec"]).json()["has_any"]
-    assert not Notification.objects.filter(user=org["ex"], ref_id=rid).exists()
+    assert list(Notification.objects.filter(user=org["ex"], ref_id=rid).values_list("kind", flat=True)) == ["branch_audit_watch_filed"]
     assert [x["id"] for x in api_client.get(API, **h["ba_acc"]).json()] == [rid]
     assert api_client.get(API, **h["ba_clerk"]).json() == []
 
@@ -124,6 +124,7 @@ def test_file_answer_and_close(api_client, org):
     assert api_client.get(f"/api/v1/attachments/{fid}/", **h["ba_clerk"]).status_code == 403
     assert api_client.post(url, {"note": "تاني"}, format="multipart", **h["ba_bm"]).status_code == 403
     assert Notification.objects.filter(user=org["saeed"], kind="branch_audit_answered", ref_id=rid).count() == 1
+    assert Notification.objects.filter(user=org["ex"], kind="branch_audit_answered", ref_id=rid).count() == 1
 
     # Return needs a note and restarts the deadline; then the manager answers and Saeed closes.
     assert api_client.post(f"{API}{rid}/return/", {"note": ""}, format="json", **h["ba_saeed"]).status_code == 400
@@ -135,6 +136,10 @@ def test_file_answer_and_close(api_client, org):
     assert done["status"] == "closed" and not done["can_close"] and not done["can_return"]
     assert [e["kind"] for e in done["events"]] == ["filed", "answered", "returned", "answered", "closed"]
     assert Notification.objects.filter(user=org["acc"], kind="branch_audit_closed", ref_id=rid).count() == 1
+    # The executive was told of every step: filed, two answers, the return, the close.
+    assert sorted(Notification.objects.filter(user=org["ex"], ref_id=rid).values_list("kind", flat=True)) == sorted([
+        "branch_audit_watch_filed", "branch_audit_answered", "branch_audit_answered", "branch_audit_returned", "branch_audit_closed",
+    ])
     # Nothing readable in the audit log.
     for row in AuditLog.objects.filter(target_type="branch_audit"):
         assert "تمت المراجعة" not in str(row.metadata) and "إيراد" not in str(row.metadata)

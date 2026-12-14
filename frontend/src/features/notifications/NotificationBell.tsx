@@ -46,6 +46,7 @@ const INVALIDATES: Record<string, string[][]> = {
   branch_audit_returned: [['branch-audits']],
   branch_audit_closed: [['branch-audits']],
   branch_audit_decision: [['branch-audits']],
+  branch_audit_watch_filed: [['branch-audits']],
   reminder_meeting: [['reminders']],
   reminder_task: [['reminders']],
   reminder_task_overdue: [['reminders']],

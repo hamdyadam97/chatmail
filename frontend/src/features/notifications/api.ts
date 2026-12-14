@@ -52,7 +52,8 @@ export type NotificationKind =
   | 'branch_audit_answered'
   | 'branch_audit_returned'
   | 'branch_audit_closed'
-  | 'branch_audit_decision';
+  | 'branch_audit_decision'
+  | 'branch_audit_watch_filed';
 
 export interface AppNotification {
   id: string;

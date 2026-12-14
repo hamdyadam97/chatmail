@@ -43,6 +43,7 @@ const ICONS: Record<string, IconName> = {
   branch_audit_returned: 'arrow-undo-outline',
   branch_audit_closed: 'checkmark-done-outline',
   branch_audit_decision: 'hammer-outline',
+  branch_audit_watch_filed: 'clipboard-outline',
   reminder_meeting: 'people-outline',
   reminder_task: 'clipboard-outline',
   reminder_task_overdue: 'alarm',

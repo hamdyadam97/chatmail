@@ -72,6 +72,7 @@ class Notification(models.Model):
         ("branch_audit_returned", "أُعيد طلب تدقيق للفرع"),
         ("branch_audit_closed", "أُغلق طلب تدقيق"),
         ("branch_audit_decision", "قرار على طلب تدقيق متأخر"),
+        ("branch_audit_watch_filed", "طلب تدقيق لفرع للعلم"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
