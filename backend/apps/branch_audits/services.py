@@ -291,6 +291,12 @@ def file_audit(*, requester, branch_id, title: str, note: str, files=()) -> Bran
         _start_clock(req, now, hours)
         req.save(force_insert=True)
         _record(req, "filed", requester)
+        # The executive director follows every request from the start (user
+        # decision 2026-12-14) — a CC reader, without a notification until a
+        # decision is needed at the deadline.
+        for uid in executive_ids():
+            if uid != str(requester.id):
+                _add_reader(req, uid)
     notify(people, "branch_audit_new", ref_type=REF, ref_id=req.id, actor=requester)
     log(actor=requester, action="branch_audit_filed", target_type=REF, target_id=req.id,
         metadata={"files": len(stored), "hours": hours, "recipients": len(people)})
@@ -407,8 +413,19 @@ def sweep(now=None) -> dict:
     while it stays unanswered, tell them it is still not done. Idempotent."""
     now = now or timezone.now()
     hours = config().hours
-    counts = {"reminded": 0, "overdue": 0, "followed_up": 0}
+    counts = {"reminded": 0, "overdue": 0, "followed_up": 0, "executives_added": 0}
     open_ = BranchAuditRequest.objects.filter(status="open", due_at__isnull=False)
+
+    # Every executive reads every request (those filed before this rule, or
+    # before they became executive, too).
+    for uid in executive_ids():
+        present = CorrespondenceParticipant.objects.filter(
+            user_id=uid, removed_at__isnull=True, kind__in=("from", "to", "cc", "bcc"),
+        ).values("correspondence_id")
+        for req in BranchAuditRequest.objects.exclude(correspondence_id__in=present).exclude(requested_by_id=uid).select_related("correspondence"):
+            with transaction.atomic():
+                _add_reader(req, uid)
+            counts["executives_added"] += 1
 
     lead = timedelta(hours=min(REMIND_BEFORE_HOURS, hours / 2))
     for req in open_.filter(due_at__gt=now, due_at__lte=now + lead, reminded_at__isnull=True).select_related("correspondence"):

@@ -94,11 +94,17 @@ def test_file_answer_and_close(api_client, org):
     for u in (org["bm"], org["acc"]):
         assert Notification.objects.filter(user=u, kind="branch_audit_new", ref_id=rid).count() == 1
 
-    # Who sees it: the sender, the manager, the accountant — nobody else (not the executive yet).
-    for who in ("ba_bm", "ba_acc", "ba_saeed"):
+    # Who sees it: the sender, the manager, the accountant, and the executive
+    # director from the start (a reader: not asked to answer, no notification yet).
+    for who in ("ba_bm", "ba_acc", "ba_saeed", "ba_exec"):
         assert api_client.get(f"{API}{rid}/", **h[who]).status_code == 200
-    for who in ("ba_clerk", "ba_exec", "ba_other", "ba_admin"):
+    for who in ("ba_clerk", "ba_other", "ba_admin"):
         assert api_client.get(f"{API}{rid}/", **h[who]).status_code == 403
+    seen = api_client.get(f"{API}{rid}/", **h["ba_exec"]).json()
+    assert not seen["can_answer"] and not seen["can_decide"] and not seen["can_close"]
+    assert [x["id"] for x in api_client.get(API, **h["ba_exec"]).json()] == [rid]
+    assert api_client.get(f"{API}meta/", **h["ba_exec"]).json()["has_any"]
+    assert not Notification.objects.filter(user=org["ex"], ref_id=rid).exists()
     assert [x["id"] for x in api_client.get(API, **h["ba_acc"]).json()] == [rid]
     assert api_client.get(API, **h["ba_clerk"]).json() == []
 
@@ -148,7 +154,7 @@ def test_deadline_warning_executive_decides(api_client, org):
     start = req.due_at - timedelta(hours=48)
 
     # 12 hours before: one reminder to the branch.
-    assert services.sweep(start + timedelta(hours=30)) == {"reminded": 0, "overdue": 0, "followed_up": 0}
+    assert services.sweep(start + timedelta(hours=30)) == {"reminded": 0, "overdue": 0, "followed_up": 0, "executives_added": 0}
     assert services.sweep(start + timedelta(hours=37))["reminded"] == 1
     assert services.sweep(start + timedelta(hours=38))["reminded"] == 0
     assert Notification.objects.filter(user=org["acc"], kind="branch_audit_due", ref_id=rid).count() == 1
@@ -209,6 +215,24 @@ def test_answer_files_survive_the_uploaders_purge(api_client, org):
     fid = body["events"][-1]["files"][0]["id"]
     purge(org["acc"])
     assert StoredFile.objects.get(id=fid).deleted_at is None
+
+
+def test_executives_join_earlier_requests(api_client, org, user_factory, branch_a):
+    """Requests filed before the rule (or before someone became executive)
+    get the executive as a reader at the next sweep — once."""
+    from apps.correspondence.models import CorrespondenceParticipant
+
+    _setup(api_client, org)
+    rid = _file(api_client, org).json()["id"]
+    req = BranchAuditRequest.objects.get(id=rid)
+    CorrespondenceParticipant.objects.filter(correspondence=req.correspondence, user=org["ex"]).delete()
+    new_ex = make_employee(user_factory, "ba_exec2", branch_a)
+    assign_role(new_ex, "executive")
+    assert api_client.get(f"{API}{rid}/", **org["h"]["ba_exec"]).status_code == 403
+    assert services.sweep()["executives_added"] == 2
+    assert services.sweep()["executives_added"] == 0
+    assert api_client.get(f"{API}{rid}/", **org["h"]["ba_exec"]).status_code == 200
+    assert api_client.get(f"{API}{rid}/", **auth(api_client, "ba_exec2")).status_code == 200
 
 
 def test_command_runs(org):

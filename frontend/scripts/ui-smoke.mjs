@@ -2143,6 +2143,15 @@ async function main() {
       check('طلب تدقيق: المسؤول يحدد المرسِل ومحاسب الفرع، وسارة ترسله لفرع الرياض فيصل لمديره ومحاسبه في طلب واحد',
         settingsSaved && linkShown && sentOk, `settings=${settingsSaved} link=${linkShown} sent=${sentOk} to=${recipients.slice(0, 60)}`);
 
+      // المدير التنفيذي يتابع من أول خطوة: الطلب في قائمته قبل المهلة، بلا لوحة قرار ولا رد.
+      await archivist.page.goto(`${UI}/branch-audits`);
+      const execListed = await archivist.page.locator(`a[href$="${baId}"]`).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await archivist.page.goto(`${UI}/branch-audits/${baId}`);
+      const execOpens = await archivist.page.locator('[data-testid="ba-status"][data-status="open"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const execNoPanels = (await archivist.page.locator('[data-testid="ba-decide-panel"], #ba-answer-note').count().catch(() => 1)) === 0;
+      check('طلب تدقيق: المدير التنفيذي يراه من لحظة الإرسال (قبل المهلة)، بلا لوحة قرار',
+        execListed && execOpens && execNoPanels, `listed=${execListed} open=${execOpens} noPanels=${execNoPanels}`);
+
       // المحاسب يرد ← سارة تعيده بملاحظة ← تنتهي المهلة (المهمة الدورية) ← إنذار والمدير التنفيذي يقرر.
       await mohamed2.page.goto(`${UI}/branch-audits/${baId}`);
       await mohamed2.page.fill('#ba-answer-note', 'أرسلنا الكشف').catch(() => undefined);
