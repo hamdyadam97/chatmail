@@ -1,0 +1,350 @@
+"""«إنشاء مهمة» — business rules (see models.py for the flow).
+
+Who may order: the executive, regional and branch managers and the system
+administrator, and only on a conversation they read themselves. The order is
+read by its two sides only; the others in the conversation see that it exists
+and whether the task was created, never the notes or the decisions.
+"""
+import uuid
+
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.status import HTTP_409_CONFLICT
+
+from apps import vault
+from apps.accounts.models import User
+from apps.approvals.models import ApprovalRequest
+from apps.audit.services import log
+from apps.authorization.models import UserRoleAssignment
+from apps.authorization.services import has_permission
+from apps.correspondence.models import Correspondence, CorrespondenceParticipant
+from apps.correspondence.services import (
+    add_cc_reader,
+    can_read,
+    correspondence_content,
+    create_correspondence,
+    get_readable,
+    readable_ids_subquery,
+    resolve_sender_membership,
+)
+from apps.notifications.services import notify
+
+from .models import TaskOrder, TaskOrderConfig, TaskOrderEvent
+from .worktime import add_work_hours
+
+ORDER_ROLES = ("executive", "regional_manager", "branch_manager", "sys_admin")
+MAX_NOTE = 4000
+MAX_HOURS = 200
+MAX_DEDUCTION_DAYS = 30
+DECISIONS = dict(TaskOrderEvent.DECISIONS)
+REF = "task_order"
+
+
+class Conflict(APIException):
+    status_code = HTTP_409_CONFLICT
+    default_detail = "conflict"
+    default_code = "conflict"
+
+
+# --- settings ------------------------------------------------------------------
+
+def config() -> TaskOrderConfig:
+    cfg, _ = TaskOrderConfig.objects.get_or_create(pk=1)
+    return cfg
+
+
+def can_manage(user) -> bool:
+    """Same administrators as «أنواع الطلبات»."""
+    return has_permission(user, "approvals.define", unit=None)
+
+
+def save_settings(actor, **values) -> TaskOrderConfig:
+    if not can_manage(actor):
+        raise PermissionDenied("Only the request-type administrators.")
+    cfg = config()
+    for field in ("remind_hours", "escalate_hours", "work_start", "work_end", "off_days"):
+        if values.get(field) is not None:
+            setattr(cfg, field, values[field])
+    cfg.off_days = sorted(set(cfg.off_days))
+    if not (1 <= cfg.remind_hours < cfg.escalate_hours <= MAX_HOURS):
+        raise ValidationError({"remind_hours": "التذكير يكون قبل تنبيه صاحب التكليف."})
+    if not (0 <= cfg.work_start < cfg.work_end <= 24):
+        raise ValidationError({"work_end": "نهاية العمل بعد بدايته."})
+    if any(d not in range(7) for d in cfg.off_days) or len(cfg.off_days) >= 7:
+        raise ValidationError({"off_days": "اترك يوم عمل واحدًا على الأقل."})
+    cfg.save()
+    log(actor=actor, action="task_order_settings", target_type="task_order_config", target_id=None,
+        metadata={"remind_hours": cfg.remind_hours, "escalate_hours": cfg.escalate_hours,
+                  "work_start": cfg.work_start, "work_end": cfg.work_end, "off_days": len(cfg.off_days)})
+    return cfg
+
+
+def _after(start, hours, cfg):
+    return add_work_hours(start, hours, work_start=cfg.work_start, work_end=cfg.work_end, off_days=cfg.off_days)
+
+
+# --- reading ---------------------------------------------------------------------
+
+def can_order(user) -> bool:
+    return bool(user.is_active) and UserRoleAssignment.objects.filter(
+        user=user, role__code__in=ORDER_ROLES,
+    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).exists()
+
+
+_RELATED = ("correspondence", "source", "ordered_by", "assignee", "performer")
+
+
+def is_party(user, order) -> bool:
+    return user.id in (order.ordered_by_id, order.assignee_id)
+
+
+def get_viewable(user, order_id) -> TaskOrder:
+    """The order's two sides only (participants of its own correspondence)."""
+    order = TaskOrder.objects.select_related(*_RELATED).filter(id=order_id).first()
+    if order is None or not is_party(user, order) or not can_read(user, order.correspondence):
+        raise PermissionDenied("You cannot view this task order.")
+    return order
+
+
+def visible_to(user):
+    """Orders the user gave or received."""
+    return TaskOrder.objects.filter(Q(ordered_by=user) | Q(assignee=user)).select_related(*_RELATED)
+
+
+def for_conversation(user, correspondence_id):
+    """Orders about the conversation of an item the user reads — only those
+    given on items they read themselves — and, in an order's own mail, that
+    order for its two sides."""
+    item = get_readable(user, correspondence_id)
+    about = Q(source__thread_id=item.thread_id, source_id__in=readable_ids_subquery(user)) & ~Q(status="replaced")
+    own_mail = Q(correspondence__thread_id=item.thread_id) & (Q(ordered_by=user) | Q(assignee=user))
+    return TaskOrder.objects.filter(about | own_mail).select_related(*_RELATED).order_by("created_at")
+
+
+def can_confirm(user, order) -> bool:
+    return order.status == "open" and order.assignee_id == user.id
+
+
+def can_decide(user, order) -> bool:
+    return order.status == "open" and order.escalated_at is not None and order.ordered_by_id == user.id
+
+
+def can_reassign(user, order) -> bool:
+    return order.status == "open" and order.ordered_by_id == user.id
+
+
+def _seal(text: str, owner) -> bytes | None:
+    return vault.seal(text.encode(), purpose="task-order-note", owner=owner) if text else None
+
+
+def note_of(row) -> str:
+    """The note of an order or of one of its events."""
+    if not row.note_enc:
+        return ""
+    try:
+        return vault.open_(bytes(row.note_enc), purpose="task-order-note", owner=row.id).decode()
+    except vault.VaultError:
+        return ""
+
+
+# --- actions ----------------------------------------------------------------------
+
+def clean_note(text) -> str:
+    return str(text or "").strip()[:MAX_NOTE]
+
+
+def _record(order, kind, actor, *, note="", decision="", amount=None) -> None:
+    event_id = uuid.uuid4()
+    TaskOrderEvent.objects.create(
+        id=event_id, order=order, kind=kind, actor=actor, decision=decision, amount=amount,
+        note_enc=_seal(note, event_id),
+    )
+
+
+def _employee(user_id, field: str) -> User:
+    user = User.objects.filter(id=user_id, is_active=True).first()
+    if user is None:
+        raise ValidationError({field: "اختر موظفًا نشطًا."})
+    return user
+
+
+def order_text(assignee, performer, note: str) -> str:
+    """The order as the employee reads it in the mail."""
+    text = f"{assignee.shown_name}،\n\nبرجاء إنشاء مهمة على برنامج المهام بخصوص هذه المحادثة، "
+    if performer is None:
+        text += "وتكليف المسؤول المناسب عندك بإنجازها."
+    elif performer.id == assignee.id:
+        text += "على أن تنجزها بنفسك."
+    else:
+        text += f"على أن ينجزها: {performer.shown_name}."
+    if note:
+        text += f"\n\nملاحظات:\n{note}"
+    return text + "\n\nبعد إنشائها اضغط «تم إنشاء المهمة» في صفحة التكليف."
+
+
+def _share_conversation(source, assignee, actor) -> int:
+    """The assignee reads the conversation as the manager reads it: a CC
+    reader of every item the manager reads, never of one they do not."""
+    items = Correspondence.objects.filter(
+        thread_id=source.thread_id, status__in=["sent", "closed"], id__in=readable_ids_subquery(actor),
+    )
+    return sum(add_cc_reader(item, assignee, added_by_id=actor.id) for item in items)
+
+
+def _open_order(*, actor, source, approval, assignee, performer, note) -> TaskOrder:
+    """One order: shares the conversation, mails the employee, starts the clock."""
+    if assignee.id == actor.id:
+        raise ValidationError({"assignee_id": "اختر موظفًا غيرك."})
+    if TaskOrder.objects.filter(
+        source__thread_id=source.thread_id, assignee=assignee, ordered_by=actor, status="open",
+    ).exists():
+        raise Conflict("كلّفت هذا الموظف بالفعل بإنشاء مهمة على هذه المحادثة.")
+    subject = (correspondence_content(source) or {}).get("subject", "")
+    cfg, now = config(), timezone.now()
+    shared = _share_conversation(source, assignee, actor)
+    mail = create_correspondence(
+        requester=actor, to_ids=[str(assignee.id)], cc_ids=[], bcc_ids=[], priority="normal",
+        classification="confidential" if source.classification == "confidential" else "normal",
+        due_date=None, membership_id=resolve_sender_membership(actor).id, client_ref=uuid.uuid4(),
+        subject=f"تكليف بإنشاء مهمة: {subject}"[:500], body=order_text(assignee, performer, note),
+        attachment_ids=[], send=True, notify_recipients=False,
+    ).correspondence
+    order_id = uuid.uuid4()
+    order = TaskOrder.objects.create(
+        id=order_id, correspondence=mail, source=source, approval=approval, ordered_by=actor, assignee=assignee,
+        performer=performer, note_enc=_seal(note, order_id),
+        remind_at=_after(now, cfg.remind_hours, cfg), escalate_at=_after(now, cfg.escalate_hours, cfg),
+    )
+    _record(order, "ordered", actor)
+    notify([assignee.id], "task_order_new", ref_type=REF, ref_id=order.id, actor=actor)
+    log(actor=actor, action="task_order_given", target_type=REF, target_id=order.id,
+        metadata={"note": bool(note), "performer": performer is not None, "items_shared": shared,
+                  "from_request": approval is not None})
+    return order
+
+
+def give_order(user, *, source_id, assignee_id, performer_id=None, note="", approval_id=None) -> TaskOrder:
+    if not can_order(user):
+        raise PermissionDenied("Only managers and the administrator.")
+    source = get_readable(user, source_id)
+    if not source.is_sent:
+        raise ValidationError({"source_id": "لا تكليف على مسودة."})
+    approval = None
+    if approval_id:
+        approval = ApprovalRequest.objects.filter(id=approval_id, correspondence=source).first()
+        if approval is None or approval.status == "cancelled":
+            raise ValidationError({"approval_id": "الطلب ملغى أو لا يخص هذه المحادثة."})
+    assignee = _employee(assignee_id, "assignee_id")
+    performer = _employee(performer_id, "performer_id") if performer_id else None
+    with transaction.atomic():
+        # One at a time per conversation item: a double click gives one order.
+        Correspondence.objects.select_for_update(of=("self",)).get(pk=source.pk)
+        return _open_order(actor=user, source=source, approval=approval, assignee=assignee,
+                           performer=performer, note=clean_note(note))
+
+
+def _locked(order) -> TaskOrder:
+    """The order under a row lock, still open — else 409."""
+    order = TaskOrder.objects.select_for_update(of=("self",)).select_related(*_RELATED).get(pk=order.pk)
+    if order.status != "open":
+        raise Conflict("التكليف لم يعد مفتوحًا.")
+    return order
+
+
+def _finish(order, status: str) -> None:
+    order.status, order.done_at = status, timezone.now()
+    order.save(update_fields=["status", "done_at"])
+    # Its mail no longer waits for the employee's reply.
+    CorrespondenceParticipant.objects.filter(
+        correspondence_id=order.correspondence_id, kind="to", reply_dismissed_at__isnull=True,
+    ).update(reply_dismissed_at=order.done_at)
+
+
+def confirm(user, order) -> TaskOrder:
+    """«تم إنشاء المهمة»."""
+    if not can_confirm(user, order):
+        raise PermissionDenied("Only the employee it was given to, while it is open.")
+    with transaction.atomic():
+        order = _locked(order)
+        _finish(order, "created")
+        _record(order, "created", user)
+        notify([order.ordered_by_id], "task_order_created", ref_type=REF, ref_id=order.id, actor=user)
+        log(actor=user, action="task_order_confirmed", target_type=REF, target_id=order.id,
+            metadata={"late": order.events.filter(kind="late").exists()})
+    return order
+
+
+def decide(user, order, *, decision: str, amount=None, note: str = "") -> TaskOrder:
+    """The manager's decision once the limit passed: recorded on the order for
+    its two sides. «مهلة إضافية» starts a new limit, in working hours."""
+    if not can_decide(user, order):
+        raise PermissionDenied("Only whoever gave the order, once its time passed.")
+    limit = {"deduction": MAX_DEDUCTION_DAYS, "extension": MAX_HOURS}.get(decision)
+    if limit is None:
+        amount = None
+    elif amount is None or not (1 <= int(amount) <= limit):
+        raise ValidationError({"amount": f"اكتب رقمًا بين 1 و{limit}."})
+    note = clean_note(note)
+    with transaction.atomic():
+        order = _locked(order)
+        if decision == "extension":
+            order.remind_at = order.reminded_at = order.escalated_at = None
+            order.escalate_at = _after(timezone.now(), amount, config())
+            order.save(update_fields=["remind_at", "reminded_at", "escalated_at", "escalate_at"])
+        _record(order, "decision", user, note=note, decision=decision, amount=amount)
+        notify([order.assignee_id], "task_order_decision", ref_type=REF, ref_id=order.id, actor=user)
+        log(actor=user, action="task_order_decision", target_type=REF, target_id=order.id,
+            metadata={"decision": decision, "amount": amount, "note": bool(note)})
+    return order
+
+
+def reassign(user, order, *, assignee_id) -> TaskOrder:
+    """Another employee creates the task instead: a new order on the same
+    conversation with the same performer and note. Returns the new order."""
+    if not can_reassign(user, order):
+        raise PermissionDenied("Only whoever gave the order, while it is open.")
+    if not can_read(user, order.source):
+        raise PermissionDenied("You no longer read this conversation.")
+    assignee = _employee(assignee_id, "assignee_id")
+    if assignee.id == order.assignee_id:
+        raise ValidationError({"assignee_id": "اختر موظفًا آخر."})
+    with transaction.atomic():
+        order = _locked(order)
+        _finish(order, "replaced")
+        _record(order, "replaced", user)
+        new = _open_order(actor=user, source=order.source, approval=order.approval, assignee=assignee,
+                          performer=order.performer, note=note_of(order))
+        notify([order.assignee_id], "task_order_decision", ref_type=REF, ref_id=order.id, actor=user)
+        log(actor=user, action="task_order_replaced", target_type=REF, target_id=order.id,
+            metadata={"new_order_id": str(new.id)})
+    return new
+
+
+# --- every minute (with the user reminders) ------------------------------------------
+
+def sweep(now=None) -> dict:
+    """Remind the employee at the first limit; at the second tell the manager,
+    who decides. Once per limit each; idempotent."""
+    now = now or timezone.now()
+    counts = {"reminded": 0, "late": 0}
+    open_ = TaskOrder.objects.filter(status="open", escalated_at__isnull=True)
+
+    # Past both limits at once (the job was down): only the manager's notice.
+    for order in open_.filter(remind_at__lte=now, escalate_at__gt=now, reminded_at__isnull=True):
+        with transaction.atomic():
+            if TaskOrder.objects.filter(pk=order.pk, status="open", reminded_at__isnull=True).update(reminded_at=now):
+                notify([order.assignee_id], "task_order_due", ref_type=REF, ref_id=order.id)
+                counts["reminded"] += 1
+
+    for order in open_.filter(escalate_at__lte=now):
+        with transaction.atomic():
+            if TaskOrder.objects.filter(
+                pk=order.pk, status="open", escalated_at__isnull=True, escalate_at__lte=now,
+            ).update(escalated_at=now):
+                _record(order, "late", None)
+                notify([order.ordered_by_id], "task_order_late", ref_type=REF, ref_id=order.id)
+                log(actor=None, action="task_order_late", target_type=REF, target_id=order.id, metadata={})
+                counts["late"] += 1
+    return counts

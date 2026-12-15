@@ -2206,6 +2206,147 @@ async function main() {
         `answered=${answered} returned=${returned} overdue=${overdueShown} warning=${warningEvent} decided=${decided} closed=${closed} report=${reportWarn} db=${baDb}`);
     }
 
+    section('8ح) التكليف بإنشاء مهمة');
+    {
+      // المسؤول يضبط المهلتين من «أنواع الطلبات» (تذكير بعد ساعة عمل، تنبيه بعد ساعتين).
+      const ap = admin.page;
+      await ap.goto(`${UI}/request-types`);
+      const settingsCard = await ap.locator('[data-testid="to-settings"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await ap.fill('#to-remind_hours', '1').catch(() => undefined);
+      await ap.fill('#to-escalate_hours', '2').catch(() => undefined);
+      await ap.getByTestId('to-settings-save').click({ timeout: 10000 }).catch(() => undefined);
+      const toSettingsSaved = await ap.locator('[data-testid="to-settings-msg"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!toSettingsSaved) console.log(`    لقطة: ${await shot(admin, 'to-settings')}`);
+
+      // محادثة يقرأها مدير الفرع: أحمد يرسل لخالد.
+      const toSubject = 'متابعة موردي الكتب';
+      await runPython(
+        'import uuid; from apps.accounts.models import User; '
+          + 'from apps.correspondence.services import create_correspondence, resolve_sender_membership; '
+          + 'a = User.objects.get(username="ahmed"); k = User.objects.get(username="manager"); '
+          + 'create_correspondence(requester=a, to_ids=[str(k.id)], cc_ids=[], bcc_ids=[], priority="normal", '
+          + 'classification="normal", due_date=None, membership_id=resolve_sender_membership(a).id, '
+          + `client_ref=uuid.uuid4(), subject=${JSON.stringify(toSubject)}, `
+          + 'body="راجع عروض أسعار الموردين وأرسل التوصية.", attachment_ids=[], send=True)',
+      ).catch((e) => console.log(`    إنشاء المحادثة فشل: ${e.message}`));
+
+      // خالد يفتحها ويكلّف محمدًا بإنشاء مهمة على برنامج المهام.
+      const mp = manager.page;
+      await mp.goto(`${UI}/mail/inbox`);
+      await mp.locator(`button:has-text("${toSubject}")`).first().click({ timeout: 15000 }).catch(() => undefined);
+      await mp.getByTestId('task-order-btn').click({ timeout: 15000 }).catch(() => undefined);
+      await mp.locator('[data-testid="to-form"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mp.fill('#to-assignee', 'محمد').catch(() => undefined);
+      await mp.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await mp.fill('#to-note', 'أولوية عالية').catch(() => undefined);
+      await mp.getByTestId('to-send').click({ timeout: 10000 }).catch(() => undefined);
+      const stripShown = await mp.locator('[data-testid="to-strip"]:has-text("محمد الشهري")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const pillOpen = await mp.locator('[data-testid="to-strip"] [data-testid="to-status"][data-status="open"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      const sourceUrl = mp.url();
+      check('إنشاء مهمة: المسؤول يضبط المهلتين، وخالد يكلّف محمدًا من المحادثة فيظهر التكليف فيها',
+        settingsCard && toSettingsSaved && stripShown && pillOpen, `card=${settingsCard} settings=${toSettingsSaved} strip=${stripShown} pill=${pillOpen}`);
+
+      // محمد: التكليف في قائمته، وأصبح «نسخة» على المحادثة فيقرؤها ورسالة التكليف، ويؤكد الإنشاء.
+      const m2 = mohamed2.page;
+      await m2.goto(`${UI}/task-orders`);
+      const moRow = m2.locator('[data-testid="to-row"]', { hasText: toSubject });
+      const moListed = await moRow.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await moRow.click({ timeout: 5000 }).catch(() => undefined);
+      await m2.getByTestId('to-confirm').click({ timeout: 15000 }).catch(() => undefined);
+      const moCreated = await m2.locator('[data-testid="to-status"][data-status="created"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await m2.goto(`${UI}/mail/inbox`);
+      await m2.locator(`button:has-text("${toSubject}")`).first().click({ timeout: 15000 }).catch(() => undefined);
+      const moReads = await m2.locator('text=عروض أسعار الموردين').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const moMail = await m2.locator('button:has-text("تكليف بإنشاء مهمة:")').count().catch(() => 0);
+      if (!(moListed && moCreated && moReads)) console.log(`    لقطة: ${await shot(mohamed2, 'to-confirm')}`);
+      const db1 = await runPython(
+        'from apps.task_orders.models import TaskOrder as O; from apps.notifications.models import Notification as N; '
+          + 'from apps.correspondence.models import CorrespondenceParticipant as P; '
+          + 'from apps.audit.models import AuditLog as L; '
+          + 'o = O.objects.get(assignee__username="mohamed", ordered_by__username="manager"); '
+          + 'assert o.status == "created" and o.done_at; '
+          + 'assert list(o.events.order_by("created_at").values_list("kind", flat=True)) == ["ordered", "created"]; '
+          + 'assert o.correspondence.participants.filter(user__username="mohamed", kind="to").exists(); '
+          + 'assert P.objects.filter(correspondence=o.source, user__username="mohamed", kind="cc", removed_at__isnull=True).exists(); '
+          + 'assert N.objects.filter(user__username="mohamed", kind="task_order_new", ref_id=o.id).exists(); '
+          + 'assert N.objects.filter(user__username="manager", kind="task_order_created", ref_id=o.id).exists(); '
+          + 'assert L.objects.filter(action="task_order_given").exists() and L.objects.filter(action="task_order_confirmed").exists()',
+      ).then(() => true).catch(() => false);
+      check('إنشاء مهمة: محمد يجد التكليف ويؤكد «تم إنشاء المهمة»، ويرى المحادثة ورسالة التكليف في واردها (وإشعاران وتدقيق)',
+        moListed && moCreated && moReads && moMail > 0 && db1, `listed=${moListed} created=${moCreated} reads=${moReads} mail=${moMail} db=${db1}`);
+
+      // خالد يكلّف سارة على المحادثة نفسها، ولا تؤكد حتى بعد المهلة.
+      await mp.goto(sourceUrl);
+      await mp.getByTestId('task-order-btn').click({ timeout: 15000 }).catch(() => undefined);
+      await mp.locator('[data-testid="to-form"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mp.fill('#to-assignee', 'سارة').catch(() => undefined);
+      await mp.locator('[role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
+      // نقل التركيز لخانة الملاحظة يغلق قائمة الاقتراحات المفتوحة فوق زر الإرسال.
+      await mp.fill('#to-note', 'أولوية قصوى').catch(() => undefined);
+      await mp.getByTestId('to-send').click({ timeout: 10000 }).catch(() => undefined);
+      const stripSara = await mp.locator('[data-testid="to-strip"]:has-text("سارة القحطاني")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!stripSara) {
+        console.log(`    لقطة: ${await shot(manager, 'to-second-order')}`);
+        console.log(`    main: ${(await mp.locator('main').innerText().catch(() => '')).slice(0, 400)}`);
+        console.log(`    خطأ النموذج: ${await mp.locator('[data-testid="to-form"] .text-red-600').innerText().catch(() => '')}`);
+      }
+      await runPython(
+        'from datetime import timedelta; from django.utils import timezone; '
+          + 'from django.core.management import call_command; from apps.task_orders.models import TaskOrder as O; '
+          + 'o = O.objects.get(assignee__username="sara", status="open"); '
+          + 'O.objects.filter(id=o.id).update(remind_at=timezone.now() - timedelta(hours=2), '
+          + 'escalate_at=timezone.now() - timedelta(minutes=5)); '
+          + 'call_command("send_user_reminders")',
+      ).catch((e) => console.log(`    تأخير المهلة فشل: ${e.message}`));
+      await mp.goto(`${UI}/task-orders`);
+      const lateShown = await mp.locator('[data-testid="to-row"]:has-text("سارة القحطاني") [data-testid="to-status"][data-status="late"]')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!lateShown) console.log(`    صفوف القائمة: ${(await mp.locator('[data-testid="to-row"]').allInnerTexts().catch(() => [])).join(' | ').slice(0, 300)}`);
+      await mp.locator('[data-testid="to-row"]:has-text("سارة القحطاني")').first().click({ timeout: 5000 }).catch(() => undefined);
+      const decidePanel = await mp.locator('[data-testid="to-decide-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mp.locator('[data-testid="to-decide-panel"] button:has-text("خصم")').click({ timeout: 10000 }).catch(() => undefined);
+      await mp.fill('#to-amount', '1').catch(() => undefined);
+      await mp.fill('#to-decide-note', 'تأخر بدون عذر').catch(() => undefined);
+      await mp.getByTestId('to-decide').click({ timeout: 10000 }).catch(() => undefined);
+      const decisionShown = await mp.locator('[data-testid="to-event"][data-kind="decision"]:has-text("خصم يوم")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      check('إنشاء مهمة: ما لم يُؤكد يُعلَّم «لم يتفاعل» بعد المهلة، وصاحب التكليف يقرر «خصم يوم» بملاحظة',
+        lateShown && decidePanel && decisionShown, `late=${lateShown} panel=${decidePanel} decision=${decisionShown}`);
+
+      // خالد ينقل التكليف لمحمد: يُغلق «نُقل لموظف آخر» ويُفتح تكليف جديد نضيف لا يرى فيه ما قُرر على سارة.
+      await mp.getByTestId('to-reassign-open').click({ timeout: 15000 }).catch(() => undefined);
+      await mp.fill('#to-reassign', 'محمد').catch(() => undefined);
+      await mp.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
+      // إبعاد التركيز عن منتقي الأسماء يغلق قائمته قبل ضغطة الإرسال.
+      await mp.locator('h2:has-text("إنشاء مهمة")').first().click({ timeout: 5000 }).catch(() => undefined);
+      await mp.getByTestId('to-reassign-send').click({ timeout: 10000 }).catch(() => undefined);
+      const moved = await mp.locator('[data-testid="to-detail"]:has-text("محمد الشهري") [data-testid="to-status"][data-status="open"]')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!moved) {
+        console.log(`    لقطة: ${await shot(manager, 'to-reassign')}`);
+        console.log(`    url: ${mp.url()}`);
+        console.log(`    testids: ${(await mp.locator('[data-testid]').evaluateAll((els) => els.map((e) => e.dataset.testid)).catch(() => [])).filter((t) => t.startsWith('to-')).join(',')}`);
+        console.log(`    خطأ النقل: ${await mp.locator('text=تعذر النقل').innerText().catch(() => '')}`);
+      }
+      const newDetailOk = moved && (await mp.locator('[data-testid="to-detail"] [data-testid="to-event"]').count().catch(() => 9)) === 1;
+      await m2.goto(`${UI}/task-orders`);
+      const openRow = m2.locator('[data-testid="to-row"]:has-text("متابعة موردي الكتب") [data-testid="to-status"][data-status="open"]');
+      const openListed = await openRow.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await openRow.locator('xpath=ancestor::*[@data-testid="to-row"][1]').click({ timeout: 5000 }).catch(() => undefined);
+      await m2.getByTestId('to-confirm').click({ timeout: 15000 }).catch(() => undefined);
+      const reconfirmed = await m2.locator('[data-testid="to-status"][data-status="created"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const db2 = await runPython(
+        'from apps.task_orders.models import TaskOrder as O; '
+          + 'old = O.objects.get(assignee__username="sara"); '
+          + 'assert old.status == "replaced" and old.done_at; '
+          + 'assert list(old.events.order_by("created_at").values_list("kind", flat=True)) == ["ordered", "late", "decision", "replaced"]; '
+          + 'assert O.objects.filter(assignee__username="mohamed", status="created").count() == 2; '
+          + 'new = O.objects.order_by("-created_at").first(); '
+          + 'assert new.source_id == old.source_id and list(new.events.values_list("kind", flat=True)) == ["ordered", "created"]',
+      ).then(() => true).catch(() => false);
+      check('إنشاء مهمة: النقل لموظف آخر يغلق التكليف «نُقل لموظف آخر» ويفتح جديدًا بلا قراراته، ومحمد يؤكده',
+        moved && newDetailOk && openListed && reconfirmed && db2, `moved=${moved} detail=${newDetailOk} open=${openListed} confirmed=${reconfirmed} db=${db2}`);
+    }
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

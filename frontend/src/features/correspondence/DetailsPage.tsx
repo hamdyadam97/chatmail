@@ -50,6 +50,7 @@ import {
 import { downloadAttachment, formatBytes } from './content';
 import { replyToCorrespondence } from './service';
 import { FocusToggle } from '../mail/panes';
+import { ConversationTasks, TaskOrderButton } from '../task-orders/components';
 
 const EVENT_LABELS: Record<string, string> = {
   created: 'أُنشئت',
@@ -414,6 +415,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
   const queryClient = useQueryClient();
   const [showEvents, setShowEvents] = useState(false);
   const [replying, setReplying] = useState(false);
+  const [ordering, setOrdering] = useState(false);
   const [threadSubject, setThreadSubject] = useState<string | null>(null);
 
   const { data: detail, isLoading, error } = useQuery({
@@ -567,6 +569,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
             تذكير بموعد
           </button>
         )}
+        {detail.status !== 'draft' && <TaskOrderButton onClick={() => setOrdering(true)} className={toolbarButton} />}
         {isSender && detail.status === 'sent' && (
           <button type="button" className={toolbarButton} onClick={() => close.mutate()} disabled={close.isPending}>
             <XCircle className="h-4 w-4" />
@@ -605,6 +608,8 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
           )}
         </div>
       </div>
+
+      {detail.status !== 'draft' && <ConversationTasks sourceId={detail.id} ordering={ordering} onClose={() => setOrdering(false)} />}
 
       {canReply && replying && (
         <ReplyBox

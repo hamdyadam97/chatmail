@@ -32,7 +32,7 @@ from apps.accounts.models import User
 from apps.audit.services import log
 from apps.authorization.models import UserRoleAssignment
 from apps.correspondence.models import CorrespondenceParticipant
-from apps.correspondence.services import can_read, correspondence_content
+from apps.correspondence.services import add_cc_reader, can_read, correspondence_content
 from apps.notifications.services import notify
 
 from .models import (
@@ -1185,25 +1185,7 @@ def add_executor_reader(req) -> None:
 def _add_cc_reader(req, user) -> None:
     """Make `user` a CC reader of the request's correspondence (the executor,
     an observer): a participant like any CC recipient."""
-    from apps.messaging.models import ConversationMember
-
-    corr = req.correspondence
-    if can_read(user, corr):
-        return
-    row = CorrespondenceParticipant.objects.filter(correspondence=corr, user=user).first()
-    if row is None:
-        CorrespondenceParticipant.objects.create(correspondence=corr, user=user, kind="cc")
-    else:
-        row.removed_at = None
-        row.kind = "cc" if row.kind not in ("to", "cc") else row.kind
-        row.save(update_fields=["removed_at", "kind"])
-    member, created = ConversationMember.objects.get_or_create(
-        conversation_id=corr.thread_id, user=user,
-        defaults={"member_role": "member", "added_by_id": req.requested_by_id},
-    )
-    if not created and member.removed_at is not None:
-        member.removed_at = None
-        member.save(update_fields=["removed_at"])
+    add_cc_reader(req.correspondence, user, added_by_id=req.requested_by_id)
 
 
 def assign_executor(workflow, executor) -> int:

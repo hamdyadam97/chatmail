@@ -7,6 +7,7 @@ import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { useBranchAuditMeta } from '../branch-audits/pages';
+import { ConversationTasks, TaskOrderButton, useTaskOrderMeta } from '../task-orders/components';
 import { correspondenceApi } from '../correspondence/api';
 import { RecipientPicker } from '../correspondence/components';
 import {
@@ -1020,6 +1021,7 @@ export function Approvals() {
   const { data: auditSummary } = useQuery({ queryKey: ['approvals', 'audit-summary'], queryFn: approvalsApi.auditSummary });
   const toAudit = auditSummary?.counts.waiting ?? 0;
   const { data: auditMeta } = useBranchAuditMeta();
+  const { data: taskMeta } = useTaskOrderMeta();
   const tabs: Array<[Tab, string]> = [
     ['pending_mine', 'بانتظار قراري'],
     ...((executorSummary?.total ?? 0) > 0
@@ -1044,6 +1046,11 @@ export function Approvals() {
           {auditMeta && (auditMeta.can_file || auditMeta.is_executive || auditMeta.has_any || auditMeta.can_report) && (
             <Link to="/branch-audits" className="text-sm text-primary-700 hover:underline" data-testid="ba-link">
               طلبات التدقيق
+            </Link>
+          )}
+          {taskMeta?.has_any && (
+            <Link to="/task-orders" className="text-sm text-primary-700 hover:underline" data-testid="to-link">
+              تكليفات المهام{taskMeta.waiting ? ` (${taskMeta.waiting})` : ''}
             </Link>
           )}
           {(types?.length ?? 0) > 0 && !creating && (
@@ -1107,6 +1114,7 @@ function ApprovalDetail({ id }: { id: string }) {
     queryFn: () => correspondenceApi.get(request!.correspondence.id),
     enabled: Boolean(request),
   });
+  const [ordering, setOrdering] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Decision | 'deferred' | null>(null);
   const [note, setNote] = useState('');
@@ -1246,8 +1254,21 @@ function ApprovalDetail({ id }: { id: string }) {
               — مقدّم الطلب {request.requested_by.full_name} — {formatDate(request.created_at)}
             </p>
           </div>
-          <StatusBadge status={request.status} request={request} />
+          <div className="flex flex-wrap items-center gap-2">
+            <TaskOrderButton
+              onClick={() => setOrdering(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 px-2.5 py-1 text-sm text-gray-700 hover:bg-gray-50"
+            />
+            <StatusBadge status={request.status} request={request} />
+          </div>
         </div>
+
+        <ConversationTasks
+          sourceId={request.correspondence.id}
+          approvalId={request.id}
+          ordering={ordering}
+          onClose={() => setOrdering(false)}
+        />
 
         <NoteBanner request={request} meId={user ? String(user.id) : undefined} />
 

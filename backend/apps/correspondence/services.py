@@ -90,6 +90,28 @@ def can_read(user, correspondence) -> bool:
     ).exists()
 
 
+def add_cc_reader(correspondence, user, *, added_by_id) -> bool:
+    """Make `user` a CC reader of a sent item: a participant like any CC
+    recipient. False when they already read it."""
+    if can_read(user, correspondence):
+        return False
+    row, created = CorrespondenceParticipant.objects.get_or_create(
+        correspondence=correspondence, user=user, defaults={"kind": "cc"},
+    )
+    if not created:
+        row.removed_at = None
+        row.kind = row.kind if row.kind in ("to", "cc") else "cc"
+        row.save(update_fields=["removed_at", "kind"])
+    member, created = ConversationMember.objects.get_or_create(
+        conversation_id=correspondence.thread_id, user=user,
+        defaults={"member_role": "member", "added_by_id": added_by_id},
+    )
+    if not created and member.removed_at is not None:
+        member.removed_at = None
+        member.save(update_fields=["removed_at"])
+    return True
+
+
 def get_readable(user, correspondence_id) -> Correspondence:
     """Object-permission gate. Unknown ids and forbidden ids both answer 403
     (no existence oracle); the DRF hook audits the denial."""
@@ -298,9 +320,11 @@ def create_correspondence(
     send: bool,
     forward_source: Correspondence | None = None,
     marks=None,
+    notify_recipients: bool = True,
 ) -> PrepareResult:
     """New correspondence (or forward): saved as a draft, then sent when
-    ``send`` — one call from the compose window."""
+    ``send`` — one call from the compose window. ``notify_recipients=False``:
+    the caller notifies them itself about what the mail carries."""
     existing = _existing_by_client_ref(requester, client_ref)
     if existing is not None:
         if send and not existing.is_sent:
@@ -368,7 +392,8 @@ def create_correspondence(
         },
     )
     if send:
-        correspondence = send_correspondence(requester=requester, correspondence=correspondence)
+        correspondence = send_correspondence(
+            requester=requester, correspondence=correspondence, notify_recipients=notify_recipients)
     return PrepareResult(correspondence, created=True)
 
 
@@ -491,7 +516,7 @@ def _resolve_attachments(requester, attachment_ids) -> list[StoredFile]:
     return files
 
 
-def send_correspondence(*, requester, correspondence) -> Correspondence:
+def send_correspondence(*, requester, correspondence, notify_recipients: bool = True) -> Correspondence:
     """Freeze a draft: its sealed content becomes the thread message, the
     reference number is issued and recipients are notified."""
     if correspondence.sender_id != requester.id:
@@ -552,7 +577,8 @@ def send_correspondence(*, requester, correspondence) -> Correspondence:
             else "correspondence_reply" if locked.reply_to_id
             else "new_correspondence"
         )
-        notify(recipients, kind, ref_type="correspondence", ref_id=locked.id, actor=requester)
+        if notify_recipients:
+            notify(recipients, kind, ref_type="correspondence", ref_id=locked.id, actor=requester)
     log(
         actor=requester,
         action="correspondence_sent",

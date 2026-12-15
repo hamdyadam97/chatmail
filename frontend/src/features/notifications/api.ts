@@ -53,7 +53,12 @@ export type NotificationKind =
   | 'branch_audit_returned'
   | 'branch_audit_closed'
   | 'branch_audit_decision'
-  | 'branch_audit_watch_filed';
+  | 'branch_audit_watch_filed'
+  | 'task_order_new'
+  | 'task_order_due'
+  | 'task_order_late'
+  | 'task_order_created'
+  | 'task_order_decision';
 
 export interface AppNotification {
   id: string;
@@ -86,6 +91,7 @@ export function notificationTarget(n: AppNotification): string {
   if (n.ref_type === 'correspondence' && n.ref_id) return `/correspondence/${n.ref_id}`;
   if (n.ref_type === 'approval_request' && n.ref_id) return `/approvals/${n.ref_id}`;
   if (n.ref_type === 'branch_audit' && n.ref_id) return `/branch-audits/${n.ref_id}`;
+  if (n.ref_type === 'task_order' && n.ref_id) return `/task-orders/${n.ref_id}`;
   if (n.ref_type === 'announcement' && n.ref_id) return `/announcements/${n.ref_id}`;
   if (n.ref_type === 'external_message' && n.ref_id) return `/mail/external/${n.ref_id}`;
   if (n.ref_type === 'reminder' && n.ref_id) return `/reminders/${n.ref_id}`;

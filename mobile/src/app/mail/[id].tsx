@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } fro
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { richChildren } from '@/components/RichText';
+import { TaskOrderButton, TaskOrderSheet, TaskOrderStrips } from '@/components/taskOrders';
 
 import { Avatar, Button, Empty, Header, IconButton, Loading, T, tap } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
@@ -18,6 +19,7 @@ import type { MailDetail, ThreadItem } from '@/lib/types';
 export default function MailDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
+  const [ordering, setOrdering] = useState(false);
   const insets = useSafeAreaInsets();
   const [detail, setDetail] = useState<MailDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +95,7 @@ export default function MailDetailScreen() {
         right={
           <>
             <IconButton name="alarm-outline" onPress={() => router.push(`/reminders/new?from=correspondence&id=${detail.id}`)} />
+            {detail.status !== 'draft' && <TaskOrderButton onPress={() => setOrdering(true)} />}
             <IconButton name={detail.is_important ? 'star' : 'star-outline'} color={detail.is_important ? colors.gold : colors.navy} onPress={() => void flag({ important: !detail.is_important })} />
             <IconButton name={detail.archived ? 'arrow-undo-outline' : 'archive-outline'} onPress={() => void flag({ archived: !detail.archived })} />
           </>
@@ -127,6 +130,12 @@ export default function MailDetailScreen() {
             {cc.length ? `\nنسخة: ${cc.join('، ')}` : ''}
           </T>
         </View>
+        {detail.status !== 'draft' && (
+          <>
+            <TaskOrderStrips sourceId={detail.id} />
+            <TaskOrderSheet sourceId={detail.id} visible={ordering} onClose={() => setOrdering(false)} />
+          </>
+        )}
 
         <View style={{ gap: 10, paddingHorizontal: 12 }}>
           {detail.thread_items.map((item) => (

@@ -74,6 +74,11 @@ TITLES = {
     "branch_audit_closed": "أُغلق طلب تدقيق",
     "branch_audit_decision": "قرار من المدير التنفيذي على طلب تدقيق متأخر",
     "branch_audit_watch_filed": "أُرسل طلب تدقيق لفرع — أنت نسخة فيه للعلم",
+    "task_order_new": "مطلوب منك إنشاء مهمة على برنامج المهام",
+    "task_order_due": "تذكير: لم تؤكد بعد إنشاء المهمة المطلوبة منك",
+    "task_order_late": "من كلّفته بإنشاء مهمة لم يتفاعل — برجاء اتخاذ قرار",
+    "task_order_created": "تم إنشاء المهمة التي كلّفت بها",
+    "task_order_decision": "قرار من صاحب التكليف بخصوص مهمة مطلوبة منك",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -103,6 +108,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/approvals/{ref_id}"
     if ref_type == "branch_audit" and ref_id:
         return f"/branch-audits/{ref_id}"
+    if ref_type == "task_order" and ref_id:
+        return f"/task-orders/{ref_id}"
     if ref_type == "announcement" and ref_id:
         return f"/announcements/{ref_id}"
     if ref_type == "external_message" and ref_id:

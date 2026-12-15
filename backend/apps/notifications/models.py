@@ -73,6 +73,11 @@ class Notification(models.Model):
         ("branch_audit_closed", "أُغلق طلب تدقيق"),
         ("branch_audit_decision", "قرار على طلب تدقيق متأخر"),
         ("branch_audit_watch_filed", "طلب تدقيق لفرع للعلم"),
+        ("task_order_new", "تكليف بإنشاء مهمة"),
+        ("task_order_due", "تذكير بإنشاء مهمة"),
+        ("task_order_late", "تكليف بإنشاء مهمة بلا تفاعل"),
+        ("task_order_created", "أُنشئت المهمة المطلوبة"),
+        ("task_order_decision", "قرار على تكليف بإنشاء مهمة"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

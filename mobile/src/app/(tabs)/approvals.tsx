@@ -10,6 +10,7 @@ import { Avatar, Empty, Header, Loading, T, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { branchAuditsApi, type BranchAuditMeta } from '@/lib/branchAudits';
+import { taskOrdersApi, type TaskOrderMeta } from '@/lib/taskOrders';
 import {
   approvalsApi,
   requestTitle,
@@ -113,6 +114,8 @@ export default function ApprovalsScreen() {
   const [typePicking, setTypePicking] = useState(false);
   // «طلبات التدقيق» للفروع: الرابط لمن له فيها شيء.
   const [auditMeta, setAuditMeta] = useState<BranchAuditMeta | null>(null);
+  // «تكليفات المهام»: الرابط لمن أعطى تكليفًا أو كُلّف أو يحق له التكليف.
+  const [taskMeta, setTaskMeta] = useState<TaskOrderMeta | null>(null);
 
   const load = useCallback(
     async (which: Box) => {
@@ -125,6 +128,7 @@ export default function ApprovalsScreen() {
       }
       approvalsApi.auditSummary().then(setAudit).catch(() => undefined);
       branchAuditsApi.meta().then(setAuditMeta).catch(() => undefined);
+      taskOrdersApi.meta().then(setTaskMeta).catch(() => undefined);
       try {
         if (which === 'auditor') {
           setItems(await approvalsApi.auditList(auditStage));
@@ -229,16 +233,30 @@ export default function ApprovalsScreen() {
       <Header
         title="الموافقات"
         right={
-          auditMeta && (auditMeta.can_file || auditMeta.is_executive || auditMeta.has_any || auditMeta.can_report) ? (
-            <Pressable
-              hitSlop={8}
-              onPress={() => router.push('/branch-audits')}
-              style={{ flexDirection: row, alignItems: 'center', gap: 4 }}
-            >
-              <Ionicons name="clipboard-outline" size={20} color={colors.navy} />
-              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14 }}>طلبات التدقيق</Text>
-            </Pressable>
-          ) : undefined
+          <View style={{ flexDirection: row, alignItems: 'center', gap: 14 }}>
+            {taskMeta && (taskMeta.has_any || taskMeta.can_order) && (
+              <Pressable
+                hitSlop={8}
+                onPress={() => router.push('/task-orders')}
+                style={{ flexDirection: row, alignItems: 'center', gap: 4 }}
+              >
+                <Ionicons name="list-outline" size={20} color={colors.navy} />
+                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14 }}>
+                  تكليفات المهام{taskMeta.waiting ? ` (${taskMeta.waiting})` : ''}
+                </Text>
+              </Pressable>
+            )}
+            {auditMeta && (auditMeta.can_file || auditMeta.is_executive || auditMeta.has_any || auditMeta.can_report) && (
+              <Pressable
+                hitSlop={8}
+                onPress={() => router.push('/branch-audits')}
+                style={{ flexDirection: row, alignItems: 'center', gap: 4 }}
+              >
+                <Ionicons name="clipboard-outline" size={20} color={colors.navy} />
+                <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 14 }}>طلبات التدقيق</Text>
+              </Pressable>
+            )}
+          </View>
         }
       />
       {boxes.length > 3 ? (

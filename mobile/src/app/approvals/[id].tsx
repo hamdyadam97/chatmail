@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusChip } from '@/components/approvals';
 import { NoteBanner, pendingNote, RequestLog } from '@/components/RequestLog';
 import { SignaturePad } from '@/components/SignaturePad';
+import { TaskOrderButton, TaskOrderSheet, TaskOrderStrips } from '@/components/taskOrders';
 import { Avatar, Button, Empty, ErrorBox, Field, Header, Loading, T, success, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import {
@@ -50,6 +51,7 @@ export default function ApprovalScreen() {
   const [action, setAction] = useState<Action | null>(null);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [logY, setLogY] = useState(0);
+  const [ordering, setOrdering] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const load = useCallback(async () => {
@@ -100,6 +102,11 @@ export default function ApprovalScreen() {
               {req.requested_by.full_name} — {shortDate(req.created_at)}
             </Text>
           </View>
+          <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+            <TaskOrderButton onPress={() => setOrdering(true)} />
+          </View>
+          <TaskOrderStrips sourceId={req.correspondence.id} />
+          <TaskOrderSheet sourceId={req.correspondence.id} approvalId={req.id} visible={ordering} onClose={() => setOrdering(false)} />
         </View>
 
         {early && (
