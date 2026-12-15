@@ -475,11 +475,12 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
   const { data: memberships } = useQuery({ queryKey: ['admin', 'memberships', user.id], queryFn: () => adminApi.memberships(user.id) });
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [temp, setTemp] = useState<string | null>(null);
-  const [mode, setMode] = useState<'none' | 'add' | 'transfer' | 'deactivate' | 'delete'>('none');
+  const [mode, setMode] = useState<'none' | 'add' | 'transfer' | 'deactivate' | 'delete' | 'reset'>('none');
   const [unit, setUnit] = useState<UnitChoice | null>(null);
   const [jobTitle, setJobTitle] = useState('');
   const [reason, setReason] = useState('');
   const [confirmName, setConfirmName] = useState('');
+  const [tempInput, setTempInput] = useState('');
   const { user: me } = useAuth();
 
   const refresh = () => {
@@ -493,7 +494,10 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
     mutationFn: async (kind: string) => {
       switch (kind) {
         case 'reset':
-          return setTemp((await adminApi.resetPassword(user.id)).temp_password);
+          setTemp((await adminApi.resetPassword(user.id, tempInput.trim())).temp_password);
+          setTempInput('');
+          setMode('none');
+          return setMessage({ tone: 'ok', text: 'حُفظت الكلمة المؤقتة، وسُجّل خروجه من كل أجهزته.' });
         case 'sessions': {
           const r = await adminApi.revokeSessions(user.id);
           return setMessage({ tone: 'ok', text: `أُلغيت ${r.revoked} جلسة دخول — سيُطلب منه الدخول من جديد على كل أجهزته.` });
@@ -642,9 +646,17 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
         <ExternalMailboxSection userId={user.id} />
 
         <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-4">
-          <Button size="sm" variant="outline" onClick={() => action.mutate('reset')} loading={action.isPending && action.variables === 'reset'}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setTemp(null);
+              setMessage(null);
+              setMode(mode === 'reset' ? 'none' : 'reset');
+            }}
+          >
             <KeyRound className="h-4 w-4" />
-            إصدار كلمة مرور مؤقتة
+            كلمة مرور مؤقتة
           </Button>
           <Button size="sm" variant="outline" onClick={() => action.mutate('sessions')}>
             <LogOut className="h-4 w-4" />
@@ -668,6 +680,36 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
             </Button>
           )}
         </div>
+        {mode === 'reset' && (
+          <form
+            className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3"
+            data-testid="reset-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setMessage(null);
+              action.mutate('reset');
+            }}
+          >
+            <Label htmlFor="temp-password">اكتب كلمة المرور المؤقتة</Label>
+            <Input
+              id="temp-password"
+              dir="ltr"
+              value={tempInput}
+              onChange={(e) => setTempInput(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={128}
+            />
+            <p className="text-xs text-gray-600">
+              10 أحرف على الأقل، ولا تحتوي اسم المستخدم. يدخل بها الموظف مرة، ثم يطلب منه النظام كلمة جديدة يختارها.
+            </p>
+            <div className="flex justify-end">
+              <Button size="sm" type="submit" disabled={tempInput.trim().length < 10} loading={action.isPending && action.variables === 'reset'}>
+                حفظ الكلمة المؤقتة
+              </Button>
+            </div>
+          </form>
+        )}
         {mode === 'delete' && (
           <div className="space-y-2 rounded-lg border border-red-300 bg-red-50 p-3" data-testid="purge-box">
             <p className="text-sm font-medium text-red-800">

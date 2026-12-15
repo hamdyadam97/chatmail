@@ -484,6 +484,9 @@ class PasswordChangeView(APIView):
         if not user.check_password(old):
             raise ValidationError({"old_password": "كلمة المرور الحالية غير صحيحة."})
         validate_password_policy(user.username, new)
+        if new == old:
+            # A temporary password is known to the admin who typed it: it must not stay.
+            raise ValidationError({"new_password": "اختر كلمة مرور مختلفة عن الحالية."})
 
         user.set_password(new)
         user.must_change_password = False

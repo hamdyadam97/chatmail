@@ -86,6 +86,37 @@ def test_full_reset_flow(api_client, user_factory, role_factory,
     assert login(APIClient(), "sec08_target", temp_password).status_code == 401
 
 
+def test_admin_types_the_temporary_password(api_client, user_factory, branch_a):
+    from .conftest import assign_role
+
+    admin = user_factory("sec08_typer")
+    assign_role(admin, "sys_admin")
+    target = user_factory("sec08_forgot", membership_unit=branch_a)
+    headers = auth_headers(_access(api_client, "sec08_typer"))
+    url = f"{USERS_URL}{target.id}/reset-password/"
+    before = target.password
+    for bad in ("short", "sec08_forgot1", 12345678901):
+        assert api_client.post(url, {"password": bad}, format="json", **headers).status_code == 400
+    target.refresh_from_db()
+    assert target.password == before
+
+    r = api_client.post(url, {"password": " Maahad-4827 "}, format="json", **headers)
+    assert r.status_code == 200 and r.json()["temp_password"] == "Maahad-4827"
+    assert "Maahad" not in str(AuditLog.objects.get(action="password_reset").metadata)
+
+    fresh = APIClient()
+    body = login(fresh, "sec08_forgot", "Maahad-4827").json()
+    assert body["user"]["must_change_password"] is True
+    change = "/api/v1/auth/password/change/"
+    # The admin knows it: the employee cannot keep it.
+    same = fresh.post(change, {"old_password": "Maahad-4827", "new_password": "Maahad-4827"},
+                      format="json", **auth_headers(body["access"]))
+    assert same.status_code == 400
+    ok = fresh.post(change, {"old_password": "Maahad-4827", "new_password": "MyOwn!Pass77"},
+                    format="json", **auth_headers(body["access"]))
+    assert ok.status_code == 200
+
+
 def test_reset_requires_manage_users(api_client, user_factory, branch_a):
     user_factory("sec08_bystander")
     target = user_factory("sec08_victim", membership_unit=branch_a)

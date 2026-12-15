@@ -444,7 +444,16 @@ class ResetPasswordView(APIView):
             raise PermissionDenied("المستخدم غير موجود.")
         _require_manage_users(request, target)
 
-        temp_password = generate_temp_password(target.username)
+        # Typed by the admin (easy to hand over; user decision 2026-12-15), or
+        # random when none is given. Same policy as any password.
+        temp_password = request.data.get("password") or ""
+        if not isinstance(temp_password, str):
+            raise ValidationError({"password": "كلمة مرور غير صالحة."})
+        temp_password = temp_password.strip()
+        if temp_password:
+            validate_password_policy(target.username, temp_password)
+        else:
+            temp_password = generate_temp_password(target.username)
         target.set_password(temp_password)
         target.must_change_password = True
         target.password_changed_at = timezone.now()

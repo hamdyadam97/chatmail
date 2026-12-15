@@ -235,7 +235,9 @@ export const adminApi = {
     if (!res.ok) throw new ApiError(res.status, null);
     return res.blob();
   },
-  resetPassword: (id: string) => apiFetch<{ temp_password: string }>(`/users/${id}/reset-password/`, { method: 'POST' }),
+  /** كلمة مؤقتة يكتبها المسؤول؛ وبلا كلمة يُصدر الخادم واحدة عشوائية (حساب جديد). */
+  resetPassword: (id: string, password?: string) =>
+    apiFetch<{ temp_password: string }>(`/users/${id}/reset-password/`, { method: 'POST', body: password ? { password } : {} }),
   /** حذف نهائي لحساب لم يُستخدم أبدًا؛ الخادم يرفض (409) ما سواه. */
   deleteUser: (id: string) => apiFetch<null>(`/users/${id}/`, { method: 'DELETE' }),
   /** حذف نهائي لحساب مستخدَم (مدير النظام فقط): تبقى رسائله عند مستلميها باسم «موظف محذوف». */

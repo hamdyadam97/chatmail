@@ -536,6 +536,18 @@ async function main() {
     const titlesSaved = await admin.page.locator('text=حُفظ اللقب والمنصب').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     check('الموظفون: اختيار اللقب والمنصب يُحفظ', titlesSaved && titlePreview.startsWith('د. سلمى') && titlePreview.includes('المدير الإقليمي'),
       titlePreview);
+    // موظف نسي كلمته: المسؤول يكتب المؤقتة بنفسه (قصيرة تُرفض قبل الإرسال).
+    await admin.page.locator('[role="dialog"]').getByRole('button', { name: 'كلمة مرور مؤقتة', exact: true }).click({ timeout: 5000 }).catch(() => undefined);
+    await admin.page.fill('#temp-password', 'قصيرة').catch(() => undefined);
+    const tempSave = admin.page.getByRole('button', { name: 'حفظ الكلمة المؤقتة', exact: true });
+    const shortBlocked = await tempSave.isDisabled().catch(() => false);
+    await admin.page.fill('#temp-password', 'Maahad-4827').catch(() => undefined);
+    await tempSave.click({ timeout: 5000 }).catch(() => undefined);
+    const tempShown = await admin.page.locator('[role="dialog"] code:has-text("Maahad-4827")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const tempStored = await runPython("from apps.accounts.models import User; u = User.objects.get(username='salma.imp'); "
+      + "assert u.check_password('Maahad-4827') and u.must_change_password").then(() => true).catch(() => false);
+    check('الموظفون: كلمة مرور مؤقتة يكتبها المسؤول بنفسه', shortBlocked && tempShown && tempStored,
+      `short=${shortBlocked} shown=${tempShown} stored=${tempStored}`);
     await admin.page.locator('[role="dialog"] button[aria-label="إغلاق"]').first().click({ timeout: 5000 }).catch(() => undefined);
     await ahmed.page.goto(`${UI}/mail/inbox`);
     await ahmed.page.click('button:has-text("رسالة جديدة")');
