@@ -178,7 +178,7 @@ export const EVENT_LABELS: Record<string, string> = {
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */
 export function requestTitle(r: ApprovalRequest): string {
-  if (r.signable && r.title) return r.title.replace(`${r.workflow_name}: `, '');
+  if (r.title) return r.title.replace(`${r.workflow_name}: `, '');
   return r.correspondence.reference_number ?? 'طلب اعتماد';
 }
 
@@ -189,6 +189,8 @@ export const approvalsApi = {
     const qs = ['box=executor', ...Object.entries(f).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`)];
     return api<{ count: number; results: ApprovalRequest[]; truncated: boolean }>(`/approvals/?${qs.join('&')}`);
   },
+  /** كل طلبات الاعتماد على المحادثة (ما أقرؤه منها)، أيًا كانت الرسالة المفتوحة. */
+  forCorrespondence: (id: string) => api<ApprovalRequest[]>(`/approvals/?box=correspondence&correspondence_id=${id}`),
   executorSummary: () => api<ExecutorSummary>('/approvals/executor-summary/'),
   auditList: (stage: AuditStage) => api<ApprovalRequest[]>(`/approvals/?box=auditor&stage=${stage}`),
   auditSummary: () => api<{ is_auditor: boolean; total: number; counts: Record<AuditStage, number> }>('/approvals/audit-summary/'),

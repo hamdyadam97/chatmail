@@ -357,61 +357,138 @@ export function NoteBanner({ request, meId }: { request: ApprovalRequest; meId?:
   );
 }
 
-/** لوحة الاعتماد داخل صفحة المراسلة: الطلبات القائمة + إنشاء طلب (للمرسل). */
-export function ApprovalPanel({ detail, isSender }: { detail: CorrespondenceDetail; isSender: boolean }) {
-  const queryClient = useQueryClient();
-  const { data: requests } = useQuery({
+/** طلبات الاعتماد على المحادثة كلها — الرد لا يخفي طلبًا على رسالة أسبق (الخادم يعيد ما أقرؤه فقط). */
+export function useThreadApprovals(detail: CorrespondenceDetail) {
+  return useQuery({
     queryKey: ['approvals', 'correspondence', detail.id],
     queryFn: () => approvalsApi.forCorrespondence(detail.id),
     enabled: detail.status !== 'draft',
+    refetchInterval: 60_000,
   });
+}
+
+const awaitsMe = (r: ApprovalRequest) => Boolean(r.my_slot) || r.my_early_step != null;
+
+/** أعلى المحادثة: أين وصل كل طلب اعتماد عليها، من قرر ومن يُنتظر، وآخر ملاحظة. */
+export function ThreadApprovals({ detail }: { detail: CorrespondenceDetail }) {
+  const { data: requests } = useThreadApprovals(detail);
+  if (detail.status === 'draft' || !requests?.length) return null;
+  return (
+    <div className="space-y-2" data-testid="thread-approvals">
+      {requests.map((r) => {
+        // الطلب الملغى يُعرض ولا يُفتح.
+        if (r.status === 'cancelled') {
+          return (
+            <div key={r.id} className="flex items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-400">
+              <span>طلب اعتماد — {formatDate(r.created_at)}</span>
+              <StatusBadge status={r.status} request={r} />
+            </div>
+          );
+        }
+        const decided = r.steps.flatMap((s) => s.approvers).filter((a) => a.decision);
+        const waiting = r.steps.filter((s) => s.status === 'active').flatMap((s) => s.approvers).filter((a) => !a.decision);
+        const notes = r.events.filter((e) => e.note);
+        const last = notes[notes.length - 1];
+        const mine = awaitsMe(r);
+        return (
+          <div
+            key={r.id}
+            className={cn('space-y-2 rounded-lg border bg-white p-4 text-sm shadow-sm', mine ? 'border-amber-300' : 'border-gray-200')}
+            data-testid="thread-approval"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-gray-900">{r.workflow_name || 'طلب اعتماد'}</span>
+              <StatusBadge status={r.status} request={r} />
+              <span className="text-xs text-gray-500">
+                قدّمه {r.requested_by.full_name} — {formatDate(r.created_at)}
+              </span>
+              <Link
+                to={`/approvals/${r.id}`}
+                className={cn(
+                  'ms-auto rounded-lg px-3 py-1.5 text-xs font-semibold',
+                  mine ? 'bg-primary-700 text-white hover:bg-primary-800' : 'border border-gray-300 text-primary-700 hover:bg-gray-50',
+                )}
+                data-testid="thread-approval-open"
+              >
+                {mine ? 'بانتظار قرارك — افتح الطلب' : 'فتح الطلب'}
+              </Link>
+            </div>
+            {(decided.length > 0 || waiting.length > 0) && (
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-gray-700">
+                {decided.map((a) => (
+                  <li key={`d-${a.user.id}`} className="inline-flex items-center gap-1">
+                    {a.decision!.decision === 'approved' ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    ) : (
+                      <XCircle className="h-4 w-4 text-red-600" />
+                    )}
+                    {a.user.full_name} — {DECISION_LABELS[a.decision!.decision]}
+                  </li>
+                ))}
+                {waiting.map((a) => (
+                  <li key={`w-${a.user.id}`} className="inline-flex items-center gap-1" data-testid="thread-approval-waiting">
+                    <CircleDashed className="h-4 w-4 text-amber-600" />
+                    {a.user.full_name} — {a.deferred_at ? 'أجّل القرار' : 'لم يقرر بعد'}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {last && (
+              <div className="rounded-lg bg-gray-50 px-3 py-2">
+                <p className="text-xs text-gray-500">
+                  آخر ملاحظة من {last.actor.full_name} — {formatDate(last.created_at)}
+                </p>
+                <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-gray-800" data-testid="thread-approval-note">
+                  {last.note}
+                </p>
+                {notes.length > 1 && (
+                  <Link to={`/approvals/${r.id}`} className="mt-1 inline-block text-xs font-medium text-primary-700 hover:underline">
+                    كل الملاحظات ({notes.length})
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** داخل الرد بالبريد لمن قراره مطلوب: الرد رسالة، والقرار يُسجَّل في الطلب. */
+export function ReplyIsNotDecision({ detail }: { detail: CorrespondenceDetail }) {
+  const { data: requests } = useThreadApprovals(detail);
+  const mine = (requests ?? []).find(awaitsMe);
+  if (!mine) return null;
+  return (
+    <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="reply-not-decision">
+      قرارك مطلوب في طلب الاعتماد على هذه المحادثة، والرد هنا لا يُحسب اعتمادًا.{' '}
+      <Link to={`/approvals/${mine.id}`} className="font-semibold text-primary-700 underline">
+        سجّل قرارك من هنا
+      </Link>
+    </p>
+  );
+}
+
+/** أسفل صفحة المراسلة: إنشاء طلب اعتماد عليها (للمرسل). الطلبات القائمة تظهر في أعلاها. */
+export function ApprovalPanel({ detail, isSender }: { detail: CorrespondenceDetail; isSender: boolean }) {
+  const queryClient = useQueryClient();
+  const { data: requests } = useThreadApprovals(detail);
   const [building, setBuilding] = useState(false);
-  const hasPending = (requests ?? []).some((r) => r.status === 'pending');
-  if (detail.status === 'draft') return null;
-  if (!isSender && (requests ?? []).length === 0) return null;
+  const hasPending = (requests ?? []).some((r) => r.status === 'pending' && r.correspondence.id === detail.id);
+  if (!isSender || hasPending || detail.status !== 'sent') return null;
 
   return (
     <Card className="space-y-3 p-5">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-gray-900">الاعتماد</h3>
-        {isSender && !hasPending && detail.status === 'sent' && !building && (
-          <Button variant="outline" size="sm" onClick={() => setBuilding(true)}>
+        {!building && (
+          <Button variant="outline" size="sm" onClick={() => setBuilding(true)} data-testid="approval-build">
             <Plus className="h-4 w-4" />
             طلب اعتماد
           </Button>
         )}
       </div>
-      {(requests ?? []).map((r) => {
-        const inner = (
-          <>
-            <span>
-              طلب بتاريخ {formatDate(r.created_at)} — الخطوة {r.current_step_order} من {r.steps.length}
-            </span>
-            <span className="flex items-center gap-2">
-              {(r.my_slot || r.my_early_step != null) && <span className="text-xs font-medium text-amber-700">بانتظار قرارك</span>}
-              <StatusBadge status={r.status} request={r} />
-            </span>
-          </>
-        );
-        // الطلب الملغى يُعرض ولا يُفتح.
-        return r.status === 'cancelled' ? (
-          <div
-            key={r.id}
-            aria-disabled="true"
-            className="flex cursor-not-allowed items-center justify-between rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-400"
-          >
-            {inner}
-          </div>
-        ) : (
-          <Link
-            key={r.id}
-            to={`/approvals/${r.id}`}
-            className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
-          >
-            {inner}
-          </Link>
-        );
-      })}
       {building && (
         <RequestBuilder
           detail={detail}

@@ -2347,6 +2347,76 @@ async function main() {
         moved && newDetailOk && openListed && reconfirmed && db2, `moved=${moved} detail=${newDetailOk} open=${openListed} confirmed=${reconfirmed} db=${db2}`);
     }
 
+    section('8ط) طلب الاعتماد يتبع المحادثة');
+    {
+      // أحمد يرسل لخالد ومحمد ونسخة لسارة، ثم يطلب اعتماد خالد ومحمد على رسالته من أسفلها.
+      const apSubject = 'تغيير بريد المعهد';
+      const apNote = 'لا مانع بعد المناقشة مع الفرع';
+      await runPython(
+        'import uuid; from apps.accounts.models import User; '
+          + 'from apps.correspondence.services import create_correspondence, resolve_sender_membership; '
+          + 'U = User.objects.get; a = U(username="ahmed"); '
+          + 'create_correspondence(requester=a, to_ids=[str(U(username="manager").id), str(U(username="mohamed").id), str(U(username="sara").id)], '
+          + 'cc_ids=[], bcc_ids=[], priority="normal", classification="normal", due_date=None, '
+          + 'membership_id=resolve_sender_membership(a).id, client_ref=uuid.uuid4(), '
+          + `subject=${JSON.stringify(apSubject)}, body="يرجى اعتماد تغيير اسم البريد.", attachment_ids=[], send=True)`,
+      ).catch((e) => console.log(`    إنشاء المحادثة فشل: ${e.message}`));
+      const a1 = ahmed.page;
+      const mp = manager.page;
+      const m2 = mohamed2.page;
+      const s1 = sara.page;
+      const openMail = async (p, folder) => {
+        await p.goto(`${UI}/mail/${folder}`);
+        await p.locator(`button:has-text("${apSubject}")`).first().click({ timeout: 15000 }).catch(() => undefined);
+      };
+      await openMail(a1, 'sent');
+      await a1.getByTestId('approval-build').click({ timeout: 15000 }).catch(() => undefined);
+      await a1.locator('label:has-text("خالد الدوسري") input[type="checkbox"]').check({ timeout: 10000 }).catch(() => undefined);
+      await a1.locator('label:has-text("محمد الشهري") input[type="checkbox"]').check({ timeout: 10000 }).catch(() => undefined);
+      await a1.getByRole('button', { name: 'إرسال طلب الاعتماد', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      const apFiled = await a1.getByTestId('thread-approval').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!apFiled) console.log(`    لقطة: ${await shot(ahmed, 'thread-approval-file')}`);
+
+      // محمد يعتمد بملاحظة، ثم يرد أحمد على المحادثة: الرسالة الأحدث ليست التي عليها الطلب.
+      await runPython(
+        'from apps.accounts.models import User; from apps.approvals.models import ApprovalRequest as R; '
+          + 'from apps.approvals.services import decide; '
+          + 'U = User.objects.get; r = R.objects.order_by("-created_at").first(); '
+          + `decide(user=U(username="mohamed"), request_id=r.id, decision="approved", note=${JSON.stringify(apNote)})`,
+      ).catch((e) => console.log(`    القرار فشل: ${e.message}`));
+      await openMail(m2, 'inbox');
+      await m2.getByRole('button', { name: 'رد', exact: true }).first().click({ timeout: 15000 }).catch(() => undefined);
+      await m2.fill('[aria-label="نص الرد"]', 'تمت المناقشة مع الفرع').catch(() => undefined);
+      const noWarnForDecided = (await m2.getByTestId('reply-not-decision').count()) === 0;
+      await m2.getByRole('button', { name: 'إرسال الرد', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      const replied = await m2.locator('text=2 رسائل').first().waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+      if (!replied) console.log(`    لقطة: ${await shot(mohamed2, 'thread-approval-reply')}`);
+
+      // سارة («إلى»، ليست معتمدة) تفتح آخر رسالة: الطلب والملاحظة أعلى المحادثة، وفي «وصلتني» بعنوانه.
+      await openMail(s1, 'inbox');
+      const saraStrip = await s1.locator(`[data-testid="thread-approval"]:has-text("${apNote}")`).waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const saraWaiting = await s1.locator('[data-testid="thread-approval-waiting"]:has-text("خالد الدوسري")').count().catch(() => 0);
+      if (!saraStrip) console.log(`    لقطة: ${await shot(sara, 'thread-approval-sara')}`);
+      await s1.goto(`${UI}/approvals`);
+      await s1.locator('button:has-text("وصلتني")').first().click({ timeout: 10000 }).catch(() => undefined);
+      const saraListed = await s1.locator(`a[href^="/approvals/"]:has-text("${apSubject}")`).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+
+      // خالد قراره مطلوب: الشريط يقول ذلك، والرد بالبريد ينبّهه أنه ليس اعتمادًا ويفتح الطلب.
+      await openMail(mp, 'inbox');
+      const managerStrip = await mp.locator('[data-testid="thread-approval-open"]:has-text("بانتظار قرارك")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mp.getByRole('button', { name: 'رد', exact: true }).first().click({ timeout: 15000 }).catch(() => undefined);
+      const warned = await mp.getByTestId('reply-not-decision').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await mp.locator('[data-testid="reply-not-decision"] a').click({ timeout: 10000 }).catch(() => undefined);
+      const toRequest = await mp.waitForURL(/\/approvals\/[0-9a-f-]{36}$/, { timeout: 15000 }).then(() => true).catch(() => false);
+      if (!managerStrip || !warned) console.log(`    لقطة: ${await shot(manager, 'thread-approval-manager')}`);
+      check('طلب الاعتماد على رسالة يظهر أعلى المحادثة بعد الرد عليها، بمن قرر ومن يُنتظر وآخر ملاحظة، وفي «وصلتني» بعنوانه لكل من وصلته',
+        apFiled && replied && saraStrip && saraWaiting > 0 && saraListed,
+        `filed=${apFiled} replied=${replied} strip=${saraStrip} waiting=${saraWaiting} listed=${saraListed}`);
+      check('من قراره مطلوب: الشريط ينبّهه، والرد بالبريد يوضح أنه ليس اعتمادًا ويفتح الطلب، ومن قرر لا يُنبَّه',
+        managerStrip && warned && toRequest && noWarnForDecided,
+        `strip=${managerStrip} warned=${warned} opens=${toRequest} decidedQuiet=${noWarnForDecided}`);
+    }
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

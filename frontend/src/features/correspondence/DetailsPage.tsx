@@ -27,7 +27,7 @@ import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
 import type { Rich } from '../../shared/lib/richtext';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
-import { ApprovalPanel } from '../approvals/components';
+import { ApprovalPanel, ReplyIsNotDecision, ThreadApprovals } from '../approvals/components';
 import {
   correspondenceApi,
   PRIORITY_LABELS,
@@ -223,6 +223,7 @@ function ReplyBox({
           <X className="h-4 w-4" />
         </button>
       </div>
+      <ReplyIsNotDecision detail={detail} />
       <div className="space-y-2" data-testid="reply-recipients">
         <RecipientPicker id="reply-to" label="إلى" value={to} onChange={setTo} exclude={cc} inline />
         <RecipientPicker id="reply-cc" label="نسخة" value={cc} onChange={setCc} exclude={to} inline />
@@ -609,6 +610,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
         </div>
       </div>
 
+      <ThreadApprovals detail={detail} />
       {detail.status !== 'draft' && <ConversationTasks sourceId={detail.id} ordering={ordering} onClose={() => setOrdering(false)} />}
 
       {canReply && replying && (

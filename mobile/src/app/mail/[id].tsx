@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } fro
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { richChildren } from '@/components/RichText';
+import { ThreadApprovals } from '@/components/approvals';
 import { TaskOrderButton, TaskOrderSheet, TaskOrderStrips } from '@/components/taskOrders';
 
 import { Avatar, Button, Empty, Header, IconButton, Loading, T, tap } from '@/components/ui';
@@ -132,6 +133,7 @@ export default function MailDetailScreen() {
         </View>
         {detail.status !== 'draft' && (
           <>
+            <ThreadApprovals correspondenceId={detail.id} />
             <TaskOrderStrips sourceId={detail.id} />
             <TaskOrderSheet sourceId={detail.id} visible={ordering} onClose={() => setOrdering(false)} />
           </>

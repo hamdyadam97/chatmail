@@ -21,7 +21,7 @@ from rest_framework.views import APIView
 from apps.audit.services import log
 from apps.authorization.services import has_permission
 from apps.correspondence.models import Correspondence
-from apps.correspondence.services import correspondence_content, file_meta, get_readable
+from apps.correspondence.services import can_read, correspondence_content, file_meta, get_readable
 from apps.org.models import Branch, Department, Institute
 
 from .. import services, signing
@@ -112,7 +112,7 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
     early = services.early_step(viewer, req) if slot is None else None
     c = req.correspondence
     signed_request = services.is_signed_request(req)
-    content = (correspondence_content(c) or {}) if signed_request else {}
+    content = correspondence_content(c) or {}
     return {
         "id": str(req.id),
         "correspondence": {"id": str(c.id), "reference_number": c.reference_number},
@@ -129,10 +129,11 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "my_early_step": early.step_order if early is not None else None,
         # «تذكير بالتوقيع» (the executive, before their turn): when last sent.
         "reminded_at": (lambda t: t.isoformat() if t else None)(services.last_reminder(req)) if early is not None else None,
-        # Signed requests (طلب صرف، إجازة…): the type, the title and the document.
+        # The title for everyone who reads the request (they read its correspondence);
+        # signed requests (طلب صرف، إجازة…) add the type and the document.
         "signable": signed_request,
         "workflow_name": req.workflow.name if req.workflow_id else None,
-        "title": content.get("subject") if signed_request else None,
+        "title": content.get("subject") or None,
         "source_file": file_meta(req.source_file) if req.source_file_id else None,
         "signed_file": file_meta(req.signed_file) if req.signed_file_id else None,
         "signature_count": req.signature_count,
@@ -210,13 +211,12 @@ class ApprovalListCreateView(APIView):
             )
         elif box == "received":
             # Every request I am (or was) an approver of — to find it again after
-            # signing — or a CC reader of («نسخة للعلم»، المنفّذ).
+            # signing — or a recipient of («إلى» أو «نسخة»، للعلم، المنفّذ): whoever got the
+            # mail finds the request made on it.
             from django.db.models import Q
 
-            from apps.correspondence.services import can_read
-
             mine = Q(steps__approvers__user=request.user) | Q(
-                correspondence__participants__user=request.user, correspondence__participants__kind="cc",
+                correspondence__participants__user=request.user, correspondence__participants__kind__in=("to", "cc"),
             )
             items = [
                 r for r in ApprovalRequest.objects.filter(mine)
@@ -226,8 +226,6 @@ class ApprovalListCreateView(APIView):
         elif box == "watching":
             # «للعلم»: requests I follow as «نسخة للعلم» (chosen by the requester, or
             # as one of «المطّلعون على كل الطلبات») — nothing for me to decide.
-            from apps.correspondence.services import can_read
-
             me = str(request.user.id)
             items = [
                 r for r in ApprovalRequest.objects.filter(correspondence__participants__user=request.user)
@@ -239,8 +237,6 @@ class ApprovalListCreateView(APIView):
             from datetime import timedelta
 
             from django.utils import timezone
-
-            from apps.correspondence.services import can_read
 
             since = timezone.now() - timedelta(days=30)
             items = [
@@ -297,9 +293,13 @@ class ApprovalListCreateView(APIView):
             items = services.auditor_requests(request.user, stage=stage)[:200]
         elif box == "correspondence":
             correspondence = get_readable(request.user, request.query_params.get("correspondence_id"))
-            items = list(
-                correspondence.approval_requests.select_related("correspondence", "requested_by").order_by("-created_at")
-            )
+            # The whole conversation, not only the opened message: a reply must not hide
+            # the request made on the first message. Only on items this reader reads.
+            items = [
+                r for r in ApprovalRequest.objects.filter(correspondence__thread_id=correspondence.thread_id)
+                .select_related("correspondence", "requested_by", "workflow").order_by("-created_at")
+                if can_read(request.user, r.correspondence)
+            ]
         else:
             raise ValidationError(
                 {"box": "pending_mine | received | watching | cancelled_mine | requested_by_me | executor | to_execute | executed | auditor | correspondence"}

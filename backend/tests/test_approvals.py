@@ -19,6 +19,7 @@ from .correspondence_utils import (  # noqa: F401  (fixtures)
     make_employee,
     office,
     prepare_and_send,
+    reply,
 )
 from .messaging_utils import auth
 
@@ -265,3 +266,54 @@ def test_workflow_role_holder_outside_participants_is_reported(api_client, user_
                            format="json", **b["h_s"])
     assert resp.status_code == 400
     assert resp.json()["not_participants"] == [str(mgr.id)]
+
+
+# --- the request follows the conversation (2026-12-15) ------------------------------------------
+
+def _thread_box(api_client, headers, corr_id):
+    r = api_client.get(f"{APPROVALS_URL}?box=correspondence&correspondence_id={corr_id}", **headers)
+    assert r.status_code == 200, r.content
+    return [x["id"] for x in r.json()]
+
+
+def _reply(api_client, headers, corr_id, to, cc=()):
+    r = reply(api_client, headers, corr_id,
+              to_user_ids=[str(u.id) for u in to], cc_user_ids=[str(u.id) for u in cc])
+    assert r.status_code in (200, 201), r.content
+    return r.json()["id"]
+
+
+def test_request_on_the_first_message_shows_from_any_reply(api_client, board):
+    b = board
+    req = _ok(request_approval(api_client, b["h_s"], b["corr"]["id"], [("all", [b["r2"]])]))
+    reply_id = _reply(api_client, b["h_r1"], b["corr"]["id"], [b["s"]], [b["r2"], b["r3"]])
+    for h in (b["h_s"], b["h_r1"], b["h_r3"]):
+        assert _thread_box(api_client, h, b["corr"]["id"]) == [req["id"]]
+        assert _thread_box(api_client, h, reply_id) == [req["id"]]
+
+
+def test_someone_added_in_a_reply_does_not_see_the_earlier_request(api_client, user_factory, branch_a, board):
+    b = board
+    late = make_employee(user_factory, "c_late", branch_a)
+    h_late = auth(api_client, "c_late")
+    req = _ok(request_approval(api_client, b["h_s"], b["corr"]["id"], [("all", [b["r2"]])]))
+    reply_id = _reply(api_client, b["h_r1"], b["corr"]["id"], [b["s"]], [late])
+    assert _thread_box(api_client, h_late, reply_id) == []
+    assert api_client.get(f"{APPROVALS_URL}{req['id']}/", **h_late).status_code == 403
+    assert api_client.get(f"{APPROVALS_URL}?box=received", **h_late).json() == []
+
+
+def test_mail_recipients_find_the_request_with_its_title(api_client, board):
+    """«إلى» who is not an approver finds it in «وصلتني»; an approver keeps it
+    there after deciding, and in «بانتظار قراري» after deferring."""
+    b = board
+    req = _ok(request_approval(api_client, b["h_s"], b["corr"]["id"], [("all", [b["r2"], b["r3"]])]))
+    rows = api_client.get(f"{APPROVALS_URL}?box=received", **b["h_r1"]).json()
+    assert [r["id"] for r in rows] == [req["id"]]
+    assert rows[0]["title"] and rows[0]["signable"] is False and rows[0]["my_slot"] is None
+    _ok(decide(api_client, b["h_r2"], req))
+    assert api_client.get(f"{APPROVALS_URL}?box=pending_mine", **b["h_r2"]).json() == []
+    assert [r["id"] for r in api_client.get(f"{APPROVALS_URL}?box=received", **b["h_r2"]).json()] == [req["id"]]
+    d = api_client.post(f"{APPROVALS_URL}{req['id']}/defer/", {"note": "للاجتماع"}, format="json", **b["h_r3"])
+    assert d.status_code == 200, d.content
+    assert [r["id"] for r in api_client.get(f"{APPROVALS_URL}?box=pending_mine", **b["h_r3"]).json()] == [req["id"]]

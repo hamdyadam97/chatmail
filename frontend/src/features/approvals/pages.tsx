@@ -110,7 +110,7 @@ function RowBody({ r, showWaiting = true }: { r: ApprovalRequest; showWaiting?: 
             {r.workflow_name}
           </span>
         )}
-        {r.signable && r.title ? <span className="font-medium">{r.title.replace(`${r.workflow_name}: `, '')} — </span> : null}
+        {r.title ? <span className="font-medium">{r.title.replace(`${r.workflow_name}: `, '')} — </span> : null}
         مقدّم الطلب: {r.requested_by.full_name}
       </span>
       <span className="text-xs text-gray-500">

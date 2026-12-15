@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, Sc
 import { Text, TextInput } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ReplyIsNotDecision } from '@/components/approvals';
 import { Avatar, T, success, tap } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -227,6 +228,7 @@ export default function ComposeScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
         {(
           <>
+            {isReply && <ReplyIsNotDecision correspondenceId={replyTo} />}
             <Recipients
               label="إلى"
               people={to}
