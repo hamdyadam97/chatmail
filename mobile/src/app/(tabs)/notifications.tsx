@@ -44,6 +44,11 @@ const ICONS: Record<string, IconName> = {
   branch_audit_closed: 'checkmark-done-outline',
   branch_audit_decision: 'hammer-outline',
   branch_audit_watch_filed: 'clipboard-outline',
+  task_order_new: 'add-circle-outline',
+  task_order_due: 'timer-outline',
+  task_order_late: 'warning-outline',
+  task_order_created: 'checkmark-done-outline',
+  task_order_decision: 'hammer-outline',
   reminder_meeting: 'people-outline',
   reminder_task: 'clipboard-outline',
   reminder_task_overdue: 'alarm',
@@ -97,6 +102,7 @@ export default function NotificationsScreen() {
     if (n.ref_type === 'correspondence' && n.ref_id) router.push(`/mail/${n.ref_id}`);
     else if (n.ref_type === 'approval_request' && n.ref_id) router.push(`/approvals/${n.ref_id}`);
     else if (n.ref_type === 'branch_audit' && n.ref_id) router.push(`/branch-audits/${n.ref_id}`);
+    else if (n.ref_type === 'task_order' && n.ref_id) router.push(`/task-orders/${n.ref_id}`);
     else if (n.ref_type === 'announcement' && n.ref_id) router.push(`/announcements/${n.ref_id}`);
     else if (n.ref_type === 'external_message' && n.ref_id) router.push(`/external/${n.ref_id}`);
     else if (n.ref_type === 'reminder' && n.ref_id) router.push(`/reminders/${n.ref_id}`);

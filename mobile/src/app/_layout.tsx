@@ -112,6 +112,8 @@ function RootStack() {
         <Stack.Screen name="approvals/new" />
         <Stack.Screen name="branch-audits/index" />
         <Stack.Screen name="branch-audits/[id]" />
+        <Stack.Screen name="task-orders/index" />
+        <Stack.Screen name="task-orders/[id]" />
         <Stack.Screen name="chat/[id]" />
         <Stack.Screen name="chat/new" />
         <Stack.Screen name="announcements/index" />

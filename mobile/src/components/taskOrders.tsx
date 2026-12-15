@@ -1,14 +1,15 @@
 /** «إنشاء مهمة» في التطبيق: شارة الحالة، وشريط تكليفات المحادثة، ونموذج التكليف (شيت سفلي). */
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { PeoplePicker } from '@/components/PeoplePicker';
-import { Text } from '@/components/Text';
+import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, T, success, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { taskOrdersApi, type TaskOrder } from '@/lib/taskOrders';
-import { colors, font, radius, row } from '@/lib/theme';
+import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
 
 /** شارة حالة التكليف — «لم يتفاعل» تتقدم على «بانتظار إنشاء المهمة». */
@@ -63,7 +64,12 @@ export function TaskOrderStrips({ sourceId }: { sourceId: string }) {
   return (
     <View style={{ gap: 8 }}>
       {items.map((o) => (
-        <View key={o.id} style={[styles.strip, { flexDirection: row }]}>
+        <Pressable
+          key={o.id}
+          disabled={!o.is_party}
+          onPress={() => router.push(`/task-orders/${o.id}`)}
+          style={({ pressed }) => [styles.strip, { flexDirection: row }, pressed && { opacity: 0.85 }]}
+        >
           <Ionicons name="list-outline" size={18} color={colors.navy} />
           <View style={{ flex: 1, gap: 2 }}>
             <T style={{ fontSize: font.small }}>
@@ -73,7 +79,7 @@ export function TaskOrderStrips({ sourceId }: { sourceId: string }) {
             <TaskOrderChip o={o} />
           </View>
           {o.can_confirm && <ConfirmTaskButton id={o.id} onDone={load} />}
-        </View>
+        </Pressable>
       ))}
     </View>
   );
@@ -133,6 +139,15 @@ export function TaskOrderSheet({
           {assignee.length > 0 && (
             <T style={[styles.meta, { color: colors.goldText }]}>من ستكلّفه بإنشاء المهمة سيرى هذه المحادثة كلها بمرفقاتها، ويُضاف إليها «نسخة» إن لم يكن فيها.</T>
           )}
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="ملاحظات لمن ينشئ المهمة (اختياري)"
+            placeholderTextColor={colors.textMuted}
+            multiline
+            maxLength={4000}
+            style={[styles.note, textRight]}
+          />
           <Button title="إرسال التكليف" icon="send" loading={busy} disabled={!assignee.length} onPress={submit} />
           <Button title="تراجع" variant="plain" onPress={onClose} />
           <ErrorBox message={error} />
@@ -180,5 +195,6 @@ const styles = StyleSheet.create({
   grabber: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: 4 },
   sheetTitle: { fontSize: font.title, fontWeight: '800' },
   meta: { fontSize: font.tiny, color: colors.textMuted, lineHeight: 18 },
+  note: { minHeight: 72, maxHeight: 140, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, fontSize: font.body, color: colors.text, textAlignVertical: 'top' },
   orderBtn: { alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.md, backgroundColor: colors.navySoft },
 });
