@@ -72,6 +72,8 @@ export interface ReplyInput {
   /** المستلمون بعد تعديل المستخدم (يحددهم الخادم إن غابت). */
   to?: string[];
   cc?: string[];
+  /** من مستلمي الرد: يرى الرسائل السابقة أيضًا. */
+  history?: string[];
 }
 
 export async function replyToCorrespondence(parent: CorrespondenceDetail, input: ReplyInput): Promise<CorrespondenceDetail> {
@@ -85,5 +87,6 @@ export async function replyToCorrespondence(parent: CorrespondenceDetail, input:
     marks: input.marks,
     attachment_ids: uploaded.map((a) => a.id),
     ...(input.to ? { to_user_ids: input.to, cc_user_ids: input.cc ?? [] } : {}),
+    ...(input.history?.length ? { history_user_ids: input.history } : {}),
   });
 }

@@ -82,6 +82,8 @@ export interface ThreadItem {
   id: string;
   reference_number: string;
   sender_id: string;
+  /** من يقرأ هذه الرسالة (مرسلها ومستلموها). */
+  reader_ids: string[];
   sent_at: string;
   reply_to_id: string | null;
   /** لم أقرأها بعد (صفّي أنا فقط). */
@@ -142,6 +144,8 @@ export interface ReplyBody {
   attachment_ids: string[];
   to_user_ids?: string[];
   cc_user_ids?: string[];
+  /** من مستلمي الرد: يرى الرسائل السابقة أيضًا. */
+  history_user_ids?: string[];
 }
 
 export interface ListParams {

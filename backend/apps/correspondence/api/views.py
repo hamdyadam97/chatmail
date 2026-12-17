@@ -78,11 +78,19 @@ def _detail_payload(request, correspondence):
         .exclude(kind="from")
         .values_list("correspondence_id", flat=True)
     }
+    # Who reads each item (as its «إلى/نسخة» line shows), so a reply can tell who
+    # among its recipients has not got the earlier messages.
+    readers = {s.id: [] for s in siblings}
+    for cid, uid in CorrespondenceParticipant.objects.filter(
+        correspondence__in=siblings, removed_at__isnull=True, kind__in=("from", "to", "cc"),
+    ).values_list("correspondence_id", "user_id"):
+        readers[cid].append(str(uid))
     thread_items = [
         {
             "id": str(s.id),
             "reference_number": s.reference_number,
             "sender_id": str(s.sender_id),
+            "reader_ids": readers[s.id],
             "sent_at": s.sent_at.isoformat(),
             "reply_to_id": str(s.reply_to_id) if s.reply_to_id else None,
             "unread": str(s.id) in unread,
@@ -262,7 +270,10 @@ class ReplyView(APIView):
             to_ids=data["to_user_ids"],
             cc_ids=data["cc_user_ids"],
         )
-        sent = services.send_correspondence(requester=request.user, correspondence=prepared.correspondence)
+        sent = services.send_reply(
+            requester=request.user, correspondence=prepared.correspondence,
+            history_user_ids=data["history_user_ids"],
+        )
         return Response(_detail_payload(request, sent), status=status.HTTP_201_CREATED)
 
 

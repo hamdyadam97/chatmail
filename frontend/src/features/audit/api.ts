@@ -66,6 +66,7 @@ export const ACTION_LABELS: Record<string, string> = {
   device_revoked: 'إبطال جهاز',
   correspondence_sent: 'إرسال مراسلة',
   forward: 'إحالة',
+  correspondence_history_shared: 'إتاحة رسائل سابقة لمستلم جديد',
   approval_requested: 'طلب اعتماد',
   approval_decided: 'قرار اعتماد',
   approval_deferred: 'تأجيل طلب اعتماد',

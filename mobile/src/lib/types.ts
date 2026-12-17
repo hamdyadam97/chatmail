@@ -62,6 +62,8 @@ export interface ThreadItem {
   id: string;
   reference_number: string;
   sender_id: string;
+  /** من يقرأ هذه الرسالة (يغيب من خادم أقدم). */
+  reader_ids?: string[];
   sent_at: string;
   unread: boolean;
   subject: string;

@@ -424,7 +424,8 @@ def prepare_reply(*, requester, parent, priority, due_date, membership_id, clien
     """A reply stays in the parent's thread. Without ``to_ids`` its audience
     is the parent's live recipients (reply-all); with it, the sender's edited
     list. Someone added here joins the thread but reads only the items they
-    are a participant of (this reply onwards) — never the earlier history;
+    are a participant of (this reply onwards) — the earlier history only when
+    the sender chooses it for them (``send_reply``);
     someone left out simply has no row on this reply."""
     existing = _existing_by_client_ref(requester, client_ref)
     if existing is not None:
@@ -497,6 +498,37 @@ def prepare_reply(*, requester, parent, priority, due_date, membership_id, clien
             metadata={"reply_to": str(parent.id)},
         )
     return PrepareResult(correspondence, created=True)
+
+
+def send_reply(*, requester, correspondence, history_user_ids=()) -> Correspondence:
+    """Send a prepared reply. ``history_user_ids``: recipients of it whom the
+    sender chose to let read the earlier messages too (user decision
+    2026-12-17) — they become CC readers of every sent item the sender reads,
+    never of one the sender does not. Sent and shared together, or not at all."""
+    chosen = {str(i) for i in history_user_ids}
+    recipients = {
+        str(p.user_id): p.user
+        for p in correspondence.participants.filter(
+            kind__in=("to", "cc"), removed_at__isnull=True, user__is_active=True,
+        ).select_related("user")
+    }
+    if chosen - set(recipients):
+        raise ValidationError({"history_user_ids": "الرسائل السابقة تُتاح لمستلمي هذا الرد فقط."})
+    with transaction.atomic():
+        sent = send_correspondence(requester=requester, correspondence=correspondence)
+        if chosen:
+            earlier = list(Correspondence.objects.filter(
+                thread_id=sent.thread_id, status__in=["sent", "closed"], id__in=readable_ids_subquery(requester),
+            ).exclude(id=sent.id))
+            added = {
+                uid: sum(add_cc_reader(item, recipients[uid], added_by_id=requester.id) for item in earlier)
+                for uid in sorted(chosen)
+            }
+            if any(added.values()):
+                log(actor=requester, action="correspondence_history_shared", target_type="correspondence",
+                    target_id=sent.id,
+                    metadata={"people": sum(1 for n in added.values() if n), "items": sum(added.values())})
+    return sent
 
 
 # --- send (freeze) ------------------------------------------------------------

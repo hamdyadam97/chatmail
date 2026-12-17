@@ -153,6 +153,10 @@ function ContentView({ content }: { content: CorrespondenceContent | null }) {
   );
 }
 
+function messagesCount(n: number): string {
+  return n === 1 ? 'رسالة واحدة' : n === 2 ? 'رسالتان' : n <= 10 ? `${n} رسائل` : `${n} رسالة`;
+}
+
 function ReplyBox({
   detail,
   onSent,
@@ -189,6 +193,12 @@ function ReplyBox({
   }, [detail, user]);
   const [to, setTo] = useState<string[]>(initial.to);
   const [cc, setCc] = useState<string[]>(initial.cc);
+  // من المستلمين من لم تصله رسائل أسبق في المحادثة: يختار المرسل لكل واحد هل يراها.
+  const [history, setHistory] = useState<string[]>([]);
+  const newcomers = [...to, ...cc]
+    .map((id) => ({ id, missing: detail.thread_items.filter((it) => !it.reader_ids.includes(id)).length }))
+    .filter((n) => n.missing > 0);
+  const nameOf = (id: string) => directory?.find((u) => String(u.id) === id)?.full_name ?? 'المستلم';
   // من أُرشف حسابه لا يُقترح (الخادم يرفض المعطّل).
   useEffect(() => {
     if (!directory) return;
@@ -208,6 +218,7 @@ function ReplyBox({
         files,
         to,
         cc,
+        history: newcomers.map((n) => n.id).filter((id) => history.includes(id)),
       }),
     onSuccess: (sent) => onSent(sent.id),
     onError: (err) => setError(toUserMessage(err, 'تعذر إرسال الرد')),
@@ -227,7 +238,32 @@ function ReplyBox({
       <div className="space-y-2" data-testid="reply-recipients">
         <RecipientPicker id="reply-to" label="إلى" value={to} onChange={setTo} exclude={cc} inline />
         <RecipientPicker id="reply-cc" label="نسخة" value={cc} onChange={setCc} exclude={to} inline />
-        <p className="text-xs text-gray-500">من تضيفه هنا يرى هذا الرد وما بعده فقط، لا الرسائل السابقة.</p>
+        {newcomers.length === 0 ? (
+          <p className="text-xs text-gray-500">من تضيفه هنا يرى هذا الرد وما بعده فقط، إلا إذا اخترت أن يرى الرسائل السابقة.</p>
+        ) : (
+          <fieldset className="space-y-1.5 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="reply-history">
+            <legend className="px-1 text-xs text-gray-600">يرى هذا الرد وما بعده فقط، إلا إذا اخترت له:</legend>
+            {newcomers.map((n) => (
+              <label key={n.id} className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1 accent-primary-600"
+                  checked={history.includes(n.id)}
+                  onChange={(e) => setHistory((v) => (e.target.checked ? [...v, n.id] : v.filter((x) => x !== n.id)))}
+                />
+                <span>
+                  <span className="font-medium text-gray-900">{nameOf(n.id)}</span> يرى الرسائل السابقة أيضًا (
+                  {messagesCount(n.missing)})
+                </span>
+              </label>
+            ))}
+            {newcomers.some((n) => history.includes(n.id)) && (
+              <p className="text-xs text-amber-800">
+                سيقرأ ما سبق مما تقرؤه أنت، بمرفقاته وأي طلب اعتماد عليه وملاحظاته، ولا يمكن التراجع بعد الإرسال.
+              </p>
+            )}
+          </fieldset>
+        )}
       </div>
       <RichEditor
         value={rich}

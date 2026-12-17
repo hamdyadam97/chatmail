@@ -4,10 +4,12 @@ import uuid
 
 import pytest
 
+from apps.audit.models import AuditLog
 from apps.correspondence.models import Correspondence, CorrespondenceParticipant
 from apps.messaging.models import Conversation, Message
 
 from .correspondence_utils import (  # noqa: F401  (fixtures)
+    ATT_URL,
     CONV_URL,
     CORR_URL,
     _blob_root,
@@ -18,6 +20,7 @@ from .correspondence_utils import (  # noqa: F401  (fixtures)
     office,
     prepare_and_send,
     reply,
+    upload,
 )
 
 pytestmark = pytest.mark.django_db
@@ -189,6 +192,39 @@ def test_reply_with_edited_recipients_adds_and_drops_people(api_client, office):
     # validation as for a new correspondence
     assert reply(api_client, office["h_r1"], root["id"], to_user_ids=[]).status_code == 400
     assert reply(api_client, office["h_r1"], root["id"], to_user_ids=[str(office["r1"].id)]).status_code == 400
+
+
+def test_reply_can_give_the_added_person_the_earlier_messages(api_client, office):
+    """«يرى الرسائل السابقة»: chosen per person; only what the sender reads."""
+    ids = {k: str(office[k].id) for k in ("s", "r1", "r2", "o")}
+    pdf = upload(api_client, office["h_s"]).json()["id"]
+    root = prepare_and_send(api_client, office["h_s"], [office["r1"]], [office["r2"]], body="الأصل",
+                            attachment_ids=[pdf])
+    # a side reply s ↔ r2 that r1 never got
+    side = reply(api_client, office["h_s"], root["id"], body="جانبي", to_user_ids=[ids["r2"]], cc_user_ids=[]).json()
+    r = reply(api_client, office["h_r1"], root["id"], body="مع الجديد",
+              to_user_ids=[ids["s"]], cc_user_ids=[ids["o"]], history_user_ids=[ids["o"]])
+    assert r.status_code == 201, r.content
+    seen = _get(api_client, office["h_o"], r.json()["id"]).json()["thread_items"]
+    assert [i["body"] for i in seen] == ["الأصل", "مع الجديد"]
+    assert all(ids["o"] in i["reader_ids"] for i in seen)
+    assert [a["id"] for a in seen[0]["attachments"]] == [pdf]
+    assert api_client.get(f"{ATT_URL}{pdf}/", **office["h_o"]).status_code == 200
+    assert _get(api_client, office["h_o"], side["id"]).status_code == 403
+    row = AuditLog.objects.get(action="correspondence_history_shared")
+    assert row.metadata == {"people": 1, "items": 1}
+    # shown to the others as a CC of the original
+    kinds = {(p["user"]["id"], p["kind"]) for p in _get(api_client, office["h_s"], root["id"]).json()["participants"]}
+    assert (ids["o"], "cc") in kinds
+
+
+def test_earlier_messages_only_for_recipients_of_the_reply(api_client, office):
+    root = prepare_and_send(api_client, office["h_s"], [office["r1"]])
+    r = reply(api_client, office["h_r1"], root["id"], to_user_ids=[str(office["s"].id)], cc_user_ids=[],
+              history_user_ids=[str(office["o"].id)])
+    assert r.status_code == 400 and "history_user_ids" in r.json()
+    assert _get(api_client, office["h_o"], root["id"]).status_code == 403
+    assert len(_get(api_client, office["h_s"], root["id"]).json()["thread_items"]) == 1
 
 
 def test_outsider_cannot_reply_and_closed_refuses(api_client, office):

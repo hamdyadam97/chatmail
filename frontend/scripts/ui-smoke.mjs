@@ -2427,6 +2427,28 @@ async function main() {
       check('من قراره مطلوب: الشريط ينبّهه، والرد بالبريد يوضح أنه ليس اعتمادًا ويفتح الطلب، ومن قرر لا يُنبَّه',
         managerStrip && warned && toRequest && noWarnForDecided,
         `strip=${managerStrip} warned=${warned} opens=${toRequest} decidedQuiet=${noWarnForDecided}`);
+
+      // أحمد يرد ويضيف نورة ويختار أن ترى الرسائل السابقة: تفتح المحادثة كلها وطلب الاعتماد عليها.
+      await openMail(a1, 'sent');
+      await a1.getByRole('button', { name: 'رد', exact: true }).first().click({ timeout: 15000 }).catch(() => undefined);
+      const histBefore = await a1.getByTestId('reply-history').count();
+      await a1.fill('#reply-cc', 'نورة').catch(() => undefined);
+      await a1.locator('[role="listbox"] [role="option"]:has-text("نورة الحربي")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await a1.fill('[aria-label="نص الرد"]', 'أضفت نورة للمتابعة').catch(() => undefined);
+      const histBox = a1.locator('[data-testid="reply-history"] label', { hasText: 'نورة الحربي' });
+      const histText = await histBox.innerText({ timeout: 10000 }).catch(() => '');
+      const histOff = !(await histBox.locator('input').isChecked().catch(() => true));
+      await histBox.locator('input').check({ timeout: 5000 }).catch(() => undefined);
+      await a1.getByRole('button', { name: 'إرسال الرد', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      await a1.locator('text=3 رسائل').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+      const n1 = archivist.page;
+      await openMail(n1, 'inbox');
+      const noraAll = await n1.locator('text=3 رسائل').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noraRequest = await n1.getByTestId('thread-approval').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!noraAll || !histText) console.log(`    لقطة: ${await shot(ahmed, 'reply-history')} ${await shot(archivist, 'reply-history-nora')}`);
+      check('الرد: من يُضاف لا يرى ما سبق إلا باختيار المرسل، وعندها يرى المحادثة كلها وطلب الاعتماد عليها',
+        histBefore === 0 && histOff && histText.includes('رسالتان') && noraAll && noraRequest,
+        `before=${histBefore} offByDefault=${histOff} label=${histText.trim()} all=${noraAll} request=${noraRequest}`);
     }
 
     section('9) أخطاء الـConsole');

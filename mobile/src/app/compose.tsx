@@ -28,6 +28,10 @@ function clientRef(): string {
   return `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`;
 }
 
+function messagesCount(n: number): string {
+  return n === 1 ? 'رسالة واحدة' : n === 2 ? 'رسالتان' : n <= 10 ? `${n} رسائل` : `${n} رسالة`;
+}
+
 const unit = (u: DirectoryUser) =>
   [u.position, u.primary_membership?.branch || u.primary_membership?.institute].filter(Boolean).join(' · ');
 
@@ -50,6 +54,12 @@ export default function ComposeScreen() {
   const [sending, setSending] = useState(false);
   const [files, setFiles] = useState<Attached[]>([]);
   const uploading = files.some((f) => !f.meta);
+  // الرد: من المستلمين من لم تصله رسائل أسبق — يختار المرسل لكل واحد هل يراها.
+  const [thread, setThread] = useState<MailDetail['thread_items']>([]);
+  const [history, setHistory] = useState<string[]>([]);
+  const newcomers = [...to, ...cc]
+    .map((u) => ({ u, id: String(u.id), missing: thread.filter((it) => it.reader_ids && !it.reader_ids.includes(String(u.id))).length }))
+    .filter((n) => n.missing > 0);
 
   useEffect(() => {
     api<DirectoryUser[] | { results: DirectoryUser[] }>('/users/')
@@ -63,6 +73,7 @@ export default function ComposeScreen() {
     if (!replyTo) return;
     api<MailDetail>(`/correspondences/${replyTo}/`)
       .then((d) => {
+        setThread(d.thread_items);
         const me = String(user?.id ?? '');
         const ref = (p: { id: string; full_name: string; username: string }) => ({ id: p.id, full_name: p.full_name, username: p.username });
         const people = d.participants.filter((p) => (p.kind === 'to' || p.kind === 'cc') && String(p.user.id) !== me);
@@ -181,6 +192,7 @@ export default function ComposeScreen() {
             attachment_ids: attachmentIds,
             to_user_ids: to.map((u) => String(u.id)),
             cc_user_ids: cc.map((u) => String(u.id)),
+            history_user_ids: newcomers.map((n) => n.id).filter((id) => history.includes(id)),
           },
         });
       } else if (draftId) {
@@ -275,8 +287,38 @@ export default function ComposeScreen() {
                 ))}
               </View>
             )}
-            {isReply && (
-              <Text style={styles.hint}>من تضيفه يرى هذا الرد وما بعده فقط، لا الرسائل السابقة.</Text>
+            {isReply && newcomers.length === 0 && (
+              <Text style={styles.hint}>من تضيفه يرى هذا الرد وما بعده فقط، إلا إذا اخترت أن يرى الرسائل السابقة.</Text>
+            )}
+            {isReply && newcomers.length > 0 && (
+              <View style={styles.history}>
+                <T style={{ fontSize: font.tiny, color: colors.textMuted }}>يرى هذا الرد وما بعده فقط، إلا إذا اخترت له:</T>
+                {newcomers.map((n) => {
+                  const on = history.includes(n.id);
+                  return (
+                    <Pressable
+                      key={n.id}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      onPress={() => {
+                        tap();
+                        setHistory((v) => (on ? v.filter((x) => x !== n.id) : [...v, n.id]));
+                      }}
+                      style={{ flexDirection: row, alignItems: 'center', gap: 8, paddingVertical: 4 }}
+                    >
+                      <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={colors.navy} />
+                      <T style={{ flex: 1, fontSize: font.small }}>
+                        {n.u.full_name || n.u.username} يرى الرسائل السابقة أيضًا ({messagesCount(n.missing)})
+                      </T>
+                    </Pressable>
+                  );
+                })}
+                {newcomers.some((n) => history.includes(n.id)) && (
+                  <T style={{ fontSize: font.tiny, color: colors.goldText }}>
+                    سيقرأ ما سبق مما تقرؤه أنت، بمرفقاته وأي طلب اعتماد عليه وملاحظاته، ولا يمكن التراجع بعد الإرسال.
+                  </T>
+                )}
+              </View>
             )}
           </>
         )}
@@ -394,6 +436,7 @@ const styles = StyleSheet.create({
   },
   label: { fontSize: font.body, color: colors.textMuted },
   input: { flex: 1, fontSize: font.body, color: colors.text, paddingVertical: 6 },
+  history: { marginHorizontal: 12, marginVertical: 8, padding: 12, gap: 4, borderRadius: radius.md, backgroundColor: colors.bg },
   hint: { fontSize: font.tiny, color: colors.textMuted, paddingHorizontal: 16, paddingVertical: 6 },
   ccToggle: { color: colors.navy, fontSize: font.small, fontWeight: '600' },
   pill: { alignItems: 'center', gap: 4, backgroundColor: colors.navySoft, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
