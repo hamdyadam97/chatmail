@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Globe, Lock, X } from 'lucide-react';
 import { Spinner } from '../../shared/ui';
@@ -37,14 +37,20 @@ interface RecipientPickerProps {
    * العناوين. `exclude` = العناوين المختارة في الحقل الآخر.
    */
   external?: { value: ExternalRecipient[]; onChange: (v: ExternalRecipient[]) => void; exclude?: string[] };
+  /** ما كُتب في الخانة ولم يُختر بعد — لمن يمنع الإرسال حتى يُختار الاسم. */
+  onPending?: (text: string) => void;
 }
 
-export function RecipientPicker({ label, value, onChange, exclude = [], id, inline = false, external }: RecipientPickerProps) {
+export function RecipientPicker({ label, value, onChange, exclude = [], id, inline = false, external, onPending }: RecipientPickerProps) {
   const { user } = useAuth();
   const { data: users, isLoading } = useDirectory();
   const { data: contacts } = useExternalContacts(Boolean(external));
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    onPending?.(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   const takenExt = useMemo(
     () => new Set([...(external?.value ?? []).map((r) => r.address.toLowerCase()), ...(external?.exclude ?? []).map((a) => a.toLowerCase())]),

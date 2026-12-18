@@ -254,3 +254,14 @@ def test_order_on_a_request(api_client, org, branch_a):
     assert r.status_code == 201, r.content
     assert r.json()["approval_id"] == str(req.id)
     assert api_client.get(f"/api/v1/approvals/{req.id}/", **org["h"]["to_creator"]).status_code == 200
+
+
+def test_the_manager_may_keep_the_task_for_himself(api_client, org):
+    """«المهمة لي أنا»: the one who orders is the one the task is for."""
+    first = _mail(api_client, org)
+    r = _order(api_client, org, first["id"], performer_id=str(org["to_ex"].id))
+    assert r.status_code == 201, r.content
+    assert r.json()["performer"]["id"] == str(org["to_ex"].id)
+    mail = TaskOrder.objects.get(id=r.json()["id"]).correspondence
+    body = api_client.get(f"{CORR_URL}{mail.id}/", **org["h"]["to_creator"]).json()["content"]["body"]
+    assert org["to_ex"].shown_name in body

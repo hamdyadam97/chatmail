@@ -7,6 +7,7 @@ import { cn } from '../../shared/lib/cn';
 import { Button, Card, Label } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
+import { useAuth } from '../auth/AuthContext';
 import { taskOrdersApi, type TaskOrder } from './api';
 
 export function useTaskOrderMeta() {
@@ -66,10 +67,17 @@ function OrderForm({ sourceId, approvalId, onClose }: { sourceId: string; approv
   const queryClient = useQueryClient();
   const [assignee, setAssignee] = useState<string[]>([]);
   const [performer, setPerformer] = useState<string[]>([]);
+  const [forMe, setForMe] = useState(false);
   const [note, setNote] = useState('');
+  const { user } = useAuth();
+  // اسم مكتوب لم يُختر من القائمة كان يُتجاهل بصمت: لا إرسال حتى يُختار.
+  const [typedAssignee, setTypedAssignee] = useState('');
+  const [typedPerformer, setTypedPerformer] = useState('');
+  const unpicked = Boolean(typedAssignee.trim()) || (!forMe && Boolean(typedPerformer.trim()));
+  const performerId = forMe ? String(user?.id ?? '') : performer[0] ?? null;
   const send = useMutation({
     mutationFn: () =>
-      taskOrdersApi.create({ source_id: sourceId, approval_id: approvalId, assignee_id: assignee[0], performer_id: performer[0] ?? null, note }),
+      taskOrdersApi.create({ source_id: sourceId, approval_id: approvalId, assignee_id: assignee[0], performer_id: performerId || null, note }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['task-orders'] });
       void queryClient.invalidateQueries({ queryKey: ['correspondence'] });
@@ -82,9 +90,23 @@ function OrderForm({ sourceId, approvalId, onClose }: { sourceId: string; approv
         <ListPlus className="h-4 w-4 text-primary-700" />
         إنشاء مهمة بخصوص هذه المحادثة
       </h3>
-      <RecipientPicker id="to-assignee" label="من ستكلّف بإنشاء المهمة؟" value={assignee} onChange={(v) => setAssignee(v.slice(-1))} />
-      <RecipientPicker id="to-performer" label="المهمة لمن؟ (اختياري)" value={performer} onChange={(v) => setPerformer(v.slice(-1))} />
-      {!performer.length && <p className="text-xs text-gray-500">لو تركتها فارغة، يحدد من ينشئ المهمة المسؤول عن إنجازها.</p>}
+      <RecipientPicker id="to-assignee" label="من ستكلّف بإنشاء المهمة؟" value={assignee} onChange={(v) => setAssignee(v.slice(-1))} onPending={setTypedAssignee} />
+      <div className="space-y-1.5">
+        {!forMe && (
+          <RecipientPicker id="to-performer" label="المهمة لمن؟ (اختياري)" value={performer} onChange={(v) => setPerformer(v.slice(-1))} onPending={setTypedPerformer} />
+        )}
+        <label className="inline-flex items-center gap-2 text-sm text-gray-800">
+          <input
+            type="checkbox"
+            className="accent-primary-600"
+            checked={forMe}
+            onChange={(e) => setForMe(e.target.checked)}
+            data-testid="to-for-me"
+          />
+          المهمة لي أنا
+        </label>
+      </div>
+      {!forMe && !performer.length && <p className="text-xs text-gray-500">لو تركتها فارغة، يحدد من ينشئ المهمة المسؤول عن إنجازها.</p>}
       <div>
         <Label htmlFor="to-note">ملاحظات (اختياري)</Label>
         <textarea
@@ -101,12 +123,17 @@ function OrderForm({ sourceId, approvalId, onClose }: { sourceId: string; approv
           من ستكلّفه بإنشاء المهمة سيرى هذه المحادثة كلها بمرفقاتها، ويُضاف إليها «نسخة» إن لم يكن فيها.
         </p>
       )}
+      {unpicked && (
+        <p className="text-sm text-red-600" data-testid="to-unpicked">
+          اختر الاسم من القائمة التي تظهر تحت الخانة (يصير شريحة بعلامة ×)، أو امسح ما كتبته.
+        </p>
+      )}
       {send.isError && <p className="text-sm text-red-600">{toUserMessage(send.error, 'تعذر إرسال التكليف')}</p>}
       <div className="flex justify-end gap-2">
         <Button size="sm" variant="outline" onClick={onClose} disabled={send.isPending}>
           إلغاء
         </Button>
-        <Button size="sm" disabled={!assignee.length} loading={send.isPending} onClick={() => send.mutate()} data-testid="to-send">
+        <Button size="sm" disabled={!assignee.length || unpicked} loading={send.isPending} onClick={() => send.mutate()} data-testid="to-send">
           إرسال التكليف
         </Button>
       </div>

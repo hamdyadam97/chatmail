@@ -15,10 +15,25 @@ const unit = (u: DirectoryUser) =>
 
 let cache: DirectoryUser[] | null = null;
 
-export function PeoplePicker({ value, onChange, placeholder = 'اكتب اسم الموظف' }: { value: DirectoryUser[]; onChange: (v: DirectoryUser[]) => void; placeholder?: string }) {
+export function PeoplePicker({
+  value,
+  onChange,
+  placeholder = 'اكتب اسم الموظف',
+  onPending,
+}: {
+  value: DirectoryUser[];
+  onChange: (v: DirectoryUser[]) => void;
+  placeholder?: string;
+  /** ما كُتب ولم يُختر بعد — لمن يمنع الإرسال حتى يُختار الاسم. */
+  onPending?: (text: string) => void;
+}) {
   const { user } = useAuth();
   const [users, setUsers] = useState<DirectoryUser[]>(cache ?? []);
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    onPending?.(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   useEffect(() => {
     if (cache) return;

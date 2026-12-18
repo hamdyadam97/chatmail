@@ -2251,12 +2251,21 @@ async function main() {
       await mp.fill('#to-assignee', 'محمد').catch(() => undefined);
       await mp.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().click({ timeout: 10000 }).catch(() => undefined);
       await mp.fill('#to-note', 'أولوية عالية').catch(() => undefined);
+      // اسم مكتوب في «المهمة لمن؟» ولم يُختر من القائمة: لا إرسال (كان يُتجاهل بصمت)، ثم «المهمة لي أنا».
+      await mp.fill('#to-performer', 'سارة').catch(() => undefined);
+      await mp.locator('h3:has-text("إنشاء مهمة بخصوص")').click({ timeout: 5000 }).catch(() => undefined);
+      const unpickedBlocked = (await mp.getByTestId('to-unpicked').isVisible().catch(() => false))
+        && (await mp.getByTestId('to-send').isDisabled().catch(() => false));
+      await mp.getByTestId('to-for-me').check({ timeout: 5000 }).catch(() => undefined);
+      const sendable = await mp.getByTestId('to-send').isEnabled().catch(() => false);
       await mp.getByTestId('to-send').click({ timeout: 10000 }).catch(() => undefined);
-      const stripShown = await mp.locator('[data-testid="to-strip"]:has-text("محمد الشهري")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const stripShown = await mp.locator('[data-testid="to-strip"]:has-text("محمد الشهري"):has-text("ينجزها خالد الدوسري")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       const pillOpen = await mp.locator('[data-testid="to-strip"] [data-testid="to-status"][data-status="open"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
       const sourceUrl = mp.url();
       check('إنشاء مهمة: المسؤول يضبط المهلتين، وخالد يكلّف محمدًا من المحادثة فيظهر التكليف فيها',
         settingsCard && toSettingsSaved && stripShown && pillOpen, `card=${settingsCard} settings=${toSettingsSaved} strip=${stripShown} pill=${pillOpen}`);
+      check('إنشاء مهمة: اسم مكتوب لم يُختر من القائمة يمنع الإرسال بتنبيه، و«المهمة لي أنا» تجعل المدير منجزها',
+        unpickedBlocked && sendable && stripShown, `blocked=${unpickedBlocked} sendable=${sendable} forMe=${stripShown}`);
 
       // محمد: التكليف في قائمته، وأصبح «نسخة» على المحادثة فيقرؤها ورسالة التكليف، ويؤكد الإنشاء.
       const m2 = mohamed2.page;

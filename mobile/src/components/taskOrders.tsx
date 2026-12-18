@@ -8,6 +8,7 @@ import { PeoplePicker } from '@/components/PeoplePicker';
 import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, T, success, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { taskOrdersApi, type TaskOrder } from '@/lib/taskOrders';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
@@ -99,6 +100,12 @@ export function TaskOrderSheet({
 }) {
   const [assignee, setAssignee] = useState<DirectoryUser[]>([]);
   const [performer, setPerformer] = useState<DirectoryUser[]>([]);
+  const [forMe, setForMe] = useState(false);
+  const { user } = useAuth();
+  // اسم مكتوب لم يُختر من القائمة كان يُتجاهل بصمت: لا إرسال حتى يُختار.
+  const [typedAssignee, setTypedAssignee] = useState('');
+  const [typedPerformer, setTypedPerformer] = useState('');
+  const unpicked = !!typedAssignee.trim() || (!forMe && !!typedPerformer.trim());
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,12 +118,13 @@ export function TaskOrderSheet({
         source_id: sourceId,
         approval_id: approvalId,
         assignee_id: assignee[0].id,
-        performer_id: performer[0]?.id ?? null,
+        performer_id: forMe ? (user ? String(user.id) : null) : performer[0]?.id ?? null,
         note: note.trim(),
       });
       success();
       setAssignee([]);
       setPerformer([]);
+      setForMe(false);
       setNote('');
       onClose();
     } catch (err) {
@@ -133,9 +141,23 @@ export function TaskOrderSheet({
         <View style={styles.sheet}>
           <View style={styles.grabber} />
           <T style={styles.sheetTitle}>إنشاء مهمة بخصوص هذه المحادثة</T>
-          <PeoplePicker value={assignee} onChange={(v) => setAssignee(v.slice(-1))} placeholder="من ستكلّف بإنشاء المهمة؟" />
-          <PeoplePicker value={performer} onChange={(v) => setPerformer(v.slice(-1))} placeholder="المهمة لمن؟ (اختياري)" />
-          {!performer.length && <T style={styles.meta}>لو تركتها فارغة، يحدد من ينشئ المهمة المسؤول عن إنجازها.</T>}
+          <PeoplePicker value={assignee} onChange={(v) => setAssignee(v.slice(-1))} placeholder="من ستكلّف بإنشاء المهمة؟" onPending={setTypedAssignee} />
+          {!forMe && (
+            <PeoplePicker value={performer} onChange={(v) => setPerformer(v.slice(-1))} placeholder="المهمة لمن؟ (اختياري)" onPending={setTypedPerformer} />
+          )}
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: forMe }}
+            onPress={() => {
+              tap();
+              setForMe((v) => !v);
+            }}
+            style={{ flexDirection: row, alignItems: 'center', gap: 8 }}
+          >
+            <Ionicons name={forMe ? 'checkbox' : 'square-outline'} size={22} color={colors.navy} />
+            <T style={{ fontSize: font.small }}>المهمة لي أنا</T>
+          </Pressable>
+          {!forMe && !performer.length && <T style={styles.meta}>لو تركتها فارغة، يحدد من ينشئ المهمة المسؤول عن إنجازها.</T>}
           {assignee.length > 0 && (
             <T style={[styles.meta, { color: colors.goldText }]}>من ستكلّفه بإنشاء المهمة سيرى هذه المحادثة كلها بمرفقاتها، ويُضاف إليها «نسخة» إن لم يكن فيها.</T>
           )}
@@ -148,7 +170,10 @@ export function TaskOrderSheet({
             maxLength={4000}
             style={[styles.note, textRight]}
           />
-          <Button title="إرسال التكليف" icon="send" loading={busy} disabled={!assignee.length} onPress={submit} />
+          {unpicked && (
+            <T style={[styles.meta, { color: colors.danger }]}>اختر الاسم من القائمة التي تظهر تحت الخانة، أو امسح ما كتبته.</T>
+          )}
+          <Button title="إرسال التكليف" icon="send" loading={busy} disabled={!assignee.length || unpicked} onPress={submit} />
           <Button title="تراجع" variant="plain" onPress={onClose} />
           <ErrorBox message={error} />
         </View>
