@@ -2521,7 +2521,10 @@ async function main() {
         .then(() => true).catch(() => false);
 
       // فتح التقرير واختيار نوع «طلب صرف»: كل سطر يسمي من نفّذ كل خطوة.
+      // نعيد التحميل أولًا حتى تُحسب «إلى» بتاريخ اليوم — الجولة قد تعبر منتصف
+      // الليل فتبقى الصفحة على الأمس وتخفي طلبات تم إنشاؤها بعده.
       await admin.page.goto(`${UI}/reports/request-cycle`);
+      await admin.page.reload();
       await admin.page.selectOption('#c-type', { label: 'طلب صرف' }).catch(() => undefined);
       await admin.page.getByRole('button', { name: 'عرض', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
       const firstCell = admin.page.locator('td:has-text("أحمد العتيبي")').first();
@@ -2537,14 +2540,16 @@ async function main() {
       const timelineShown = await admin.page.locator('text=سجل الأحداث').first().waitFor({ timeout: 10000 })
         .then(() => true).catch(() => false);
 
-      // البطاقات قابلة للضغط: «لم يدقق» تفلتر الجدول على طول — ولا تظهر فيها معاملات لم تبلغ
-      // التدقيق (قيد الاعتماد/بانتظار التنفيذ). نعيد طلبًا منفَّذًا إلى «بانتظار التدقيق» كي توجد حالة حقيقية.
-      const flipped = await runPython(
-        'from datetime import timedelta; from django.utils import timezone; ' +
+      // «التدقيق التلقائي» حالة مستقلة + «إعادة فتح التدقيق» من التقرير نفسه:
+      // نقلب الطلب المنفَّذ إلى مغلق-تلقائيًا (كما يفعل expire_audits) فتفلتره بطاقته
+      // ببشارته وتصفر «تم التدقيق — سليم»، ثم المدير يعيد فتحه من زر في السطر
+      // فيعود «لم يدقق» — دون أن يكون قارئًا للطلب أصلًا.
+      const toAuto = await runPython(
+        'from django.utils import timezone; ' +
         'from apps.approvals.models import ApprovalRequest as R; ' +
-        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); assert r is not None; ' +
-        'r.audit_state = "pending"; r.audit_auto = False; r.audited_at = None; ' +
-        'r.audit_due_at = timezone.now() + timedelta(hours=24); ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); ` +
+        'assert r.status == "completed" and r.auditor_id is not None; ' +
+        'r.audit_state = "passed"; r.audit_auto = True; r.audited_at = timezone.now(); r.audit_due_at = None; ' +
         'r.save(update_fields=["audit_state", "audit_auto", "audited_at", "audit_due_at"]); print("ok")',
       ).then(() => true).catch(() => false);
       await admin.page.reload();
@@ -2553,6 +2558,31 @@ async function main() {
       await admin.page.locator('td:has-text("أحمد العتيبي")').first().waitFor({ timeout: 20000 }).catch(() => undefined);
       const digits = (t) => parseInt(t.replace(/[^\d]/g, ''), 10);
       const totalBefore = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null);
+      // (1) بطاقة «تدقيق تلقائي» تفلتر ببشارته و«تم التدقيق — سليم» = 0 (فصل الحالتين)
+      const autoTileCount = await admin.page.getByTestId('cycle-tile-audit-auto').innerText().then(digits).catch(() => null);
+      await admin.page.getByTestId('cycle-tile-audit-auto').click();
+      await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const autoRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
+        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('تدقيق تلقائي')))
+        .catch(() => false);
+      const autoBadges = await admin.page.getByTestId('cycle-auto-badge').count().catch(() => 0);
+      const autoRowCount = await admin.page.locator('[data-testid^="cycle-row-"]').count().catch(() => 0);
+      const passedZero = await admin.page.getByTestId('cycle-tile-audit-passed').innerText().then(digits).catch(() => null) === 0;
+      const totalIsAuto = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === autoTileCount;
+      // (2) زر «إعادة فتح التدقيق» في سطر «تلقائي» ← يعود «لم يدقق»
+      const reopenBtn = admin.page.getByTestId(`cycle-reopen-${followId}`);
+      const reopenShown = await reopenBtn.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await reopenBtn.click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.getByTestId(`cycle-reopen-confirm-${followId}`).locator('button:has-text("نعم")').click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.locator('text=لا طلبات بهذه الفلاتر').first().waitFor({ timeout: 15000 })
+        .then(() => true).catch(() => false);
+      const autoZero = await admin.page.getByTestId('cycle-tile-audit-auto').innerText().then(digits).catch(() => null) === 0;
+      // نمسح فلتر «تلقائي» أولًا ليقرأ «لم يدقق» من ملخص كل الطلبات لا من ملخص المُفلتر
+      await admin.page.getByTestId('cycle-quickfilter').locator('button:has-text("مسح")').click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 10000 }).then(() => false).catch(() => true);
+      await admin.page.getByTestId('cycle-tile-total').filter({ hasText: String(totalBefore) }).first()
+        .waitFor({ timeout: 15000 }).catch(() => undefined); // اكتمل الجلب بلا فلتر
+      // يعود «لم يدقق»: بطاقته تفلتره وحده، وقيد الاعتماد لا يظهر فيه
       const pendingBefore = await admin.page.getByTestId('cycle-tile-audit-pending').innerText().then(digits).catch(() => null);
       await admin.page.getByTestId('cycle-tile-audit-pending').click();
       const chipShown = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -2565,41 +2595,9 @@ async function main() {
       await admin.page.getByTestId('cycle-quickfilter').locator('button:has-text("مسح")').click({ timeout: 10000 }).catch(() => undefined);
       const cleared = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 10000 }).then(() => false).catch(() => true);
       const totalBack = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === totalBefore;
-      const tilesClickable = flipped && chipShown && pendingRowsOnly && noPreAuditRows && totalMatches && cleared && totalBack;
-      if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — flip=${flipped} chip=${chipShown} rowsPending=${pendingRowsOnly} noPreAudit=${noPreAuditRows} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
-
-      // «التدقيق التلقائي» حالة مستقلة: قلب الطلب نفسه إلى مغلق-تلقائيًا فيُعدّ
-      // تحت بطاقة «تلقائي» وحدها. بعد الضغط عليها تصير البطاقات من التقرير
-      // المُفلتر: «تم التدقيق — سليم» = 0 (الفصل ذاته)، والإجمالي = عدد التلقائي.
-      const toAuto = await runPython(
-        'from django.utils import timezone; ' +
-        'from apps.approvals.models import ApprovalRequest as R; ' +
-        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); assert r is not None; ' +
-        'r.audit_state = "passed"; r.audit_auto = True; r.audited_at = timezone.now(); ' +
-        'r.save(update_fields=["audit_state", "audit_auto", "audited_at"]); print("ok")',
-      ).then(() => true).catch(() => false);
-      await admin.page.reload();
-      await admin.page.selectOption('#c-type', { label: 'طلب صرف' }).catch(() => undefined);
-      await admin.page.getByRole('button', { name: 'عرض', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
-      await admin.page.locator('td:has-text("أحمد العتيبي")').first().waitFor({ timeout: 20000 }).catch(() => undefined);
-      const autoTileCount = await admin.page.getByTestId('cycle-tile-audit-auto').innerText().then(digits).catch(() => null);
-      await admin.page.getByTestId('cycle-tile-audit-auto').click();
-      await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).catch(() => undefined);
-      const autoRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
-        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('تدقيق تلقائي')))
-        .catch(() => false);
-      const autoBadges = await admin.page.getByTestId('cycle-auto-badge').count().catch(() => 0);
-      const autoRowCount = await admin.page.locator('[data-testid^="cycle-row-"]').count().catch(() => 0);
-      const passedZero = await admin.page.getByTestId('cycle-tile-audit-passed').innerText().then(digits).catch(() => null) === 0;
-      const totalIsAuto = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === autoTileCount;
-      // رجوع الطلب إلى «مدقَّق يدويًا» كما كان
-      const restored = await runPython(
-        'from apps.approvals.models import ApprovalRequest as R; ' +
-        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); ' +
-        'r.audit_auto = False; r.save(update_fields=["audit_auto"]); print("ok")',
-      ).then(() => true).catch(() => false);
-      const autoSeparate = toAuto && autoTileCount >= 1 && autoRowsOnly && autoBadges === autoRowCount && autoRowCount >= 1 && passedZero && totalIsAuto && restored;
-      if (!autoSeparate) console.log(`    لقطة: ${await shot(admin, 'cycle-auto')} — flip=${toAuto} tile=${autoTileCount} rowsOnly=${autoRowsOnly} badges=${autoBadges}/${autoRowCount} passedZero=${passedZero} totalIsAuto=${totalIsAuto} restored=${restored}`);
+      const tilesClickable = toAuto && autoRowsOnly && autoBadges === autoRowCount && autoRowCount >= 1 && passedZero && totalIsAuto
+        && reopenShown && autoZero && chipShown && pendingRowsOnly && noPreAuditRows && totalMatches && cleared && totalBack;
+      if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — auto=${toAuto} rowsOnly=${autoRowsOnly} badges=${autoBadges}/${autoRowCount} passedZero=${passedZero} totalIsAuto=${totalIsAuto} reopen=${reopenShown} autoZero=${autoZero} chip=${chipShown} pendingRows=${pendingRowsOnly} noPreAudit=${noPreAuditRows} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
 
       // Excel: ملف xlsx يُنزَّل.
       const [cycleDl] = await Promise.all([
@@ -2643,10 +2641,8 @@ async function main() {
       check('تقرير دورة الطلبات: الجدول يسمي معتمد كل خطوة ومنفّذ الطلب ومدققه بأوقاتهم',
         tableShown && stepsOk && execOk && auditOk && tilesOk,
         `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
-      check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «لم يدقق» تفلتر الجدول (ولا تدخله معاملات لم تبلغ التدقيق) و«مسح» يرجع الكل',
-        tilesClickable, `chip + rows + noPreAudit + match + clear + back`);
-      check('تقرير دورة الطلبات: «التدقيق التلقائي» حالة مستقلة — بطاقته تفلتر سطوره ببشارته، ولا يُحتسب ضمن «تم التدقيق — سليم»',
-        autoSeparate, `flip + tile + rowsOnly + badges + passedZero + totalIsAuto + restored`);
+      check('تقرير دورة الطلبات: «التدقيق التلقائي» حالة مستقلة ببطاقتها ولا يُحتسب «تم التدقيق — سليم»، وزر «إعادة فتح التدقيق» يعيده «لم يدقق» (للمدير المركزي دون قراءة الطلب)',
+        tilesClickable, `auto + rowsOnly + badges + passedZero + totalIsAuto + reopen + autoZero + chip + pendingRows + noPreAudit + match + clear + back`);
       check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel وPDF يعملان، والعرض والتصديران يُدقَّقان',
         timelineShown && cycleXlsx && cyclePdf && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} pdf=${cyclePdf} audit=${cycleAuditDb}`);
     }

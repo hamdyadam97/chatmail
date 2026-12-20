@@ -203,7 +203,12 @@ function HealthCard() {
 // الصفحة
 // ---------------------------------------------------------------------------
 
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** اليوم المحلي بصيغة YYYY-MM-DD — ‏`toISOString` يعطي تاريخ UTC، وبين 00:00–03:00
+ * بتوقيت الرياض يكون تاريخ الأمس فيخفي مراسلات اليوم من فلتر الفترة. */
+const isoDay = (d: Date) => {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
 
 /** يصدّر التقرير المعروض نفسه (نفس الوحدة والفترة) كملف Excel. */
 async function downloadExcel(u: ReportUnit, from: string, to: string): Promise<void> {

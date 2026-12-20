@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronLeft, Download, FileDown, ListTree } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { apiFetch, rawFetch, toUserMessage, ApiError } from '../../shared/api';
@@ -74,6 +74,8 @@ interface CycleRow {
   steps: StepRow[];
   execution: { executor: UserRef | null; state: 'none' | 'waiting' | 'blocked' | 'executed'; at: string | null; has_receipt: boolean };
   audit: { auditor: UserRef | null; state: '' | 'pending' | 'flagged' | 'passed'; reached: boolean; at: string | null; auto: boolean; due_at: string | null };
+  /** صف «تدقيق تلقائي»: مدير مركزي يستطيع إعادته «لم يدقق» من التقرير مباشرة. */
+  can_reopen: boolean;
   timeline: TimelineEvent[];
 }
 
@@ -107,7 +109,12 @@ const AUDIT_LABELS: Record<string, string> = {
   passed: 'تم التدقيق — سليم',
 };
 
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** اليوم المحلي بصيغة YYYY-MM-DD — ‏`toISOString` يعطي تاريخ UTC، وبين 00:00–03:00
+ * بتوقيت الرياض يكون تاريخ الأمس فيخفي طلبات اليوم من فلاتر التقارير. */
+const isoDay = (d: Date) => {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
 
 function qsOf(p: { type: string; branch: string; status: string; from: string; to: string; q: string; execution: string; audit: string }): string {
   const params = new URLSearchParams();
@@ -176,6 +183,51 @@ function flagsText(row: CycleRow): string[] {
   return flags;
 }
 
+/** زر «إعادة فتح التدقيق» داخل التقرير — لصف «تدقيق تلقائي» يملكه مدير مركزي. */
+function ReopenAuditButton({ row }: { row: CycleRow }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reopen = useMutation({
+    mutationFn: () => apiFetch(`/approvals/${row.id}/audit-reopen/`, { method: 'POST' }),
+    onSuccess: () => {
+      setConfirm(false);
+      setError(null);
+      void qc.invalidateQueries({ queryKey: ['reports', 'cycle'] });
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إعادة فتح التدقيق')),
+  });
+  if (!confirm) {
+    return (
+      <button
+        type="button"
+        data-testid={`cycle-reopen-${row.id}`}
+        onClick={() => setConfirm(true)}
+        className="mt-1 block rounded border border-gray-300 px-1.5 py-0.5 text-[11px] text-gray-600 hover:bg-gray-100"
+      >
+        إعادة فتح التدقيق
+      </button>
+    );
+  }
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1.5" data-testid={`cycle-reopen-confirm-${row.id}`}>
+      <span className="text-[11px] text-gray-600">يُعاد «لم يدقق» للمدقق بمهلة جديدة — متأكد؟</span>
+      <button
+        type="button"
+        onClick={() => reopen.mutate()}
+        disabled={reopen.isPending}
+        className="rounded bg-primary-700 px-1.5 py-0.5 text-[11px] text-white hover:bg-primary-800 disabled:opacity-50"
+      >
+        نعم
+      </button>
+      <button type="button" onClick={() => setConfirm(false)} className="rounded border border-gray-300 px-1.5 py-0.5 text-[11px] text-gray-600 hover:bg-gray-100">
+        إلغاء
+      </button>
+      {error && <span className="text-[11px] text-red-600">{error}</span>}
+    </span>
+  );
+}
+
 /** سطر قابل للتوسيع يعرض عند الفتح سجل أحداث الطلب. */
 function Row({ row, open, onToggle }: { row: CycleRow; open: boolean; onToggle: () => void }) {
   return (
@@ -220,6 +272,7 @@ function Row({ row, open, onToggle }: { row: CycleRow; open: boolean; onToggle: 
           ) : (
             <span className="text-gray-700">{auditText(row)}</span>
           )}
+          {row.audit.auto && row.can_reopen && <ReopenAuditButton row={row} />}
         </td>
       </tr>
       {open && (

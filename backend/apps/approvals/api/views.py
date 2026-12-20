@@ -11,6 +11,7 @@ import uuid
 from datetime import date
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -527,15 +528,18 @@ class ResendAuditView(APIView):
 
 class AuditReopenView(APIView):
     """POST: a central manager turns «تدقيق تلقائي» back into «لم يدقق» —
-    the auditor gets a fresh deadline and a real chance to review."""
+    the auditor gets a fresh deadline and a real chance to review. Unlike
+    other request actions this one needs no read access to the request: the
+    central viewer names the employee in the cycle report and flips the
+    state; the service gate (can_reopen_audit) is the only permission."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DecisionThrottle]
 
     def post(self, request, request_id):
-        req = services.get_viewable(request.user, request_id)
+        req = get_object_or_404(ApprovalRequest, id=request_id)
         req = services.reopen_audit(request.user, req)
-        return Response(request_dict(req, request.user))
+        return Response({"id": str(req.id), "audit_state": req.audit_state, "audit_auto": req.audit_auto})
 
 
 class AuditSummaryView(APIView):

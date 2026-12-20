@@ -122,9 +122,16 @@ def self_destinations(user) -> dict:
 
 def start(user, request) -> LoginApproval:
     """Open the approval; the code goes out once the user picks where
-    (send(): to themselves or to the administrators)."""
+    (send(): to themselves or to the administrators).
+
+    A login form can reach the server twice (double submit); a second submit
+    while one request is already pending reuses it — one live code per user,
+    and whichever response the browser applies last holds the same token."""
     from .api.services import parse_device_info
 
+    existing = LoginApproval.objects.filter(user=user, status="pending").first()
+    if existing is not None:
+        return existing
     code = f"{secrets.randbelow(10**6):06d}"
     label, _ = parse_device_info(request.META.get("HTTP_USER_AGENT", "") if request is not None else "")
     ctx = request_context(request)

@@ -270,7 +270,8 @@ def test_auto_closed_audit_can_be_reopened_for_a_real_chance(api_client, setup):
     start = timezone.now()
     r = api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_admin"])
     assert r.status_code == 200, r.content
-    got = r.json()
+    assert r.json()["audit_state"] == "pending" and r.json()["audit_auto"] is False
+    got = api_client.get(f"{API}{rid}/", **h["sr_admin"]).json()
     assert got["audit_state"] == "pending" and not got["audit_auto"] and got["audited_at"] is None
     due = ApprovalRequest.objects.get(id=rid).audit_due_at
     assert timedelta(hours=23, minutes=59) < due - start < timedelta(hours=24, minutes=1)

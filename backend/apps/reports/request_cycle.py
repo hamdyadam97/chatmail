@@ -21,6 +21,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from apps.approvals import services as approval_services
 from apps.approvals.models import ApprovalRequest, ApprovalWorkflow
 from apps.approvals.signing import FONT_PATH, _ar
 from apps.authorization.services import has_permission
@@ -172,7 +173,7 @@ def _audit_state(req) -> dict:
     }
 
 
-def _row(req, content) -> dict:
+def _row(req, content, viewer) -> dict:
     c = req.correspondence
     membership = c.sender_membership
     branch = membership.branch if membership and membership.branch_id else None
@@ -198,6 +199,8 @@ def _row(req, content) -> dict:
         "steps": _step_rows(req),
         "execution": _execution_state(req),
         "audit": _audit_state(req),
+        # إعادة فتح «تدقيق تلقائي» من التقرير نفسه — للمركزي دون شرط قراءة الطلب.
+        "can_reopen": approval_services.can_reopen_audit(viewer, req),
         "timeline": [
             {"kind": e.kind, "label": TIMELINE_KINDS[e.kind], "actor": _user_ref(e.actor),
              "step_order": e.step_order, "round": e.round, "created_at": e.created_at.isoformat()}
@@ -302,7 +305,7 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         truncated = len(candidates) > MAX_ROWS
         matched = candidates[:MAX_ROWS]
 
-    rows = [_row(r, correspondence_content(r.correspondence)) for r in matched]
+    rows = [_row(r, correspondence_content(r.correspondence), user) for r in matched]
     return {
         "type": {"id": str(workflow.id) if workflow else None,
                  "name": workflow.name if workflow else DEFAULT_TYPE_NAME},

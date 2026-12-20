@@ -218,6 +218,45 @@ def test_execution_and_audit_filters(api_client, setup):
     assert by_audit("auto") == []
 
 
+def test_auto_row_can_be_reopened_from_the_report_without_reading_it(api_client, setup):
+    """زر «إعادة فتح» في التقرير: مدير مركزي يعيد «تدقيق تلقائي» إلى «لم يدقق»
+    حتى لو لا يملك قراءة الطلب نفسه (على الإنتاج المدير ليس مطّلعًا على كل طلب)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    h, s = setup["h"], setup
+    api_client.patch(s["wf_url"], {"allow_presigned": True, "audit_hours": 24},
+                     format="json", **h["sr_admin"])
+    r = api_client.post(f"{API}file-request/", {
+        "workflow_id": s["wf"]["id"], "title": "صرف عهدة", "presigned_by": str(s["ex"].id),
+        "file": SimpleUploadedFile("p.jpg", _scan(), content_type="image/jpeg"),
+    }, format="multipart", **h["sr_emp"])
+    rid = r.json()["id"]
+    assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+    ApprovalRequest.objects.filter(id=rid).update(audit_due_at=timezone.now() - timedelta(minutes=1))
+    assert expire_audits()["closed"] == 1
+
+    # المسؤول لا يملك قراءة الطلب أصلًا — لكن التقرير يسمح له بالإعادة
+    assert api_client.get(f"{API}{rid}/", **h["sr_admin"]).status_code == 403
+    rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    assert rep["rows"][0]["audit"]["auto"] is True and rep["rows"][0]["can_reopen"] is True
+    # غير المركزي (مدير فرع بـ«تحديد الأنواع» على فرعه فقط) ممنوع
+    assert api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_bm"]).status_code == 403
+    rr = api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_admin"])
+    assert rr.status_code == 200 and rr.json() == {
+        "id": rid, "audit_state": "pending", "audit_auto": False,
+    }
+    # يعود «لم يدقق» بالتقرير ويخرج من «تلقائي»، بمهلة جديدة كاملة
+    start = timezone.now()
+    rep2 = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&audit=pending", **h["sr_exec"]).json()
+    assert [x["id"] for x in rep2["rows"]] == [rid] and rep2["rows"][0]["can_reopen"] is False
+    due = ApprovalRequest.objects.get(id=rid).audit_due_at
+    assert timedelta(hours=23, minutes=59) < due - start < timedelta(hours=24, minutes=1)
+
+
 def test_pdf_export_honors_the_active_filter(api_client, setup):
     """PDF = نفس صفوف الشاشة ونفس الفلاتر: الرقم المرجعي (لاتيني) يُستخرج من
     الملف ويميز الصفوف، والعنوان يعكس الفلتر، والتصدير يُدقَّق بصيغته."""

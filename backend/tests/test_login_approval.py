@@ -127,9 +127,14 @@ def test_admins_list_and_reject_others_cannot(people):
     h_emp = auth_headers(login(emp_browser, "la_emp").json()["access"])
     # an employee sees no one's codes (and none of their own sent to the admins)
     assert APIClient().get(f"{AUTH}login-approvals/", **h_emp).json() == []
-    assert APIClient().post(f"{AUTH}login-approvals/{rows[0]['id']}/reject/", **h_emp).status_code == 403
-    assert APIClient().post(f"{AUTH}login-approvals/{rows[0]['id']}/reject/", **h_admin).status_code == 204
-    assert APIClient().post(f"{AUTH}login/code/", {"approval_token": r["approval_token"], "code": rows[0]["code"]},
+    # رفض: محاولة معلّقة جديدة (الأولى اكتملت) تُرسل للمسؤولين — الموظف لا يملك
+    # الرفض والمسؤول يرفض، ثم كودها لا يعمل.
+    third = login(APIClient(), "la_emp").json()
+    APIClient().post(f"{AUTH}login/code/send/", {"approval_token": third["approval_token"], "to": "admin"}, format="json")
+    rows_now = APIClient().get(f"{AUTH}login-approvals/", **h_admin).json()
+    assert APIClient().post(f"{AUTH}login-approvals/{rows_now[0]['id']}/reject/", **h_emp).status_code == 403
+    assert APIClient().post(f"{AUTH}login-approvals/{rows_now[0]['id']}/reject/", **h_admin).status_code == 204
+    assert APIClient().post(f"{AUTH}login/code/", {"approval_token": third["approval_token"], "code": rows_now[0]["code"]},
                             format="json").status_code == 401
 
 
@@ -137,6 +142,21 @@ def test_server_console_shows_pending_codes(people, capsys):
     login(APIClient(), "la_admin")
     call_command("login_codes", "--user", "la_admin")
     assert _code_for("la_admin") in capsys.readouterr().out
+
+
+def test_double_submit_reuses_the_pending_approval(people):
+    """فورم الدخول قد يصل مرتين (إرسال مزدوج): طلب معلّق واحد لكل مستخدم،
+    ونفس الرمز في الاستجابتين — وإلا قرأ المساعد كود أحدث طلب والواجهة تحمل
+    رمز الآخر (على PG بطيء تعاكس الاستجابتان) فتفشل «الكود غير صحيح»."""
+    first = login(APIClient(), "la_admin")
+    second = login(APIClient(), "la_admin")
+    assert first.json()["approval_token"] == second.json()["approval_token"]
+    assert LoginApproval.objects.filter(user__username="la_admin", status="pending").count() == 1
+    r = APIClient().post(f"{AUTH}login/code/", {
+        "approval_token": first.json()["approval_token"], "code": _code_for("la_admin"),
+    }, format="json")
+    assert r.status_code == 200, r.content
+    assert LoginApproval.objects.filter(user__username="la_admin", status="pending").count() == 0
 
 
 def test_signed_in_browser_becomes_known_through_refresh(people, settings):
