@@ -5,6 +5,7 @@ import { Activity, BarChart3, CheckCircle2, Download, Table2, XCircle } from 'lu
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { ApiError, apiFetch, rawFetch, toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
+import { RequestCycleLink } from './RequestCyclePage';
 
 // ---------------------------------------------------------------------------
 // العقد — تقارير مجمّعة فقط (لا أسماء ولا عناوين ولا أطراف)
@@ -314,6 +315,8 @@ export function Reports() {
         </form>
         {exportError && <p className="mt-2 text-sm text-red-600">{exportError}</p>}
       </Card>
+
+      <RequestCycleLink />
 
       {error && <Card className="p-4 text-sm text-red-600">{toUserMessage(error, 'تعذر تحميل التقرير')}</Card>}
 

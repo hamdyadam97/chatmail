@@ -8,4 +8,7 @@ urlpatterns = [
     path("export/", views.ReportExportView.as_view(), name="report-export"),
     path("units/", views.ReportUnitsView.as_view(), name="report-units"),
     path("health/", views.HealthView.as_view(), name="report-health"),
+    path("request-cycle/meta/", views.RequestCycleMetaView.as_view(), name="request-cycle-meta"),
+    path("request-cycle/", views.RequestCycleView.as_view(), name="request-cycle"),
+    path("request-cycle/export/", views.RequestCycleExportView.as_view(), name="request-cycle-export"),
 ]

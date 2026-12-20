@@ -13,6 +13,7 @@ import { OrgPages } from '../features/org/pages';
 import { TitlesPage } from '../features/employees/TitlesPage';
 import { RolesPages } from '../features/roles/pages';
 import { ReportsPages } from '../features/reports/pages';
+import { RequestCyclePage } from '../features/reports/RequestCyclePage';
 import { NotificationsPages } from '../features/notifications/pages';
 import { ArchivePage } from '../features/archive/pages';
 import { SecurityPages } from '../features/security/pages';
@@ -93,6 +94,7 @@ export const router = createBrowserRouter([
       { path: 'request-types', element: <RequestTypesPage /> },
       { path: 'verify-signature', element: <VerifySignaturePage /> },
       { path: 'reports', element: <ReportsPages.Reports /> },
+      { path: 'reports/request-cycle', element: <RequestCyclePage /> },
       { path: 'audit-logs', element: <AuditPages.AuditLogs /> },
 
       { path: 'settings', element: <SettingsHub /> },

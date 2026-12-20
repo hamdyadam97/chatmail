@@ -1,0 +1,239 @@
+"""«تقرير دورة الطلبات» (user decision 2026-12-20): one row per request with
+its whole lifecycle — who approved at each step and when, who executed, who
+audited, and the done / not-done state of every stage. Central report viewers
+(executive / sys_admin) only; every view and export is audited with counts
+only — never a title or a note."""
+import base64
+import io
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from openpyxl import load_workbook
+
+from apps.approvals.models import ApprovalRequest
+from apps.audit.models import AuditLog
+
+from .conftest import DEFAULT_PASSWORD
+from .correspondence_utils import make_employee
+from .messaging_utils import auth
+from .test_signed_requests import API, _png, _scan, org  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.django_db
+
+CYCLE_URL = "/api/v1/reports/request-cycle/"
+CANARY = "CANARY-cycle-title-77zz"
+
+
+@pytest.fixture
+def setup(api_client, user_factory, org):  # noqa: F811
+    h = org["h"]
+    branch = org["emp"].memberships.first().branch
+    acc = make_employee(user_factory, "cy_acc", branch)
+    aud = make_employee(user_factory, "cy_aud", branch)
+    h["cy_acc"], h["cy_aud"] = auth(api_client, "cy_acc"), auth(api_client, "cy_aud")
+    wf_url = f"{API}workflows/{org['wf']['id']}/"
+    r = api_client.patch(wf_url, {"executor_id": str(acc.id), "auditor_id": str(aud.id)},
+                         format="json", **h["sr_admin"])
+    assert r.status_code == 200, r.content
+    return {**org, "acc": acc, "aud": aud, "wf_url": wf_url, "branch": branch}
+
+
+def _file(api_client, setup, title="صرف مستلزمات"):
+    return api_client.post(f"{API}file-request/", {
+        "workflow_id": setup["wf"]["id"], "title": title, "note": "ملاحظة اختبار",
+        "file": SimpleUploadedFile("x.jpg", _scan(), content_type="image/jpeg"),
+    }, format="multipart", **setup["h"]["sr_emp"])
+
+
+def _sign_and_approve(api_client, setup, who, rid):
+    api_client.put(f"{API}signature/",
+                   {"image": "data:image/png;base64," + base64.b64encode(_png()).decode()},
+                   format="json", **setup["h"][who])
+    r = api_client.post(f"{API}{rid}/decide/",
+                        {"decision": "approved", "password": DEFAULT_PASSWORD, "page": 1},
+                        format="json", **setup["h"][who])
+    assert r.status_code == 201, r.content
+
+
+# --- access ---------------------------------------------------------------------------
+
+def test_cycle_report_is_central_only(api_client, setup):
+    h = setup["h"]
+    for headers in (h["sr_emp"], h["sr_bm"], h["sr_out"]):
+        assert api_client.get(f"{CYCLE_URL}meta/", **headers).status_code == 403
+        assert api_client.get(CYCLE_URL, **headers).status_code == 403
+        assert api_client.get(f"{CYCLE_URL}export/", **headers).status_code == 403
+    assert api_client.get(f"{CYCLE_URL}meta/", **h["sr_exec"]).status_code == 200
+    assert api_client.get(CYCLE_URL, **h["sr_exec"]).status_code == 200
+    assert api_client.get(f"{CYCLE_URL}export/", **h["sr_admin"]).status_code == 200
+
+
+def test_meta_lists_signable_types_branches_and_default(api_client, setup):
+    meta = api_client.get(f"{CYCLE_URL}meta/", **setup["h"]["sr_exec"]).json()
+    assert meta["default_type_name"] == "طلب صرف مصروفات"
+    assert any(t["name"] == "طلب صرف" for t in meta["types"])
+    assert any(b["name"] == setup["branch"].name for b in meta["branches"])
+
+
+# --- content --------------------------------------------------------------------------
+
+def test_full_lifecycle_row_names_every_actor(api_client, setup):
+    h, s = setup["h"], setup
+    rid = _file(api_client, s, title=CANARY).json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", rid)
+    _sign_and_approve(api_client, s, "sr_exec", rid)
+    req = ApprovalRequest.objects.get(id=rid)
+    assert req.status == "approved"
+    assert api_client.post(f"{API}{rid}/execute/", {"note": "حُوّلت المبلغ"},
+                           format="json", **h["cy_acc"]).json()["status"] == "completed"
+    assert api_client.post(f"{API}{rid}/audit/", {"result": "passed"},
+                           format="json", **h["cy_aud"]).status_code == 200
+
+    rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    assert rep["summary"]["total"] == 1
+    row = rep["rows"][0]
+    assert row["id"] == rid and row["status"] == "completed"
+    assert row["title"] and CANARY in row["title"]
+    assert row["reference_number"]
+    assert row["requester"]["username"] == "sr_emp"
+    assert row["branch"] == s["branch"].name
+    # both approval steps with the decider's name and time
+    assert [st["step_order"] for st in row["steps"]] == [1, 2]
+    by_step = {st["step_order"]: st for st in row["steps"]}
+    bm_slot = by_step[1]["approvers"][0]
+    assert bm_slot["user"]["username"] == "sr_bm" and bm_slot["decision"] == "approved" and bm_slot["decided_at"]
+    ex_slot = by_step[2]["approvers"][0]
+    assert ex_slot["user"]["username"] == "sr_exec" and ex_slot["decision"] == "approved"
+    # execution and audit name their actors
+    assert row["execution"]["state"] == "executed"
+    assert row["execution"]["executor"]["username"] == "cy_acc" and row["execution"]["at"]
+    assert row["audit"]["state"] == "passed"
+    assert row["audit"]["auditor"]["username"] == "cy_aud" and row["audit"]["at"] and not row["audit"]["auto"]
+    kinds = [e["kind"] for e in row["timeline"]]
+    assert "executed" in kinds and "audit_passed" in kinds
+    # summary counts mirror the row
+    assert rep["summary"]["by_status"]["completed"] == 1
+    assert rep["summary"]["execution"]["executed"] == 1
+    assert rep["summary"]["audit"]["passed"] == 1
+
+
+def test_filters_type_branch_status_dates_and_text(api_client, setup):
+    from datetime import timedelta
+
+    h, s = setup["h"], setup
+    pending = _file(api_client, s, title="طلب أول").json()["id"]
+    done = _file(api_client, s, title="طلب ثانٍ").json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", done)
+    _sign_and_approve(api_client, s, "sr_exec", done)
+
+    both = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    assert both["summary"]["total"] == 2
+    assert {r["id"] for r in both["rows"]} == {pending, done}
+
+    only_pending = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&status=pending", **h["sr_exec"]).json()
+    assert [r["id"] for r in only_pending["rows"]] == [pending]
+    only_approved = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&status=approved", **h["sr_exec"]).json()
+    assert [r["id"] for r in only_approved["rows"]] == [done]
+    assert api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&status=nope", **h["sr_exec"]).status_code == 400
+
+    by_branch = api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&branch={s['branch'].id}", **h["sr_exec"]).json()
+    assert by_branch["summary"]["total"] == 2
+    other_branch = api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&branch={s['out'].memberships.first().branch_id}",
+        **h["sr_exec"]).json()
+    assert other_branch["summary"]["total"] == 0
+
+    needle = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&q=أول", **h["sr_exec"]).json()
+    assert [r["id"] for r in needle["rows"]] == [pending]
+    ref = ApprovalRequest.objects.get(id=done).correspondence.reference_number
+    by_ref = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&q={ref}", **h["sr_exec"]).json()
+    assert [r["id"] for r in by_ref["rows"]] == [done]
+
+    future = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&from=2999-01-01", **h["sr_exec"])
+    assert future.status_code == 400  # beyond the allowed range
+    empty = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&from=2020-01-01&to=2020-01-31", **h["sr_exec"]).json()
+    assert empty["summary"]["total"] == 0
+    # و«إلى» قبل التقديم يُبقي الطلبات الأحدث خارجًا
+    upto = (ApprovalRequest.objects.get(id=pending).created_at.date() - timedelta(days=1)).isoformat()
+    early = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&to={upto}", **h["sr_exec"]).json()
+    assert early["summary"]["total"] == 0
+
+
+def test_default_type_picks_the_expense_workflow_by_name(api_client, setup):
+    h, s = setup["h"], setup
+    mine = _file(api_client, s).json()["id"]
+    default_wf = api_client.post(f"{API}workflows/", {
+        "name": "طلب صرف مصروفات", "signable": True,
+        "steps": [{"type": "any", "approver_selectors": [{"role": "executive", "scope": "central"}]}],
+    }, format="json", **h["sr_admin"])
+    assert default_wf.status_code == 201, default_wf.content
+    other = api_client.post(f"{API}file-request/", {
+        "workflow_id": default_wf.json()["id"], "title": "مصروفات مكتب",
+        "file": SimpleUploadedFile("y.jpg", _scan(), content_type="image/jpeg"),
+    }, format="multipart", **h["sr_emp"])
+    assert other.status_code == 201, other.content
+    other_id = other.json()["id"]
+
+    rep = api_client.get(CYCLE_URL, **h["sr_exec"]).json()
+    assert rep["type"]["name"] == "طلب صرف مصروفات"
+    assert [r["id"] for r in rep["rows"]] == [other_id] and mine not in [r["id"] for r in rep["rows"]]
+
+
+def test_presigned_and_auto_audit_rows(api_client, setup):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    h, s = setup["h"], setup
+    api_client.patch(s["wf_url"], {"allow_presigned": True, "audit_hours": 24},
+                     format="json", **h["sr_admin"])
+    r = api_client.post(f"{API}file-request/", {
+        "workflow_id": s["wf"]["id"], "title": "صرف عهد", "presigned_by": str(s["ex"].id),
+        "file": SimpleUploadedFile("p.jpg", _scan(), content_type="image/jpeg"),
+    }, format="multipart", **h["sr_emp"])
+    assert r.status_code == 201, r.content
+    rid = r.json()["id"]
+    assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+    ApprovalRequest.objects.filter(id=rid).update(audit_due_at=timezone.now() - timedelta(minutes=1))
+    assert expire_audits()["closed"] == 1
+
+    rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    row = rep["rows"][0]
+    assert row["id"] == rid and row["presigned"]["by"]["username"] == "sr_exec"
+    assert row["execution"]["state"] == "executed" and row["execution"]["executor"]["username"] == "cy_acc"
+    assert row["audit"]["state"] == "passed" and row["audit"]["auto"] and row["audit"]["auditor"]["username"] == "cy_aud"
+    assert rep["summary"]["presigned"] == 1 and rep["summary"]["audit"]["auto"] == 1
+
+
+# --- audit trail of the report itself ---------------------------------------------------
+
+def test_view_and_export_are_audited_with_counts_only(api_client, setup):
+    h, s = setup["h"], setup
+    rid = _file(api_client, s, title=CANARY).json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", rid)
+    api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"])
+    viewed = AuditLog.objects.get(action="request_cycle_viewed")
+    assert viewed.actor.username == "sr_exec"
+    assert viewed.metadata["rows"] == 1 and viewed.metadata["type"] == "طلب صرف"
+    assert CANARY not in str(viewed.metadata)
+
+    res = api_client.get(f"{CYCLE_URL}export/?type={s['wf']['id']}", **h["sr_admin"])
+    assert res.status_code == 200
+    assert res["Content-Type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    exported = AuditLog.objects.get(action="request_cycle_exported")
+    assert exported.metadata["rows"] == 1 and CANARY not in str(exported.metadata)
+
+    wb = load_workbook(io.BytesIO(b"".join(res.streaming_content) if hasattr(res, "streaming_content") else res.content))
+    assert wb.sheetnames == ["ملخص", "الطلبات"]
+    sheet = wb["الطلبات"]
+    assert sheet.cell(row=1, column=1).value == "الرقم المرجعي"
+    row_values = " | ".join(str(sheet.cell(row=2, column=c).value) for c in range(1, 12))
+    # every stage names its actor by the displayed name
+    assert setup["bm"].shown_name in row_values
+    assert setup["ex"].shown_name in row_values
+    assert setup["acc"].shown_name in row_values  # executor column
+    flat = io.BytesIO()
+    wb.save(flat)

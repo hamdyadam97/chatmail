@@ -2460,6 +2460,65 @@ async function main() {
         `before=${histBefore} offByDefault=${histOff} label=${histText.trim()} all=${noraAll} request=${noraRequest}`);
     }
 
+    section('8ي) تقرير دورة الطلبات');
+    {
+      // مدير الفرع: الرابط المباشر يعود بالبريد (قسم الإدارة)، والخادم يرفض أصلًا.
+      await manager.page.goto(`${UI}/reports/request-cycle`);
+      const bouncedCycle = await manager.page.waitForURL(/\/mail\/inbox/, { timeout: 15000 }).then(() => true).catch(() => false);
+
+      // المسؤول: بطاقة التقرير في صفحة التقارير.
+      await admin.page.goto(`${UI}/reports`);
+      const cycleCard = await admin.page.locator('a[href="/reports/request-cycle"]').waitFor({ timeout: 15000 })
+        .then(() => true).catch(() => false);
+
+      // فتح التقرير واختيار نوع «طلب صرف»: كل سطر يسمي من نفّذ كل خطوة.
+      await admin.page.goto(`${UI}/reports/request-cycle`);
+      await admin.page.selectOption('#c-type', { label: 'طلب صرف' }).catch(() => undefined);
+      await admin.page.getByRole('button', { name: 'عرض', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      const firstCell = admin.page.locator('td:has-text("أحمد العتيبي")').first();
+      const tableShown = await firstCell.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+      const cycleText = await admin.page.locator('table').last().innerText().catch(() => '');
+      const stepsOk = cycleText.includes('خالد الدوسري') && cycleText.includes('مدير النظام') && cycleText.includes('اعتمد');
+      const execOk = cycleText.includes('محمد الشهري') && cycleText.includes('تم التنفيذ');
+      const auditOk = cycleText.includes('خالد الدوسري') && (cycleText.includes('سليم') || cycleText.includes('تدقيق تلقائي'));
+      const tilesOk = await admin.page.locator('text=إجمالي الطلبات').first().isVisible().catch(() => false);
+
+      // توسيع السطر: سجل الأحداث بأسماء الفاعلين.
+      await firstCell.click({ timeout: 10000 }).catch(() => undefined);
+      const timelineShown = await admin.page.locator('text=سجل الأحداث').first().waitFor({ timeout: 10000 })
+        .then(() => true).catch(() => false);
+
+      // Excel: ملف xlsx يُنزَّل.
+      const [cycleDl] = await Promise.all([
+        admin.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
+        admin.page.getByRole('button', { name: 'Excel' }).click({ timeout: 10000 }).catch(() => undefined),
+      ]);
+      let cycleXlsx = false;
+      if (cycleDl) {
+        const file = path.join(ARTIFACTS, 'cycle.xlsx');
+        await cycleDl.saveAs(file);
+        const { readFileSync } = await import('node:fs');
+        cycleXlsx = readFileSync(file).subarray(0, 2).toString('latin1') === 'PK';
+      }
+
+      // كل عرض وتصدير يُدقَّقان بعدد الصفوف فقط.
+      const cycleAuditDb = await runPython(
+        'from apps.audit.models import AuditLog as L; ' +
+          'v = L.objects.filter(action="request_cycle_viewed").count(); e = L.objects.filter(action="request_cycle_exported").count(); ' +
+          'm = L.objects.filter(action="request_cycle_viewed").last().metadata; ' +
+          'assert v >= 1 and e >= 1 and m.get("rows", 0) >= 1 and "مستلزمات" not in str(m)',
+      ).then(() => true).catch(() => false);
+
+      if (!(tableShown && stepsOk)) console.log(`    لقطة: ${await shot(admin, 'cycle-report')} — console: ${admin.page.errors.slice(-3).join(' | ')}`);
+      check('تقرير دورة الطلبات: مدير الفرع يُحال للبريد والمسؤول يفتح التقرير من صفحة التقارير',
+        bouncedCycle && cycleCard, `bounced=${bouncedCycle} card=${cycleCard}`);
+      check('تقرير دورة الطلبات: الجدول يسمي معتمد كل خطوة ومنفّذ الطلب ومدققه بأوقاتهم',
+        tableShown && stepsOk && execOk && auditOk && tilesOk,
+        `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
+      check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel يعمل، والعرض والتصدير يُدقَّقان',
+        timelineShown && cycleXlsx && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} audit=${cycleAuditDb}`);
+    }
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from apps.audit.services import log, request_context
 from apps.authorization.services import has_permission
 
-from .. import services
+from .. import request_cycle, services
 from ..export import build_workbook
 
 
@@ -81,3 +81,83 @@ class HealthView(APIView):
         if not (services.reportable_units(request.user) or has_permission(request.user, "audit.view", unit=None)):
             raise PermissionDenied("reports.view_metadata or audit.view required.")
         return Response(services.health())
+
+
+def _cycle_report(request):
+    params = request.query_params
+    return request_cycle.build_cycle(
+        user=request.user,
+        type_id=params.get("type"),
+        date_from=params.get("from"),
+        date_to=params.get("to"),
+        branch_id=params.get("branch"),
+        status=params.get("status", ""),
+        q=params.get("q", ""),
+    )
+
+
+class RequestCycleMetaView(APIView):
+    """The cycle report's selectors — central report viewers only."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(request_cycle.cycle_meta(request.user))
+
+
+class RequestCycleView(APIView):
+    """Per-request lifecycle (who did each step, when) — central report
+    viewers only; every view is audited with counts only."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ReportThrottle]
+
+    def get(self, request):
+        report = _cycle_report(request)
+        log(
+            actor=request.user,
+            action="request_cycle_viewed",
+            target_type="request_cycle",
+            target_id=report["type"]["id"],
+            metadata={
+                "type": report["type"]["name"],
+                "from": report["period"]["from"],
+                "to": report["period"]["to"],
+                "rows": report["summary"]["total"],
+                "truncated": report["truncated"],
+            },
+            **request_context(request),
+        )
+        return Response(report)
+
+
+class RequestCycleExportView(APIView):
+    """The same cycle report as an .xlsx file (same access, audited separately)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ReportThrottle]
+
+    def get(self, request):
+        report = _cycle_report(request)
+        log(
+            actor=request.user,
+            action="request_cycle_exported",
+            target_type="request_cycle",
+            target_id=report["type"]["id"],
+            metadata={
+                "type": report["type"]["name"],
+                "from": report["period"]["from"],
+                "to": report["period"]["to"],
+                "rows": report["summary"]["total"],
+                "truncated": report["truncated"],
+            },
+            **request_context(request),
+        )
+        response = HttpResponse(
+            request_cycle.cycle_workbook(report),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        name = f'cycle-{report["type"]["name"]}-{report["period"]["from"]}-{report["period"]["to"]}.xlsx'
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        response["Cache-Control"] = "no-store"
+        return response
