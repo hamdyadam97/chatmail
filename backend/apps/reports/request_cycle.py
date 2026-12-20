@@ -66,6 +66,7 @@ TIMELINE_KINDS = {
     "audit_flagged": "ملاحظة تدقيق",
     "audit_resent": "أُعيد للتدقيق",
     "audit_auto_passed": "تدقيق تلقائي — انتهت مهلة المدقق",
+    "audit_reopened": "إعادة فتح التدقيق — فرصة جديدة للمدقق",
 }
 
 

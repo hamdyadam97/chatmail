@@ -20,7 +20,9 @@ class Command(BaseCommand):
         rows = login_approval.pending()
         if options["user"]:
             rows = rows.filter(user__username=options["user"])
-        rows = list(rows)
+        # الأحدث أولًا: محاولة الدخول الجارية هي ما يُدخله المسؤول/المستخدم —
+        # وبقايا محاولات قديمة معلّقة لا يجوز أن تتصدّر القائمة.
+        rows = list(rows.order_by("-created_at"))
         if not rows:
             self.stdout.write("no pending login codes")
             return

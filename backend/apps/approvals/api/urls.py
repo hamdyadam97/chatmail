@@ -22,6 +22,7 @@ urlpatterns = [
     path("audit-summary/", views.AuditSummaryView.as_view(), name="approval-audit-summary"),
     path("<uuid:request_id>/audit/", views.AuditView.as_view(), name="approval-audit"),
     path("<uuid:request_id>/audit-resend/", views.ResendAuditView.as_view(), name="approval-audit-resend"),
+    path("<uuid:request_id>/audit-reopen/", views.AuditReopenView.as_view(), name="approval-audit-reopen"),
     path("execute-bulk/", views.ExecuteBulkView.as_view(), name="approval-execute-bulk"),
     path("<uuid:request_id>/", views.ApprovalDetailView.as_view(), name="approval-detail"),
     path("<uuid:request_id>/decide/", views.DecideView.as_view(), name="approval-decide"),

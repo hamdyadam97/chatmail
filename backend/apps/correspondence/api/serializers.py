@@ -50,6 +50,7 @@ def correspondence_summary(c: Correspondence, my_row, participants, content: dic
         "archived": bool(my_row and my_row.archived_at),
         "is_important": bool(my_row and my_row.is_important),
         "no_reply": bool(my_row and my_row.reply_dismissed_at),
+        "follow_up": bool(my_row and my_row.follow_up_at),
         "participants": [participant_to_dict(p) for p in participants if p.kind != "from"],
     }
 
@@ -161,3 +162,4 @@ class FlagsSerializer(serializers.Serializer):
     archived = serializers.BooleanField(required=False, allow_null=True, default=None)
     important = serializers.BooleanField(required=False, allow_null=True, default=None)
     no_reply = serializers.BooleanField(required=False, allow_null=True, default=None)
+    follow_up = serializers.BooleanField(required=False, allow_null=True, default=None)

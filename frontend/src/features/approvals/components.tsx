@@ -188,6 +188,7 @@ const EVENT_STYLES: Record<EventKind, string> = {
   audit_flagged: 'bg-amber-500',
   audit_resent: 'bg-primary-500',
   audit_auto_passed: 'bg-gray-500',
+  audit_reopened: 'bg-sky-600',
 };
 
 /** سجل الطلب: من قرر ماذا ومتى، مع الملاحظات — وتحت كل ملاحظة «رد»، وفي

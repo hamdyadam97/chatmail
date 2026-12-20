@@ -344,6 +344,8 @@ class ApprovalEvent(models.Model):
         ("audit_resent", "أُعيد للتدقيق"),
         # «مهلة التدقيق» passed: closed as audited by itself (actor = the auditor whose time ran out).
         ("audit_auto_passed", "تدقيق تلقائي — انتهت مهلة المدقق"),
+        # A central manager re-opened the auto-closed audit: the auditor gets a fresh chance.
+        ("audit_reopened", "إعادة فتح التدقيق — فرصة جديدة للمدقق"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

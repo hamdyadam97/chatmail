@@ -40,7 +40,7 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed';
+  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
@@ -155,6 +155,8 @@ export interface ApprovalRequest {
   can_audit?: boolean;
   /** أنا المنفّذ وعلى الطلب ملاحظة تدقيق: «أُعيد للتدقيق». */
   can_resend_audit?: boolean;
+  /** مدير مركزي (تنفيذي/نظام) والطلب أُغلق «تدقيق تلقائي»: إعادته «لم يدقق» لفرصة جديدة. */
+  can_reopen_audit?: boolean;
 }
 
 export type FileKind = 'sign' | 'view';
@@ -284,6 +286,8 @@ export const approvalsApi = {
   },
   notExecuted: (id: string, note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
+  /** مدير مركزي: «تدقيق تلقائي» يعود «لم يدقق» بمهلة جديدة كاملة للمدقق. */
+  reopenAudit: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/audit-reopen/`, { method: 'POST' }),
   forCorrespondence: (correspondenceId: string) =>
     apiFetch<ApprovalRequest[]>(`/approvals/?box=correspondence&correspondence_id=${correspondenceId}`),
   get: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/`),
@@ -465,4 +469,5 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
   audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
   audit_auto_passed: 'انتهت مهلة تدقيقه — أُغلق «تدقيق تلقائي»',
+  audit_reopened: 'أُعيد فتح التدقيق — فرصة جديدة للمدقق',
 };

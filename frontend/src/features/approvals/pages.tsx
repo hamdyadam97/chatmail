@@ -1360,6 +1360,7 @@ function ApprovalDetail({ id }: { id: string }) {
         {request.can_execute && <ExecutePanel request={request} onDone={() => void refresh()} />}
         {request.can_audit && <AuditPanel request={request} onDone={() => void refresh()} />}
         {request.can_resend_audit && <ResendAuditPanel request={request} onDone={() => void refresh()} />}
+        {request.can_reopen_audit && <ReopenAuditBox request={request} onDone={() => void refresh()} />}
         {request.can_resubmit && <ResubmitPanel request={request} onDone={() => void refresh()} />}
         {request.can_withdraw && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="withdraw-box">
@@ -1797,6 +1798,45 @@ function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: () 
           {mode === 'passed' ? 'تم التدقيق — سليم' : 'إرسال الملاحظة للمنفّذ'}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** «إعادة فتح التدقيق» (مدير مركزي): «تدقيق تلقائي» يعود «لم يدقق» بمهلة جديدة كاملة. */
+function ReopenAuditBox({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reopen = useMutation({
+    mutationFn: () => approvalsApi.reopenAudit(request.id),
+    onSuccess: () => {
+      setConfirm(false);
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إعادة فتح التدقيق')),
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="audit-reopen-box">
+      <span className="text-gray-700">
+        {confirm
+          ? `يُعاد فتح التدقيق: يعود الطلب «لم يدقق» لدى ${request.auditor?.full_name ?? 'المدقق'} بمهلة جديدة كاملة، ويُبلَّغ. متأكد؟`
+          : 'أُغلق هذا الطلب «تدقيق تلقائي» لانتهاء مهلة المدقق — يمكن إعادة فتح التدقيق ليحصل على فرصة حقيقية للمراجعة.'}
+      </span>
+      {confirm ? (
+        <>
+          <Button size="sm" loading={reopen.isPending} onClick={() => reopen.mutate()} data-testid="audit-reopen-confirm">
+            نعم، أعد فتح التدقيق
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+            إلغاء
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => setConfirm(true)} data-testid="audit-reopen">
+          إعادة فتح التدقيق
+        </Button>
+      )}
+      {error && <span className="text-xs text-red-600">{error}</span>}
     </div>
   );
 }

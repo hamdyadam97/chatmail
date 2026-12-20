@@ -332,11 +332,13 @@ class FlagsView(APIView):
             archived=serializer.validated_data["archived"],
             important=serializer.validated_data["important"],
             no_reply=serializer.validated_data["no_reply"],
+            follow_up=serializer.validated_data["follow_up"],
         )
         return Response({
             "archived": row.archived_at is not None,
             "is_important": row.is_important,
             "no_reply": row.reply_dismissed_at is not None,
+            "follow_up": row.follow_up_at is not None,
         })
 
 
@@ -371,6 +373,7 @@ class CountsView(APIView):
                 .count(),
                 "pending_replies": services.folder_queryset(request.user, "pending_replies").count(),
                 "drafts": services.folder_queryset(request.user, "drafts").count(),
+                "review": services.folder_queryset(request.user, "review").count(),
             }
         )
 

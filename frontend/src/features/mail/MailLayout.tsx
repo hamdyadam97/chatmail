@@ -30,6 +30,7 @@ import {
   Search,
   Send,
   Star,
+  Flag,
 } from 'lucide-react';
 import { Avatar, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
@@ -45,6 +46,7 @@ const FOLDERS: Array<{ key: Folder; slug: string; icon: typeof Inbox }> = [
   { key: 'sent', slug: 'sent', icon: Send },
   { key: 'drafts', slug: 'drafts', icon: FileText },
   { key: 'important', slug: 'important', icon: Star },
+  { key: 'review', slug: 'review', icon: Flag },
   { key: 'pending_replies', slug: 'pending', icon: Clock },
   { key: 'archived', slug: 'archived', icon: Archive },
 ];
@@ -253,9 +255,10 @@ function MessageRow({
     <button
       type="button"
       onClick={onOpen}
+      data-follow-up={item.follow_up ? '1' : undefined}
       className={cn(
         'relative flex w-full gap-3 border-b border-gray-100 px-3 py-2.5 text-start transition-colors',
-        selected ? 'bg-primary-50' : 'hover:bg-gray-50',
+        selected ? 'bg-primary-50' : item.follow_up ? 'bg-amber-50/80 hover:bg-amber-100/70' : 'hover:bg-gray-50',
       )}
     >
       {unread && <span className="absolute inset-y-0 start-0 w-1 bg-primary-600" aria-label="غير مقروءة" />}
@@ -286,6 +289,7 @@ function MessageRow({
             {item.priority === 'urgent' && <span className="text-xs font-bold text-red-600" title="عاجلة">!</span>}
             {item.priority === 'high' && <span className="text-xs font-bold text-amber-600" title="عالية">!</span>}
             {item.is_important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />}
+            {item.follow_up && <Flag className="h-3.5 w-3.5 text-amber-500" aria-label="للمراجعة" />}
           </span>
         </div>
         <p className="truncate text-xs text-gray-500">

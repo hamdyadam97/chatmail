@@ -9,6 +9,7 @@ import {
   ArchiveRestore,
   CheckCheck,
   Download,
+  Flag,
   Forward,
   History,
   Lock,
@@ -485,7 +486,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
     void queryClient.invalidateQueries({ queryKey: ['home'] });
   };
   const flags = useMutation({
-    mutationFn: (f: { archived?: boolean; important?: boolean; no_reply?: boolean }) => correspondenceApi.setFlags(id, f),
+    mutationFn: (f: { archived?: boolean; important?: boolean; no_reply?: boolean; follow_up?: boolean }) => correspondenceApi.setFlags(id, f),
     onSuccess: refresh,
   });
   const close = useMutation({ mutationFn: () => correspondenceApi.close(id), onSuccess: refresh });
@@ -578,6 +579,17 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
             >
               <Star className={cn('h-4 w-4', detail.is_important && 'fill-amber-400 text-amber-400')} />
               {detail.is_important ? 'مهمة' : 'تعليم كمهمة'}
+            </button>
+            <button
+              type="button"
+              className={toolbarButton}
+              onClick={() => flags.mutate({ follow_up: !detail.follow_up })}
+              disabled={flags.isPending}
+              data-testid="follow-up-toggle"
+              title={detail.follow_up ? 'إزالة تظليل «للمراجعة»' : 'تظليل شخصي لإعادة القراءة — لا يغيّر «مقروء/غير مقروء»'}
+            >
+              <Flag className={cn('h-4 w-4', detail.follow_up ? 'fill-amber-400 text-amber-500' : 'text-gray-500')} />
+              {detail.follow_up ? 'للمراجعة ✓' : 'للمراجعة'}
             </button>
             {detail.my_kind === 'to' && detail.status === 'sent' && (
               <button

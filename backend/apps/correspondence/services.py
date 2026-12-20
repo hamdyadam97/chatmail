@@ -645,7 +645,7 @@ def mark_read(user, correspondence) -> None:
     CorrespondenceEvent.objects.create(correspondence=correspondence, actor=user, event_type="read")
 
 
-def set_flags(user, correspondence, *, archived=None, important=None, no_reply=None) -> CorrespondenceParticipant:
+def set_flags(user, correspondence, *, archived=None, important=None, no_reply=None, follow_up=None) -> CorrespondenceParticipant:
     row = participant_row(user, correspondence)
     if row is None:
         raise PermissionDenied("You are not a participant of this correspondence.")
@@ -661,6 +661,9 @@ def set_flags(user, correspondence, *, archived=None, important=None, no_reply=N
     if important is not None:
         row.is_important = bool(important)
         fields.append("is_important")
+    if follow_up is not None:
+        row.follow_up_at = timezone.now() if follow_up else None
+        fields.append("follow_up_at")
     if fields:
         row.save(update_fields=fields)
     return row
@@ -692,7 +695,7 @@ def discard_draft(user, correspondence_id) -> None:
 
 # --- folders ------------------------------------------------------------------
 
-FOLDERS = ("inbox", "sent", "drafts", "archived", "important", "pending_replies")
+FOLDERS = ("inbox", "sent", "drafts", "archived", "important", "pending_replies", "review")
 
 
 def folder_queryset(user, folder: str):
@@ -711,6 +714,8 @@ def folder_queryset(user, folder: str):
         rows = rows.filter(archived_at__isnull=False, correspondence__status__in=sent_states)
     elif folder == "important":
         rows = rows.filter(is_important=True, correspondence__status__in=sent_states)
+    elif folder == "review":
+        rows = rows.filter(follow_up_at__isnull=False, correspondence__status__in=sent_states)
     elif folder == "pending_replies":
         rows = awaiting_reply(rows, user)
     else:

@@ -675,6 +675,33 @@ async function main() {
     const restored = await noReply.filter({ hasText: 'لا تحتاج رد' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
     check('«لا تحتاج رد»: تُعلَّم ثم تُرجَع', dismissed && restored);
 
+    // «للمراجعة» (2026-12-20): تظليل شخصي لإعادة القراءة — «مقروء» لا يتغير
+    // والرسالة تدخل مجلد «للمراجعة»، وتُزال بالزر نفسه.
+    const fuToggle = mohamed.page.locator('[data-testid="follow-up-toggle"]');
+    await fuToggle.click({ timeout: 10000 }).catch(() => undefined);
+    const fuOn = await fuToggle.filter({ hasText: 'للمراجعة ✓' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+    const rowHighlighted = await mohamed.page.locator(`button[data-follow-up="1"]:has-text("${subject}")`).count().catch(() => 0);
+    const fuDb = await runPython(
+      'from apps.correspondence.models import CorrespondenceParticipant as P; ' +
+      'r = P.objects.filter(follow_up_at__isnull=False).first(); ' +
+      'assert r is not None and r.read_at is not None; print("ok")',
+    ).then(() => true).catch(() => false);
+    await mohamed.page.goto(`${UI}/mail/review`);
+    await mohamed.page.locator(`button:has-text("${subject}")`).first().waitFor({ timeout: 15000 }).catch(() => undefined);
+    const inReview = await mohamed.page.locator(`button:has-text("${subject}")`).count().catch(() => 0);
+    await mohamed.page.locator(`button:has-text("${subject}")`).first().click({ timeout: 10000 }).catch(() => undefined);
+    await mohamed.page.locator('[data-testid="follow-up-toggle"]').click({ timeout: 10000 }).catch(() => undefined);
+    await mohamed.page.goto(`${UI}/mail/review`);
+    await mohamed.page.waitForTimeout(1500);
+    const outOfReview = (await mohamed.page.locator(`button:has-text("${subject}")`).count()) === 0;
+    check('«للمراجعة»: تظليل يدخل مجلده ويظهر بلون في القائمة، و«مقروء» لا يتغير، ويُزال بالزر نفسه',
+      fuOn && rowHighlighted > 0 && fuDb && inReview > 0 && outOfReview,
+      `on=${fuOn} row=${rowHighlighted} db=${fuDb} in=${inReview} out=${outOfReview}`);
+    // نرجع للرسالة المفتوحة كما كان قبل الفحص (قسم «الرد» بعده يفترضها)
+    await mohamed.page.goto(`${UI}/mail/inbox`);
+    await mohamed.page.locator(`button:has-text("${subject}")`).first().click({ timeout: 10000 }).catch(() => undefined);
+    await mohamed.page.locator(`text=${body.slice(0, 20)}`).first().waitFor({ timeout: 20000 }).catch(() => undefined);
+
     section('4) الرد عبر الواجهة (داخل المحادثة نفسها)');
     await mohamed.page.getByRole('button', { name: 'رد', exact: true }).first().click();
     const replyPeople = mohamed.page.locator('[data-testid="reply-recipients"] button[aria-label="إزالة"]');
@@ -2011,6 +2038,28 @@ async function main() {
     check('مهلة التدقيق: 24 ساعة من «أنواع الطلبات»، تظهر للمدقق، وبعد انتهائها يُغلق الطلب «تدقيق تلقائي» بلا لوحة تدقيق',
       dueShown && autoBadge && noPanel && autoEvent && autoDb,
       `due=${dueShown} badge=${autoBadge} noPanel=${noPanel} event=${autoEvent} db=${autoDb}`);
+    // «إعادة فتح التدقيق»: المسؤول يعيد «تدقيق تلقائي» إلى «لم يدقق» بمهلة جديدة ← المدقق يدقّقه فعلًا.
+    await admin.page.goto(followUrl);
+    const reopenBox = await admin.page.getByTestId('audit-reopen-box').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await admin.page.getByTestId('audit-reopen').click({ timeout: 10000 }).catch(() => undefined);
+    await admin.page.getByTestId('audit-reopen-confirm').click({ timeout: 10000 }).catch(() => undefined);
+    const reopenedBadge = await admin.page.locator('[data-testid="audit-badge"]:has-text("لم يدقق")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await manager.page.goto(followUrl);
+    const auditPanelBack = await manager.page.getByTestId('audit-panel').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    await manager.page.getByTestId('audit-submit').click({ timeout: 10000 }).catch(() => undefined);
+    const rePassedBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("مدقَّق")').first()
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const reopenDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.audit.models import AuditLog as L; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.audit_state == "passed" and not r.audit_auto; ` +
+        'assert "audit_reopened" in list(r.events.values_list("kind", flat=True)); ' +
+        'assert L.objects.filter(action="approval_audit_reopened").count() == 1',
+    ).then(() => true).catch(() => false);
+    if (!(reopenBox && reopenedBadge && rePassedBadge)) console.log(`    لقطة: ${await shot(admin, 'audit-reopen')}`);
+    check('إعادة فتح التدقيق: «تدقيق تلقائي» يعود «لم يدقق» بمهلة جديدة كاملة، والمدقق يدقّقه فعلًا، ويُسجَّل في السجل والتدقيق',
+      reopenBox && reopenedBadge && auditPanelBack && rePassedBadge && reopenDb,
+      `box=${reopenBox} badge=${reopenedBadge} panel=${auditPanelBack} passed=${rePassedBadge} db=${reopenDb}`);
 
     {
       // مدير النظام (أكثر من طلب في «وصلتني»): البحث والنوع يضيّقان ثم يرجعان.

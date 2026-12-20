@@ -177,6 +177,7 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "audit_auto": req.audit_auto,
         "can_audit": services.can_audit(viewer, req),
         "can_resend_audit": services.can_resend_audit(viewer, req),
+        "can_reopen_audit": services.can_reopen_audit(viewer, req),
     }
 
 
@@ -521,6 +522,19 @@ class ResendAuditView(APIView):
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
         )
+        return Response(request_dict(req, request.user))
+
+
+class AuditReopenView(APIView):
+    """POST: a central manager turns «تدقيق تلقائي» back into «لم يدقق» —
+    the auditor gets a fresh deadline and a real chance to review."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        req = services.reopen_audit(request.user, req)
         return Response(request_dict(req, request.user))
 
 

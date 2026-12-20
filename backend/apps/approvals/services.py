@@ -31,6 +31,7 @@ from rest_framework.status import HTTP_409_CONFLICT
 from apps.accounts.models import User
 from apps.audit.services import log
 from apps.authorization.models import UserRoleAssignment
+from apps.authorization.services import has_permission
 from apps.correspondence.models import CorrespondenceParticipant
 from apps.correspondence.services import add_cc_reader, can_read, correspondence_content
 from apps.notifications.services import notify
@@ -1454,6 +1455,36 @@ def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filena
             notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_audit_resent", target_type="approval_request", target_id=req.id,
         metadata={"note": bool(note), "file": stored is not None})
+    return req
+
+
+def can_reopen_audit(user, req) -> bool:
+    """«إعادة فتح التدقيق» بعد «تدقيق تلقائي» (المهلة انتهت وأُغلق بنفسه): للمركزي
+    فقط (المدير التنفيذي/مدير النظام — approvals.define على الوحدة المركزية)."""
+    return (
+        req.status == "completed" and req.audit_auto and req.auditor_id is not None
+        and has_permission(user, "approvals.define", unit=None)
+    )
+
+
+def reopen_audit(user, req) -> ApprovalRequest:
+    """The auto-closed audit goes back to «لم يدقق» — the auditor gets a real new
+    chance with a fresh full deadline (user decision 2026-12-20)."""
+    if not can_reopen_audit(user, req):
+        raise PermissionDenied("إعادة فتح التدقيق للمدير التنفيذي أو مدير النظام، وللطلب المُغلق «تدقيق تلقائي» فقط.")
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_reopen_audit(user, req):
+            raise Conflict("الطلب ليس مغلقًا «تدقيق تلقائي».")
+        req.audit_state = "pending"
+        req.audit_auto = False
+        req.audited_at = None
+        _start_audit_clock(req)  # مهلة جديدة كاملة من الآن (إن كان للنوع مهلة)
+        req.save(update_fields=["audit_state", "audit_auto", "audited_at", "audit_due_at", "audit_reminded_at"])
+        _record(req, "audit_reopened", user, req.current_step_order or 1)
+        notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
+    log(actor=user, action="approval_audit_reopened", target_type="approval_request", target_id=req.id,
+        metadata={"hours": req.workflow.audit_hours if req.workflow_id else None})
     return req
 
 

@@ -223,6 +223,10 @@ class CorrespondenceParticipant(models.Model):
     # «لا تحتاج رد»: the recipient's own choice; leaves pending replies and
     # stops due-date reminders, the message stays in the inbox.
     reply_dismissed_at = models.DateTimeField(null=True, blank=True)
+    # «للمراجعة» (user decision 2026-12-20): a personal re-read highlight — the
+    # row stands out in the list and lands in the Review folder, while read_at
+    # and every unread/reply counter stay exactly as they were.
+    follow_up_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

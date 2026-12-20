@@ -238,3 +238,53 @@ def test_waiting_audits_start_their_clock_when_the_deadline_is_set(api_client, s
     api_client.patch(s["wf_url"], {"audit_hours": None}, format="json", **h["sr_admin"])
     assert expire_audits(now)["dropped"] == 1
     assert expire_audits(now + timedelta(days=3))["closed"] == 0
+
+
+def test_auto_closed_audit_can_be_reopened_for_a_real_chance(api_client, setup):
+    """«إعادة فتح التدقيق» (user decision 2026-12-20): «تدقيق تلقائي» يعود «لم يدقق»
+    بمهلة جديدة كاملة — للمركزيين فقط، ولا يُعاد فتحه بعد تدقيق حقيقي."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.approvals.services import expire_audits
+
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 24)
+    rid = _approved(api_client, s)
+    api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"])
+    ApprovalRequest.objects.filter(id=rid).update(audit_due_at=timezone.now() - timedelta(minutes=1))
+    assert expire_audits()["closed"] == 1
+    # بعد الإغلاق التلقائي: لا أحد يستطيع التدقيق (المدقق نفسه أيضًا)
+    assert api_client.post(f"{API}{rid}/audit/", {"result": "passed"}, format="json", **h["au_aud"]).status_code == 403
+    # المسؤول قارئ للطلب (في الإنتاج «المطّلعون على كل الطلبات» يضافون تلقائيًا)
+    from apps.accounts.models import User
+    from apps.correspondence.services import add_cc_reader
+    add_cc_reader(ApprovalRequest.objects.get(id=rid).correspondence, User.objects.get(username="sr_admin"),
+                  added_by_id=User.objects.get(username="sr_admin").id)
+
+    # غير المركزي ممنوع: المقدّم، المنفّذ، مدير الفرع
+    for who in ("sr_emp", "au_acc", "sr_bm"):
+        assert api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h[who]).status_code == 403
+    # المركزي (المسؤول) يعيد فتحه: «لم يدقق» بمهلة جديدة كاملة
+    start = timezone.now()
+    r = api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_admin"])
+    assert r.status_code == 200, r.content
+    got = r.json()
+    assert got["audit_state"] == "pending" and not got["audit_auto"] and got["audited_at"] is None
+    due = ApprovalRequest.objects.get(id=rid).audit_due_at
+    assert timedelta(hours=23, minutes=59) < due - start < timedelta(hours=24, minutes=1)
+    assert not got["can_reopen_audit"]  # لا يُعاد فتحه مرتين
+    # المدقق يجده في «للتدقيق» ويستطيع التدقيق فعلًا هذه المرة
+    assert rid in [x["id"] for x in api_client.get(f"{API}?box=auditor&stage=waiting", **h["au_aud"]).json()]
+    seen = api_client.get(f"{API}{rid}/", **h["au_aud"]).json()
+    assert seen["can_audit"] and seen["audit_due_at"]
+    done = api_client.post(f"{API}{rid}/audit/", {"result": "passed"}, format="json", **h["au_aud"])
+    assert done.status_code == 200 and done.json()["audit_state"] == "passed"
+    # السجل والتدقيق والإشعار
+    events = [e["kind"] for e in api_client.get(f"{API}{rid}/", **h["sr_admin"]).json()["events"]]
+    assert "audit_reopened" in events and events[-1] == "audit_passed"
+    assert AuditLog.objects.get(action="approval_audit_reopened").metadata["hours"] == 24
+    assert Notification.objects.filter(user=s["aud"], kind="approval_to_audit", ref_id=rid).count() == 2
+    # بعد تدقيق حقيقي لا إعادة فتح (الإغلاق التلقائي وحده ما يُعاد فتحه)
+    assert api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_admin"]).status_code == 403

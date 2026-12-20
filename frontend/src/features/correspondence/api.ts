@@ -6,7 +6,7 @@ import type { Mark } from '../../shared/lib/richtext';
  */
 import { ApiError, apiFetch, rawFetch } from '../../shared/api';
 
-export type Folder = 'inbox' | 'sent' | 'drafts' | 'archived' | 'important' | 'pending_replies';
+export type Folder = 'inbox' | 'sent' | 'drafts' | 'archived' | 'important' | 'pending_replies' | 'review';
 export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 export type Classification = 'normal' | 'confidential' | 'institutional_archive_eligible';
 
@@ -47,6 +47,8 @@ export interface CorrespondenceSummary {
   is_important: boolean;
   /** «لا تحتاج رد»: اختيار المستلم نفسه — تخرج من «بانتظار ردي» وتبقى في الوارد. */
   no_reply: boolean;
+  /** «للمراجعة»: تظليل شخصي لإعادة القراءة — لا يغيّر القراءة ولا العدّادات. */
+  follow_up: boolean;
   participants: Participant[];
   /** في القائمة فقط: حجم المحادثة كلها (ما أستطيع قراءته، ومنه ردودي) وآخر نشاط فيها. */
   thread_count?: number;
@@ -169,7 +171,7 @@ const BASE = '/correspondences';
 export const correspondenceApi = {
   list: (params: ListParams) => apiFetch<Page<CorrespondenceSummary>>(`${BASE}/?${qs(params)}`),
   counts: () =>
-    apiFetch<{ inbox_unread: number; pending_replies: number; drafts: number }>(`${BASE}/counts/`),
+    apiFetch<{ inbox_unread: number; pending_replies: number; drafts: number; review: number }>(`${BASE}/counts/`),
   get: (id: string) => apiFetch<CorrespondenceDetail>(`${BASE}/${id}/`),
   events: (id: string) => apiFetch<CorrespondenceEvent[]>(`${BASE}/${id}/events/`),
   compose: (body: ComposeBody) => apiFetch<CorrespondenceDetail>(`${BASE}/`, { method: 'POST', body }),
@@ -181,8 +183,8 @@ export const correspondenceApi = {
   reply: (id: string, body: ReplyBody) =>
     apiFetch<CorrespondenceDetail>(`${BASE}/${id}/reply/`, { method: 'POST', body }),
   markRead: (id: string) => apiFetch<null>(`${BASE}/${id}/read/`, { method: 'POST' }),
-  setFlags: (id: string, flags: { archived?: boolean; important?: boolean; no_reply?: boolean }) =>
-    apiFetch<{ archived: boolean; is_important: boolean; no_reply: boolean }>(`${BASE}/${id}/flags/`, {
+  setFlags: (id: string, flags: { archived?: boolean; important?: boolean; no_reply?: boolean; follow_up?: boolean }) =>
+    apiFetch<{ archived: boolean; is_important: boolean; no_reply: boolean; follow_up: boolean }>(`${BASE}/${id}/flags/`, {
       method: 'POST',
       body: flags,
     }),
@@ -226,4 +228,5 @@ export const FOLDER_LABELS: Record<Folder, string> = {
   archived: 'المؤرشفة',
   important: 'المهمة',
   pending_replies: 'بانتظار ردي',
+  review: 'للمراجعة',
 };
