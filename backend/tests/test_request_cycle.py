@@ -184,15 +184,38 @@ def test_execution_and_audit_filters(api_client, setup):
         f"{CYCLE_URL}?type={s['wf']['id']}&status=approved&execution=waiting", **h["sr_exec"]).json()
     assert [r["id"] for r in combo["rows"]] == [waiting]
 
-    # التدقيق: نفّذ «بانتظار التنفيذ» ودقّقه «سليم»، ويبقى «تعذّر التنفيذ» بلا تدقيق
-    assert api_client.post(f"{API}{waiting}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
-    assert api_client.post(f"{API}{waiting}/audit/", {"result": "passed"}, format="json", **h["cy_aud"]).status_code == 200
+    # طلب لم يبلغ التدقيق: سارته «—» وليس «لم يدقق»، ولا يظهر في أي فلتر تدقيق —
+    # حتى وهو قيد الاعتماد أو معتمدًا بانتظار التنفيذ (السبب القديم للعلة).
     by_audit = lambda v: [r["id"] for r in api_client.get(
         f"{CYCLE_URL}?type={s['wf']['id']}&audit={v}", **h["sr_exec"]).json()["rows"]]
-    assert set(by_audit("passed")) == {waiting}
-    assert set(by_audit("none")) == {blocked, plain}
-    assert set(by_audit("pending")) == set()
+    all_rows = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    assert all(r["audit"]["reached"] is False and r["audit"]["state"] == "" for r in all_rows["rows"])
+    for v in ("pending", "flagged", "passed", "auto"):
+        assert by_audit(v) == [], v
+    assert api_client.get(f"{CYCLE_URL}?audit=none", **h["sr_exec"]).status_code == 400  # لم تعد قيمة مقبولة
     assert api_client.get(f"{CYCLE_URL}?audit=nope", **h["sr_exec"]).status_code == 400
+
+    # التنفيذ يدخل الطلب مرحلة التدقيق فتظهر حالته «لم يدقق» تلقائيًا
+    assert api_client.post(f"{API}{waiting}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+    got = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}&audit=pending", **h["sr_exec"]).json()
+    assert [r["id"] for r in got["rows"]] == [waiting]
+    row = got["rows"][0]
+    assert row["audit"]["reached"] is True and row["audit"]["state"] == "pending"
+    assert got["summary"]["audit"] == {"pending": 1, "flagged": 0, "passed": 0, "auto": 0}
+
+    # «ملاحظة تدقيق» تخرجه من «لم يدقق» (عاد للمنفّذ)، ثم يعود إليها بإعادة الإرسال
+    assert api_client.post(f"{API}{waiting}/audit/", {"result": "flagged", "note": "ناقص"},
+                           format="json", **h["cy_aud"]).status_code == 200
+    assert by_audit("flagged") == [waiting] and by_audit("pending") == []
+    assert api_client.post(f"{API}{waiting}/audit-resend/", {"note": "أرفقته"},
+                           format="json", **h["cy_acc"]).status_code == 200
+    assert by_audit("pending") == [waiting] and by_audit("flagged") == []
+
+    # «سليم» ينقله إلى «تم التدقيق» ويخلّ «لم يدقق» فارغًا
+    assert api_client.post(f"{API}{waiting}/audit/", {"result": "passed"},
+                           format="json", **h["cy_aud"]).status_code == 200
+    assert by_audit("passed") == [waiting] and by_audit("pending") == []
+    assert by_audit("auto") == []
 
 
 def test_default_type_picks_the_expense_workflow_by_name(api_client, setup):

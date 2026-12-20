@@ -1949,7 +1949,7 @@ async function main() {
     );
     await mohamed2.page.goto(followUrl);
     await mohamed2.page.getByTestId('execute-submit').click({ timeout: 15000 }).catch(() => undefined);
-    const toAuditBadge = await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("بانتظار التدقيق")').first()
+    const toAuditBadge = await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("لم يدقق")').first()
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     // خالد يجده في «للتدقيق» ويبدي ملاحظة، فيعود لمحمد.
     await manager.page.goto(`${UI}/approvals`);
@@ -1970,7 +1970,7 @@ async function main() {
     await mohamed2.page.fill('#resend-audit-note', 'أرفقت نسخة أوضح').catch(() => undefined);
     await mohamed2.page.setInputFiles('#resend-audit-file', reqPdf).catch(() => undefined);
     await mohamed2.page.getByTestId('resend-audit-submit').click({ timeout: 10000 }).catch(() => undefined);
-    await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("بانتظار التدقيق")').first().waitFor({ timeout: 15000 }).catch(() => undefined);
+    await mohamed2.page.locator('[data-testid="audit-badge"]:has-text("لم يدقق")').first().waitFor({ timeout: 15000 }).catch(() => undefined);
     await manager.page.goto(followUrl);
     await manager.page.getByTestId('audit-submit').click({ timeout: 15000 }).catch(() => undefined);
     const passedBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("مدقَّق")').first()
@@ -2488,21 +2488,36 @@ async function main() {
       const timelineShown = await admin.page.locator('text=سجل الأحداث').first().waitFor({ timeout: 10000 })
         .then(() => true).catch(() => false);
 
-      // البطاقات قابلة للضغط: «بلا تدقيق» يفلتر الجدول على طول، و«مسح» يرجع الكل.
+      // البطاقات قابلة للضغط: «لم يدقق» تفلتر الجدول على طول — ولا تظهر فيها معاملات لم تبلغ
+      // التدقيق (قيد الاعتماد/بانتظار التنفيذ). نعيد طلبًا منفَّذًا إلى «بانتظار التدقيق» كي توجد حالة حقيقية.
+      const flipped = await runPython(
+        'from datetime import timedelta; from django.utils import timezone; ' +
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); assert r is not None; ' +
+        'r.audit_state = "pending"; r.audit_auto = False; r.audited_at = None; ' +
+        'r.audit_due_at = timezone.now() + timedelta(hours=24); ' +
+        'r.save(update_fields=["audit_state", "audit_auto", "audited_at", "audit_due_at"]); print("ok")',
+      ).then(() => true).catch(() => false);
+      await admin.page.reload();
+      await admin.page.selectOption('#c-type', { label: 'طلب صرف' }).catch(() => undefined);
+      await admin.page.getByRole('button', { name: 'عرض', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.locator('td:has-text("أحمد العتيبي")').first().waitFor({ timeout: 20000 }).catch(() => undefined);
       const digits = (t) => parseInt(t.replace(/[^\d]/g, ''), 10);
       const totalBefore = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null);
-      const noneBefore = await admin.page.getByTestId('cycle-tile-audit-none').innerText().then(digits).catch(() => null);
-      await admin.page.getByTestId('cycle-tile-audit-none').click();
+      const pendingBefore = await admin.page.getByTestId('cycle-tile-audit-pending').innerText().then(digits).catch(() => null);
+      await admin.page.getByTestId('cycle-tile-audit-pending').click();
       const chipShown = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
-      const noneRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
-        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('بلا تدقيق')))
+      const pendingRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
+        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('لم يدقق')))
         .catch(() => false);
-      const totalMatches = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === noneBefore;
+      const noPreAuditRows = await admin.page.locator('table').last().innerText()
+        .then((t) => !t.includes('صيانة')).catch(() => false); // قيد الاعتماد لا يظهر في فلتر التدقيق
+      const totalMatches = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === pendingBefore;
       await admin.page.getByTestId('cycle-quickfilter').locator('button:has-text("مسح")').click({ timeout: 10000 }).catch(() => undefined);
       const cleared = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 10000 }).then(() => false).catch(() => true);
       const totalBack = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === totalBefore;
-      const tilesClickable = chipShown && noneRowsOnly && totalMatches && cleared && totalBack;
-      if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — chip=${chipShown} rowsNone=${noneRowsOnly} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
+      const tilesClickable = flipped && chipShown && pendingRowsOnly && noPreAuditRows && totalMatches && cleared && totalBack;
+      if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — flip=${flipped} chip=${chipShown} rowsPending=${pendingRowsOnly} noPreAudit=${noPreAuditRows} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
 
       // Excel: ملف xlsx يُنزَّل.
       const [cycleDl] = await Promise.all([
@@ -2531,8 +2546,8 @@ async function main() {
       check('تقرير دورة الطلبات: الجدول يسمي معتمد كل خطوة ومنفّذ الطلب ومدققه بأوقاتهم',
         tableShown && stepsOk && execOk && auditOk && tilesOk,
         `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
-      check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «بلا تدقيق» تفلتر الجدول و«مسح» يرجع الكل',
-        tilesClickable, `chip + rows + match + clear + back`);
+      check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «لم يدقق» تفلتر الجدول (ولا تدخله معاملات لم تبلغ التدقيق) و«مسح» يرجع الكل',
+        tilesClickable, `chip + rows + noPreAudit + match + clear + back`);
       check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel يعمل، والعرض والتصدير يُدقَّقان',
         timelineShown && cycleXlsx && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} audit=${cycleAuditDb}`);
     }

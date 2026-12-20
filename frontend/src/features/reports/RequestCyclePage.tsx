@@ -73,7 +73,7 @@ interface CycleRow {
   delivered: boolean;
   steps: StepRow[];
   execution: { executor: UserRef | null; state: 'none' | 'waiting' | 'blocked' | 'executed'; at: string | null; has_receipt: boolean };
-  audit: { auditor: UserRef | null; state: '' | 'pending' | 'flagged' | 'passed'; at: string | null; auto: boolean; due_at: string | null };
+  audit: { auditor: UserRef | null; state: '' | 'pending' | 'flagged' | 'passed'; reached: boolean; at: string | null; auto: boolean; due_at: string | null };
   timeline: TimelineEvent[];
 }
 
@@ -87,7 +87,7 @@ interface CycleReport {
     total: number;
     by_status: Record<string, number>;
     execution: Record<'executed' | 'waiting' | 'blocked' | 'none', number>;
-    audit: Record<'none' | 'pending' | 'flagged' | 'passed' | 'auto', number>;
+    audit: Record<'pending' | 'flagged' | 'passed' | 'auto', number>;
     presigned: number;
   };
   generated_at: string;
@@ -101,8 +101,8 @@ const EXECUTION_LABELS: Record<CycleRow['execution']['state'], string> = {
   executed: 'تم التنفيذ',
 };
 const AUDIT_LABELS: Record<string, string> = {
-  '': 'بلا تدقيق',
-  pending: 'بانتظار التدقيق',
+  '': '—', // لم تصل إلى مرحلة التدقيق بعد
+  pending: 'لم يدقق', // وصلت للتدقيق ولم تُدقَّق — تظهر تلقائيًا عند دخول المرحلة
   flagged: 'ملاحظة تدقيق — عند المنفّذ',
   passed: 'تم التدقيق — سليم',
 };
@@ -157,6 +157,10 @@ function executionText(row: CycleRow): string {
 
 function auditText(row: CycleRow): string {
   const au = row.audit;
+  if (!au.reached) {
+    // لم تبلغ مرحلة التدقيق: «—» أثناء الاعتماد/التنفيذ، أو «بلا تدقيق» لمنفَّذ بلا مدقق
+    return row.status === 'completed' ? 'بلا تدقيق' : '—';
+  }
   const label = au.auto ? 'تدقيق تلقائي — انتهت مهلة المدقق' : AUDIT_LABELS[au.state] ?? au.state;
   const when = au.state && au.at ? ` — ${formatDate(au.at)}` : '';
   return au.auditor ? `${label} (${au.auditor.full_name})${when}` : label;
@@ -311,8 +315,7 @@ export function RequestCyclePage() {
     waiting: 'بانتظار التنفيذ',
     executed: 'تم التنفيذ',
     blocked: 'تعذّر التنفيذ',
-    none: 'بلا تدقيق',
-    pending: 'بانتظار التدقيق',
+    pending: 'لم يدقق',
     flagged: 'ملاحظة تدقيق',
     passed: 'تم التدقيق — سليم',
     auto: 'تدقيق تلقائي',
@@ -432,7 +435,7 @@ export function RequestCyclePage() {
                 { testid: 'cycle-tile-waiting', label: 'بانتظار التنفيذ', value: s.execution.waiting, active: applied.execution === 'waiting', next: { status: '', execution: 'waiting', audit: '' }, tone: 'text-violet-700' },
                 { testid: 'cycle-tile-executed', label: 'تم التنفيذ', value: s.execution.executed, active: applied.execution === 'executed', next: { status: '', execution: 'executed', audit: '' }, tone: 'text-teal-700' },
                 { testid: 'cycle-tile-audit-passed', label: 'تم التدقيق — سليم', value: s.audit.passed, active: applied.audit === 'passed', next: { status: '', execution: '', audit: 'passed' }, tone: 'text-emerald-700' },
-                { testid: 'cycle-tile-audit-none', label: 'بلا تدقيق', value: s.audit.none, active: applied.audit === 'none', next: { status: '', execution: '', audit: 'none' }, tone: 'text-gray-600' },
+                { testid: 'cycle-tile-audit-pending', label: 'لم يدقق', value: s.audit.pending, active: applied.audit === 'pending', next: { status: '', execution: '', audit: 'pending' }, tone: 'text-gray-600' },
               ] as const
             ).map((tile) => (
               <button

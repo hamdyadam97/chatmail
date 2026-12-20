@@ -39,8 +39,8 @@ EXECUTION_LABELS = {
     "executed": "تم التنفيذ",
 }
 AUDIT_LABELS = {
-    "": "بلا تدقيق",
-    "pending": "بانتظار التدقيق",
+    "": "—",  # لم تصل إلى مرحلة التدقيق أصلًا
+    "pending": "لم يدقق",  # وصلت للتدقيق ولم تُدقَّق بعد — تظهر تلقائيًا عند دخول المرحلة
     "flagged": "ملاحظة تدقيق — عند المنفّذ",
     "passed": "تم التدقيق — سليم",
 }
@@ -152,11 +152,17 @@ def _execution_state(req) -> dict:
 
 
 def _audit_state(req) -> dict:
+    # «وصلت لمرحلة التدقيق» = نُفِّذت ويُدقِّقها مدقق (عند التنفيذ يصبح audit_state
+    # «pending»). قبلها ليست «لم يدقق» — المرحلة الحالية اعتماد/تنفيذ، والتدقيق
+    # لم يبدأ (user decision 2026-12-20: لا تُعدّ معاملة «لم يدقق» قبل بلوغها
+    # مرحلة التدقيق فعليًا).
+    reached = req.status == "completed" and req.auditor_id is not None
     return {
         "auditor": _user_ref(req.auditor) if req.auditor_id else None,
-        "state": req.audit_state,
+        "state": req.audit_state if reached else "",
+        "reached": reached,
         "at": req.audited_at.isoformat() if req.audited_at else None,
-        "auto": req.audit_auto,
+        "auto": req.audit_auto if reached else False,
         "due_at": req.audit_due_at.isoformat() if req.audit_due_at else None,
     }
 
@@ -199,15 +205,15 @@ def _row(req, content) -> dict:
 def _summary(rows) -> dict:
     by_status = {k: 0 for k, _ in ApprovalRequest.STATUSES}
     execution = {"executed": 0, "waiting": 0, "blocked": 0, "none": 0}
-    audit = {"none": 0, "pending": 0, "flagged": 0, "passed": 0, "auto": 0}
+    audit = {"pending": 0, "flagged": 0, "passed": 0, "auto": 0}
     presigned = 0
     for row in rows:
         by_status[row["status"]] = by_status.get(row["status"], 0) + 1
         execution[row["execution"]["state"]] += 1
-        state = row["audit"]["state"] or "none"
-        audit[state] = audit.get(state, 0) + 1
-        if row["audit"]["auto"]:
-            audit["auto"] += 1
+        if row["audit"]["reached"] and row["audit"]["state"]:
+            audit[row["audit"]["state"]] = audit.get(row["audit"]["state"], 0) + 1
+            if row["audit"]["auto"]:
+                audit["auto"] += 1
         if row["presigned"]:
             presigned += 1
     return {"total": len(rows), "by_status": by_status, "execution": execution, "audit": audit, "presigned": presigned}
@@ -225,7 +231,7 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         raise ValidationError({"status": "حالة غير معروفة."})
     if execution and execution not in frozenset(EXECUTION_LABELS):
         raise ValidationError({"execution": "مرحلة تنفيذ غير معروفة."})
-    if audit and audit not in {"none", "pending", "flagged", "passed", "auto"}:
+    if audit and audit not in {"pending", "flagged", "passed", "auto"}:
         raise ValidationError({"audit": "حالة تدقيق غير معروفة."})
 
     qs = (
@@ -255,13 +261,15 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         qs = qs.filter(status="approved", execution_blocked_at__isnull=False)
     elif execution == "none":
         qs = qs.exclude(status__in=["approved", "completed"])
-    # حالة التدقيق («none» = بلا مدقق ولم يُدقَّق، و«auto» = أُغلق تلقائيًا بانتهاء المهلة)
-    if audit == "auto":
-        qs = qs.filter(audit_auto=True)
-    elif audit == "none":
-        qs = qs.filter(audit_state="")
-    elif audit:
-        qs = qs.filter(audit_state=audit)
+    # حالة التدقيق — تخص المعاملات التي وصلت للتدقيق فعلًا (نُفِّذت ولها مدقق):
+    # «pending» = لم يدقق (المرحلة الحالية تدقيق ولم يُنفَّذ)، «flagged» = ملاحظة
+    # عند المنفّذ، «passed» = سليم، «auto» = أُغلق تلقائيًا بانتهاء المهلة.
+    if audit:
+        qs = qs.filter(status="completed", auditor__isnull=False)
+        if audit == "auto":
+            qs = qs.filter(audit_auto=True)
+        else:
+            qs = qs.filter(audit_state=audit)
 
     needle = normalize(" ".join((q or "").split()))
     truncated = False
@@ -359,6 +367,8 @@ def _execution_cell(row) -> str:
 
 def _audit_cell(row) -> str:
     au = row["audit"]
+    if not au["reached"]:
+        return "بلا تدقيق" if row["status"] == "completed" else "—"
     name = au["auditor"]["full_name"] if au["auditor"] else ""
     label = "تدقيق تلقائي — انتهت مهلة المدقق" if au["auto"] else AUDIT_LABELS.get(au["state"], au["state"])
     if au["state"] and au["at"]:
@@ -398,7 +408,7 @@ def cycle_workbook(report: dict) -> bytes:
         ("تم التدقيق — سليم", s["audit"]["passed"]),
         ("تدقيق تلقائي", s["audit"]["auto"]),
         ("ملاحظات تدقيق مفتوحة", s["audit"]["flagged"]),
-        ("بلا تدقيق", s["audit"]["none"]),
+        ("لم يدقق (وصلت للتدقيق ولم تُدقَّق)", s["audit"]["pending"]),
         ("موقّع مسبقًا", s["presigned"]),
     ]:
         _put(ws, r, 1, label)

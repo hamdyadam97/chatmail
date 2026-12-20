@@ -975,7 +975,7 @@ function AuditorList() {
   });
   const { data: summary } = useQuery({ queryKey: ['approvals', 'audit-summary'], queryFn: approvalsApi.auditSummary });
   const stages: Array<[AuditStage, string]> = [
-    ['waiting', 'بانتظار التدقيق'],
+    ['waiting', 'لم يدقق'],
     ['flagged', 'عليها ملاحظة'],
     ['passed', 'مدقَّقة'],
   ];

@@ -35,10 +35,10 @@ export function StatusBadge({
   status: RequestStatus;
   request?: Pick<ApprovalRequest, 'executor' | 'execution_blocked_at' | 'audit_state' | 'audit_auto'>;
 }) {
-  // بعد التنفيذ، لنوع له مدقق: «بانتظار التدقيق» / «ملاحظة تدقيق» / «مدقَّق».
+  // بعد التنفيذ، لنوع له مدقق: «لم يدقق» (وصلت مرحلة التدقيق ولم تُدقَّق بعد) / «ملاحظة تدقيق» / «مدقَّق».
   if (status === 'completed' && request?.audit_state) {
     const label = {
-      pending: 'منفَّذ — بانتظار التدقيق',
+      pending: 'منفَّذ — لم يدقق',
       flagged: 'ملاحظة تدقيق — عند المنفّذ',
       passed: request.audit_auto ? 'تدقيق تلقائي' : 'مدقَّق ✓',
     }[request.audit_state];
