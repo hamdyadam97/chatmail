@@ -208,7 +208,19 @@ function Row({ row, open, onToggle }: { row: CycleRow; open: boolean; onToggle: 
         </td>
         <td className="max-w-72 py-2 text-gray-700">{stepsText(row)}</td>
         <td className="py-2 text-gray-700">{executionText(row)}</td>
-        <td className="py-2 text-gray-700">{auditText(row)}</td>
+        <td className="py-2">
+          {row.audit.auto ? (
+            <span
+              className="inline-block rounded-md bg-gray-200/80 px-2 py-1 text-xs font-medium text-gray-700"
+              data-testid="cycle-auto-badge"
+              title="أغلقه النظام تلقائيًا بانتهاء مهلة المدقق — دون تدقيق بشري"
+            >
+              {auditText(row)}
+            </span>
+          ) : (
+            <span className="text-gray-700">{auditText(row)}</span>
+          )}
+        </td>
       </tr>
       {open && (
         <tr className="border-t border-gray-100 bg-gray-50/60">
@@ -443,7 +455,7 @@ export function RequestCyclePage() {
 
       {report && s && (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
             {(
               [
                 { testid: 'cycle-tile-total', label: 'إجمالي الطلبات', value: s.total, active: !applied.status && !applied.execution && !applied.audit, next: { status: '', execution: '', audit: '' }, tone: 'text-gray-900' },
@@ -452,6 +464,7 @@ export function RequestCyclePage() {
                 { testid: 'cycle-tile-executed', label: 'تم التنفيذ', value: s.execution.executed, active: applied.execution === 'executed', next: { status: '', execution: 'executed', audit: '' }, tone: 'text-teal-700' },
                 { testid: 'cycle-tile-audit-passed', label: 'تم التدقيق — سليم', value: s.audit.passed, active: applied.audit === 'passed', next: { status: '', execution: '', audit: 'passed' }, tone: 'text-emerald-700' },
                 { testid: 'cycle-tile-audit-pending', label: 'لم يدقق', value: s.audit.pending, active: applied.audit === 'pending', next: { status: '', execution: '', audit: 'pending' }, tone: 'text-gray-600' },
+                { testid: 'cycle-tile-audit-auto', label: 'تدقيق تلقائي', value: s.audit.auto, active: applied.audit === 'auto', next: { status: '', execution: '', audit: 'auto' }, tone: 'text-gray-500' },
               ] as const
             ).map((tile) => (
               <button

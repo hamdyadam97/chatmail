@@ -2519,6 +2519,39 @@ async function main() {
       const tilesClickable = flipped && chipShown && pendingRowsOnly && noPreAuditRows && totalMatches && cleared && totalBack;
       if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — flip=${flipped} chip=${chipShown} rowsPending=${pendingRowsOnly} noPreAudit=${noPreAuditRows} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
 
+      // «التدقيق التلقائي» حالة مستقلة: قلب الطلب نفسه إلى مغلق-تلقائيًا فيُعدّ
+      // تحت بطاقة «تلقائي» وحدها. بعد الضغط عليها تصير البطاقات من التقرير
+      // المُفلتر: «تم التدقيق — سليم» = 0 (الفصل ذاته)، والإجمالي = عدد التلقائي.
+      const toAuto = await runPython(
+        'from django.utils import timezone; ' +
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); assert r is not None; ' +
+        'r.audit_state = "passed"; r.audit_auto = True; r.audited_at = timezone.now(); ' +
+        'r.save(update_fields=["audit_state", "audit_auto", "audited_at"]); print("ok")',
+      ).then(() => true).catch(() => false);
+      await admin.page.reload();
+      await admin.page.selectOption('#c-type', { label: 'طلب صرف' }).catch(() => undefined);
+      await admin.page.getByRole('button', { name: 'عرض', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.locator('td:has-text("أحمد العتيبي")').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+      const autoTileCount = await admin.page.getByTestId('cycle-tile-audit-auto').innerText().then(digits).catch(() => null);
+      await admin.page.getByTestId('cycle-tile-audit-auto').click();
+      await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const autoRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
+        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('تدقيق تلقائي')))
+        .catch(() => false);
+      const autoBadges = await admin.page.getByTestId('cycle-auto-badge').count().catch(() => 0);
+      const autoRowCount = await admin.page.locator('[data-testid^="cycle-row-"]').count().catch(() => 0);
+      const passedZero = await admin.page.getByTestId('cycle-tile-audit-passed').innerText().then(digits).catch(() => null) === 0;
+      const totalIsAuto = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === autoTileCount;
+      // رجوع الطلب إلى «مدقَّق يدويًا» كما كان
+      const restored = await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+        'r = R.objects.filter(status="completed", auditor__isnull=False).first(); ' +
+        'r.audit_auto = False; r.save(update_fields=["audit_auto"]); print("ok")',
+      ).then(() => true).catch(() => false);
+      const autoSeparate = toAuto && autoTileCount >= 1 && autoRowsOnly && autoBadges === autoRowCount && autoRowCount >= 1 && passedZero && totalIsAuto && restored;
+      if (!autoSeparate) console.log(`    لقطة: ${await shot(admin, 'cycle-auto')} — flip=${toAuto} tile=${autoTileCount} rowsOnly=${autoRowsOnly} badges=${autoBadges}/${autoRowCount} passedZero=${passedZero} totalIsAuto=${totalIsAuto} restored=${restored}`);
+
       // Excel: ملف xlsx يُنزَّل.
       const [cycleDl] = await Promise.all([
         admin.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
@@ -2563,6 +2596,8 @@ async function main() {
         `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
       check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «لم يدقق» تفلتر الجدول (ولا تدخله معاملات لم تبلغ التدقيق) و«مسح» يرجع الكل',
         tilesClickable, `chip + rows + noPreAudit + match + clear + back`);
+      check('تقرير دورة الطلبات: «التدقيق التلقائي» حالة مستقلة — بطاقته تفلتر سطوره ببشارته، ولا يُحتسب ضمن «تم التدقيق — سليم»',
+        autoSeparate, `flip + tile + rowsOnly + badges + passedZero + totalIsAuto + restored`);
       check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel وPDF يعملان، والعرض والتصديران يُدقَّقان',
         timelineShown && cycleXlsx && cyclePdf && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} pdf=${cyclePdf} audit=${cycleAuditDb}`);
     }

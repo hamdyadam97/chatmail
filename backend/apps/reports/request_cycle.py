@@ -214,10 +214,13 @@ def _summary(rows) -> dict:
     for row in rows:
         by_status[row["status"]] = by_status.get(row["status"], 0) + 1
         execution[row["execution"]["state"]] += 1
-        if row["audit"]["reached"] and row["audit"]["state"]:
-            audit[row["audit"]["state"]] = audit.get(row["audit"]["state"], 0) + 1
+        # «التدقيق التلقائي» حالة مستقلة: ما أغلقه النظام بلا تدقيق بشري لا
+        # يُحتسب ضمن «تم التدقيق» أبدًا — يُعدّ مرة واحدة تحت auto وحدها.
+        if row["audit"]["reached"]:
             if row["audit"]["auto"]:
                 audit["auto"] += 1
+            elif row["audit"]["state"]:
+                audit[row["audit"]["state"]] = audit.get(row["audit"]["state"], 0) + 1
         if row["presigned"]:
             presigned += 1
     return {"total": len(rows), "by_status": by_status, "execution": execution, "audit": audit, "presigned": presigned}
@@ -270,11 +273,14 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         qs = qs.exclude(status__in=["approved", "completed"])
     # حالة التدقيق — تخص المعاملات التي وصلت للتدقيق فعلًا (نُفِّذت ولها مدقق):
     # «pending» = لم يدقق (المرحلة الحالية تدقيق ولم يُنفَّذ)، «flagged» = ملاحظة
-    # عند المنفّذ، «passed» = سليم، «auto» = أُغلق تلقائيًا بانتهاء المهلة.
+    # عند المنفّذ، «passed» = سليم بتدقيق بشري (الإغلاق التلقائي لا يُعدّ تدقيقًا
+    # فعليًا ولا يدخل هنا أبدًا)، «auto» = أُغلق تلقائيًا بانتهاء المهلة.
     if audit:
         qs = qs.filter(status="completed", auditor__isnull=False)
         if audit == "auto":
             qs = qs.filter(audit_auto=True)
+        elif audit == "passed":
+            qs = qs.filter(audit_state="passed", audit_auto=False)
         else:
             qs = qs.filter(audit_state=audit)
 

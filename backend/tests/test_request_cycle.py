@@ -280,6 +280,9 @@ def test_default_type_picks_the_expense_workflow_by_name(api_client, setup):
 
 
 def test_presigned_and_auto_audit_rows(api_client, setup):
+    """«التدقيق التلقائي» حالة مستقلة: ما أغلقه النظام بلا تدقيق بشري لا
+    يدخل «تم التدقيق» لا في الإحصاء ولا في الفلتر، ويظهر بفلتر مستقل، وسجل
+    التدقيق يحمل actor=None ليثبت أن الإغلاق من النظام."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -289,6 +292,7 @@ def test_presigned_and_auto_audit_rows(api_client, setup):
     h, s = setup["h"], setup
     api_client.patch(s["wf_url"], {"allow_presigned": True, "audit_hours": 24},
                      format="json", **h["sr_admin"])
+    # طلب أُغلق تلقائيًا: موقّع مسبقًا ← نُفِّذ ← انتهت مهلة المدقق
     r = api_client.post(f"{API}file-request/", {
         "workflow_id": s["wf"]["id"], "title": "صرف عهد", "presigned_by": str(s["ex"].id),
         "file": SimpleUploadedFile("p.jpg", _scan(), content_type="image/jpeg"),
@@ -298,13 +302,51 @@ def test_presigned_and_auto_audit_rows(api_client, setup):
     assert api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
     ApprovalRequest.objects.filter(id=rid).update(audit_due_at=timezone.now() - timedelta(minutes=1))
     assert expire_audits()["closed"] == 1
+    # وطلب دقّقه المدقق فعلًا في النوع نفسه
+    hid = _file(api_client, s, title="صرف مدقق يدويًا").json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", hid)
+    _sign_and_approve(api_client, s, "sr_exec", hid)
+    assert api_client.post(f"{API}{hid}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+    assert api_client.post(f"{API}{hid}/audit/", {"result": "passed"},
+                           format="json", **h["cy_aud"]).status_code == 200
 
     rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
-    row = rep["rows"][0]
-    assert row["id"] == rid and row["presigned"]["by"]["username"] == "sr_exec"
-    assert row["execution"]["state"] == "executed" and row["execution"]["executor"]["username"] == "cy_acc"
-    assert row["audit"]["state"] == "passed" and row["audit"]["auto"] and row["audit"]["auditor"]["username"] == "cy_aud"
-    assert rep["summary"]["presigned"] == 1 and rep["summary"]["audit"]["auto"] == 1
+    by_id = {row["id"]: row for row in rep["rows"]}
+    auto_row, human_row = by_id[rid], by_id[hid]
+    assert auto_row["presigned"]["by"]["username"] == "sr_exec"
+    assert auto_row["execution"]["state"] == "executed" and auto_row["execution"]["executor"]["username"] == "cy_acc"
+    assert auto_row["audit"]["state"] == "passed" and auto_row["audit"]["auto"] and auto_row["audit"]["auditor"]["username"] == "cy_aud"
+    assert "audit_auto_passed" in [e["kind"] for e in auto_row["timeline"]]
+    assert human_row["audit"]["state"] == "passed" and not human_row["audit"]["auto"]
+    # الإحصاء: التلقائي مرة واحدة تحت auto وحدها، و«تم التدقيق» للبشري فقط
+    assert rep["summary"]["presigned"] == 1
+    assert rep["summary"]["audit"] == {"pending": 0, "flagged": 0, "passed": 1, "auto": 1}
+
+    # الفلاتر الثلاثة منفصلة بلا تداخل
+    by_audit = lambda v: [r["id"] for r in api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&audit={v}", **h["sr_exec"]).json()["rows"]]
+    assert by_audit("auto") == [rid]
+    assert by_audit("passed") == [hid]
+    assert by_audit("pending") == []
+
+    # سجل الإغلاق التلقائي بفاعل «النظام» (actor=None)، واليدوي بفاعل المدقق
+    auto_log = AuditLog.objects.get(action="approval_audit_auto_passed")
+    assert auto_log.actor is None and str(auto_log.target_id) == rid
+    human_log = AuditLog.objects.get(action="approval_audit_passed")
+    assert human_log.actor.username == "cy_aud" and str(human_log.target_id) == hid
+
+    # Excel: عمود التدقيق يسمي التلقائي «تدقيق تلقائي» ولا يخلطه بـ«تم التدقيق»
+    res = api_client.get(f"{CYCLE_URL}export/?type={s['wf']['id']}", **h["sr_admin"])
+    assert res.status_code == 200
+    wb = load_workbook(io.BytesIO(b"".join(res.streaming_content) if hasattr(res, "streaming_content") else res.content))
+    sheet = wb["الطلبات"]
+    cells = {}
+    for row_i in range(2, sheet.max_row + 1):
+        cells[sheet.cell(row=row_i, column=1).value] = str(sheet.cell(row=row_i, column=10).value)
+    ref_auto = ApprovalRequest.objects.get(id=rid).correspondence.reference_number
+    ref_human = ApprovalRequest.objects.get(id=hid).correspondence.reference_number
+    assert "تدقيق تلقائي" in cells[ref_auto] and "تم التدقيق — سليم" not in cells[ref_auto]
+    assert "تم التدقيق — سليم" in cells[ref_human] and "تدقيق تلقائي" not in cells[ref_human]
 
 
 # --- audit trail of the report itself ---------------------------------------------------
