@@ -141,20 +141,7 @@ class RequestCycleExportView(APIView):
 
     def get(self, request):
         report = _cycle_report(request)
-        log(
-            actor=request.user,
-            action="request_cycle_exported",
-            target_type="request_cycle",
-            target_id=report["type"]["id"],
-            metadata={
-                "type": report["type"]["name"],
-                "from": report["period"]["from"],
-                "to": report["period"]["to"],
-                "rows": report["summary"]["total"],
-                "truncated": report["truncated"],
-            },
-            **request_context(request),
-        )
+        _log_cycle_export(request, report, "xlsx")
         response = HttpResponse(
             request_cycle.cycle_workbook(report),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -163,3 +150,37 @@ class RequestCycleExportView(APIView):
         response["Content-Disposition"] = f'attachment; filename="{name}"'
         response["Cache-Control"] = "no-store"
         return response
+
+
+class RequestCyclePdfView(APIView):
+    """The same cycle report as a printable .pdf (same rows and filters, RTL)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ReportThrottle]
+
+    def get(self, request):
+        report = _cycle_report(request)
+        _log_cycle_export(request, report, "pdf")
+        response = HttpResponse(request_cycle.cycle_pdf(report), content_type="application/pdf")
+        name = f'تقرير-دورة-الطلبات-{report["period"]["from"]}-{report["period"]["to"]}.pdf'
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+def _log_cycle_export(request, report: dict, fmt: str) -> None:
+    log(
+        actor=request.user,
+        action="request_cycle_exported",
+        target_type="request_cycle",
+        target_id=report["type"]["id"],
+        metadata={
+            "type": report["type"]["name"],
+            "from": report["period"]["from"],
+            "to": report["period"]["to"],
+            "rows": report["summary"]["total"],
+            "truncated": report["truncated"],
+            "format": fmt,
+        },
+        **request_context(request),
+    )

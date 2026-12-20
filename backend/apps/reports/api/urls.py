@@ -11,4 +11,5 @@ urlpatterns = [
     path("request-cycle/meta/", views.RequestCycleMetaView.as_view(), name="request-cycle-meta"),
     path("request-cycle/", views.RequestCycleView.as_view(), name="request-cycle"),
     path("request-cycle/export/", views.RequestCycleExportView.as_view(), name="request-cycle-export"),
+    path("request-cycle/export/pdf/", views.RequestCyclePdfView.as_view(), name="request-cycle-export-pdf"),
 ]

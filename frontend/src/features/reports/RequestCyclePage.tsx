@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, ChevronLeft, Download, ListTree } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, Download, FileDown, ListTree } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { apiFetch, rawFetch, toUserMessage, ApiError } from '../../shared/api';
 import { saveBlob } from '../../shared/lib/download';
@@ -341,6 +341,18 @@ export function RequestCyclePage() {
     }
   };
 
+  /** نفس الفلاتر المطبَّقة — الخادم يبني التقرير من نفس الاستعلام. */
+  const exportPdf = async () => {
+    setExportError(null);
+    try {
+      const res = await rawFetch(`/reports/request-cycle/export/pdf/?${qsOf(applied)}`, {});
+      if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+      saveBlob(await res.blob(), `تقرير-دورة-الطلبات-${applied.from || applied.to}.pdf`);
+    } catch (err) {
+      setExportError(toUserMessage(err, 'تعذر تصدير التقرير'));
+    }
+  };
+
   const s = report?.summary;
   return (
     <div className="space-y-4">
@@ -413,6 +425,10 @@ export function RequestCyclePage() {
           <div className="flex items-end gap-2 md:col-span-6">
             <Button type="submit" className="flex-1" loading={isFetching}>
               عرض
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void exportPdf()} disabled={!report} title="تصدير التقرير المعروض (بنفس الفلاتر) كملف PDF">
+              <FileDown className="h-4 w-4" />
+              تصدير PDF
             </Button>
             <Button type="button" variant="outline" onClick={() => void exportExcel()} disabled={!report} title="تصدير التقرير المعروض كملف Excel">
               <Download className="h-4 w-4" />

@@ -9,6 +9,9 @@ administrator may already read request by request (they are CC on every
 request as «مطّلعون»). Gate: central reports.view_metadata only, and every
 view and export is audited. It never carries note text or content — statuses,
 names and times only.
+
+The audit stage counts only when actually reached (completed with an auditor);
+a request still pending approval or awaiting execution is never «لم يدقق».
 """
 import uuid
 from io import BytesIO
@@ -19,6 +22,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.approvals.models import ApprovalRequest, ApprovalWorkflow
+from apps.approvals.signing import FONT_PATH, _ar
 from apps.authorization.services import has_permission
 from apps.correspondence.services import correspondence_content
 from apps.org.models import Branch
@@ -225,8 +229,11 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
     start, end = parse_period(date_from, date_to)
     workflow = _resolve_workflow(_uuid(type_id, "type"))
     branch_uuid = _uuid(branch_id, "branch")
-    if branch_uuid and not Branch.objects.filter(id=branch_uuid, is_active=True).exists():
-        raise ValidationError({"branch": "فرع غير معروف."})
+    branch = None
+    if branch_uuid:
+        branch = Branch.objects.filter(id=branch_uuid, is_active=True).first()
+        if branch is None:
+            raise ValidationError({"branch": "فرع غير معروف."})
     if status and status not in dict(ApprovalRequest.STATUSES):
         raise ValidationError({"status": "حالة غير معروفة."})
     if execution and execution not in frozenset(EXECUTION_LABELS):
@@ -293,6 +300,13 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         "type": {"id": str(workflow.id) if workflow else None,
                  "name": workflow.name if workflow else DEFAULT_TYPE_NAME},
         "period": {"from": start.date().isoformat(), "to": end.date().isoformat()},
+        "filters": {
+            "status": status,
+            "execution": execution,
+            "audit": audit,
+            "branch": branch.name if branch else "",
+            "q": q or "",
+        },
         "rows": rows,
         "truncated": truncated,
         "max_rows": MAX_ROWS,
@@ -440,3 +454,176 @@ def cycle_workbook(report: dict) -> bytes:
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+# --- PDF -------------------------------------------------------------------------
+
+HEAD_FILL = (31, 58, 104)
+STRIPE = (243, 245, 249)
+PDF_MARGIN = 10.0
+LINE_H = 5.0
+
+
+def _stage_label(row) -> str:
+    """المرحلة الحالية (الحالة) — نفس تسميات شارات الواجهة."""
+    ex, au = row["execution"], row["audit"]
+    st = row["status"]
+    if st == "pending":
+        return "قيد الاعتماد"
+    if st == "approved":
+        if ex["executor"]:
+            if row["presigned"]:
+                return "عند المنفّذ مباشرة — موقّع ورقيًا"
+            return "معتمد — تعذّر التنفيذ" if ex["state"] == "blocked" else "معتمد — بانتظار التنفيذ"
+        return "معتمد"
+    if st == "completed":
+        if au["reached"]:
+            if au["state"] == "pending":
+                return "منفَّذ — لم يدقق"
+            if au["state"] == "flagged":
+                return "منفَّذ — ملاحظة تدقيق"
+            return "منفَّذ — تدقيق تلقائي" if au["auto"] else "منفَّذ — مدقَّق"
+        return "منفَّذ"
+    return STATUS_LABELS.get(st, st)
+
+
+def cycle_title(report: dict) -> str:
+    """عنوان يعكس الفلتر النشط — «تقرير الطلبات التي لم تدقق»…"""
+    f = report.get("filters") or {}
+    if f.get("audit") == "pending":
+        return "تقرير الطلبات التي لم تدقق"
+    if f.get("audit") == "flagged":
+        return "تقرير الطلبات ذات ملاحظات التدقيق"
+    if f.get("audit") == "passed":
+        return "تقرير الطلبات المدقَّقة"
+    if f.get("audit") == "auto":
+        return "تقرير طلبات التدقيق التلقائي"
+    if f.get("execution"):
+        return f'تقرير الطلبات — {EXECUTION_LABELS.get(f["execution"], f["execution"])}'
+    if f.get("status"):
+        return f'تقرير الطلبات — {STATUS_LABELS.get(f["status"], f["status"])}'
+    return "تقرير دورة الطلبات"
+
+
+def cycle_meta_lines(report: dict) -> list[str]:
+    """سطر الوصف أسفل العنوان: النوع والفترة والفلاتر النشطة ووقت الاستخراج."""
+    f = report.get("filters") or {}
+    lines = [
+        f'نوع الطلب: {report["type"]["name"]}',
+        f'الفترة: {report["period"]["from"]} — {report["period"]["to"]}',
+    ]
+    bits = []
+    if f.get("branch"):
+        bits.append(f'الفرع: {f["branch"]}')
+    if f.get("status"):
+        bits.append(f'الحالة: {STATUS_LABELS.get(f["status"], f["status"])}')
+    if f.get("execution"):
+        bits.append(f'التنفيذ: {EXECUTION_LABELS.get(f["execution"], f["execution"])}')
+    if f.get("audit"):
+        bits.append(f'التدقيق: {AUDIT_LABELS.get(f["audit"], f["audit"])}')
+    if bits:
+        lines.append("الفلاتر: " + " · ".join(bits))
+    if f.get("q"):
+        lines.append(f'البحث: «{f["q"]}»')
+    lines.append(f'تاريخ الاستخراج: {_fmt_time(report["generated_at"])}')
+    if report["truncated"]:
+        lines.append(f'تنبيه: النتائج أكثر من {report["max_rows"]} طلبًا — يعرض هذا التقرير أحدث {report["max_rows"]} منها فقط')
+    return lines
+
+
+def cycle_pdf(report: dict) -> bytes:
+    """نسخة PDF من التقرير المعروض — نفس الصفوف والفلاتر بالضبط. A4 عرضي، RTL،
+    عناوين الأعمدة تتكرر في كل صفحة، ترقيم الصفحات، والإجمالي في آخر التقرير."""
+    from fpdf import FPDF
+
+    pdf = FPDF(unit="mm", format="A4", orientation="L")
+    pdf.set_auto_page_break(False)
+    pdf.set_margins(PDF_MARGIN, PDF_MARGIN, PDF_MARGIN)
+    pdf.add_font("Amiri", fname=str(FONT_PATH))
+    usable = pdf.w - 2 * PDF_MARGIN
+    header = ["الرقم المرجعي", "العنوان", "مقدّم الطلب", "الفرع", "تاريخ التقديم",
+              "المرحلة (الحالة)", "خطوات الاعتماد", "التنفيذ", "التدقيق"]
+    widths = [27, 38, 24, 20, 22, 26, 56, 32, 32]
+    scale = usable / sum(widths)
+    widths = [w * scale for w in widths]
+    bottom = pdf.h - PDF_MARGIN - 7
+
+    def cell_lines(text, w):
+        return pdf.multi_cell(w - 2, LINE_H, _ar(text), align="R", dry_run=True, output="LINES")
+
+    def draw_row(values, *, fill=None):
+        line_sets = [cell_lines(v, w) for v, w in zip(values, widths)]
+        height = max(len(ls) for ls in line_sets) * LINE_H + 1.6
+        if pdf.get_y() + height > bottom:
+            return None
+        y = pdf.get_y()
+        x = pdf.w - PDF_MARGIN
+        for (value, w), lines in zip(zip(values, widths), line_sets):
+            x -= w
+            pdf.set_xy(x, y)
+            if fill:
+                pdf.set_fill_color(*fill)
+            pdf.multi_cell(w, LINE_H, "\n".join(_ar(l) for l in lines), border=0,
+                           align="R", fill=bool(fill))
+        pdf.set_draw_color(225, 228, 235)
+        pdf.line(PDF_MARGIN, y + height, pdf.w - PDF_MARGIN, y + height)
+        pdf.set_xy(PDF_MARGIN, y + height)
+        return height
+
+    def header_row():
+        pdf.set_font("Amiri", size=9)
+        pdf.set_text_color(255, 255, 255)
+        draw_row(header, fill=HEAD_FILL)
+        pdf.set_text_color(25, 25, 25)
+
+    def new_page(first=False):
+        pdf.add_page()
+        if first:
+            pdf.set_font("Amiri", size=15)
+            pdf.cell(usable, 9, _ar(cycle_title(report)), align="R", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Amiri", size=9)
+            pdf.set_text_color(90, 90, 90)
+            for line in cycle_meta_lines(report):
+                pdf.cell(usable, 5.2, _ar(line), align="R", new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_color(25, 25, 25)
+            pdf.ln(2)
+        header_row()
+
+    def row_values(row):
+        return [
+            row["reference_number"] or "—",
+            row["title"] or "—",
+            row["requester"]["full_name"],
+            row["branch"] or "—",
+            _fmt_time(row["created_at"]),
+            _stage_label(row),
+            _steps_cell(row),
+            _execution_cell(row),
+            _audit_cell(row),
+        ]
+
+    new_page(first=True)
+    for i, row in enumerate(report["rows"]):
+        values = row_values(row)
+        pdf.set_font("Amiri", size=9)
+        stripe = STRIPE if i % 2 else None
+        if draw_row(values, fill=stripe) is None:  # لا يتسع السطر هنا — صفحة جديدة
+            new_page()
+            pdf.set_font("Amiri", size=9)
+            draw_row(values, fill=stripe)
+
+    pdf.ln(3)
+    pdf.set_font("Amiri", size=11)
+    total_line = f'إجمالي عدد الطلبات في هذا التقرير: {len(report["rows"])}'
+    if report["truncated"]:
+        total_line += f' (مقصوصة عند أحدث {report["max_rows"]} — توجد نتائج أكثر)'
+    pdf.cell(usable, 7, _ar(total_line), align="R", new_x="LMARGIN", new_y="NEXT")
+
+    total_pages = pdf.page_no()
+    pdf.set_font("Amiri", size=8)
+    pdf.set_text_color(120, 120, 120)
+    for n in range(1, total_pages + 1):
+        pdf.page = n
+        pdf.set_xy(PDF_MARGIN, pdf.h - PDF_MARGIN - 4)
+        pdf.cell(usable, 4, _ar(f"صفحة {n} من {total_pages}"), align="C")
+    return bytes(pdf.output())

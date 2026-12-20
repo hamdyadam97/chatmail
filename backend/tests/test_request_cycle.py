@@ -218,6 +218,47 @@ def test_execution_and_audit_filters(api_client, setup):
     assert by_audit("auto") == []
 
 
+def test_pdf_export_honors_the_active_filter(api_client, setup):
+    """PDF = نفس صفوف الشاشة ونفس الفلاتر: الرقم المرجعي (لاتيني) يُستخرج من
+    الملف ويميز الصفوف، والعنوان يعكس الفلتر، والتصدير يُدقَّق بصيغته."""
+    import io
+
+    from pypdf import PdfReader
+
+    h, s = setup["h"], setup
+    waiting = _file(api_client, s, title="بانتظار التنفيذ").json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", waiting)
+    _sign_and_approve(api_client, s, "sr_exec", waiting)
+    plain = _file(api_client, s, title="عند المعتمدين").json()["id"]
+    assert api_client.post(f"{API}{waiting}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+
+    def pdf_text(extra: str):
+        res = api_client.get(f"{CYCLE_URL}export/pdf/?type={s['wf']['id']}{extra}", **h["sr_admin"])
+        assert res.status_code == 200
+        assert res["Content-Type"] == "application/pdf"
+        body = b"".join(res.streaming_content) if hasattr(res, "streaming_content") else res.content
+        assert body[:4] == b"%PDF" and body[-6:].startswith(b"%%EOF")
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(body)).pages)
+        return "".join(text.split())  # التفاف الأسطر قد يقطع الرقم المرجعي
+
+    from apps.reports.request_cycle import cycle_title
+    assert cycle_title({"filters": {"audit": "pending"}}) == "تقرير الطلبات التي لم تدقق"
+
+    ref_waiting = ApprovalRequest.objects.get(id=waiting).correspondence.reference_number
+    ref_plain = ApprovalRequest.objects.get(id=plain).correspondence.reference_number
+    whole = pdf_text("")
+    assert ref_waiting in whole and ref_plain in whole
+    # فلتر «لم يدقق»: المنفَّذ-بانتظار-التدقيق فقط؛ وقيد الاعتماد لا يدخل التقرير
+    filtered = pdf_text("&audit=pending")
+    assert ref_waiting in filtered and ref_plain not in filtered
+    exported = AuditLog.objects.filter(action="request_cycle_exported").last()
+    assert exported.metadata["format"] == "pdf" and exported.metadata["rows"] == 1
+    # تصدير Excel بقي مسجلًا بصيغته
+    xlsx = api_client.get(f"{CYCLE_URL}export/?type={s['wf']['id']}", **h["sr_admin"])
+    assert xlsx.status_code == 200
+    assert AuditLog.objects.filter(action="request_cycle_exported").last().metadata["format"] == "xlsx"
+
+
 def test_default_type_picks_the_expense_workflow_by_name(api_client, setup):
     h, s = setup["h"], setup
     mine = _file(api_client, s).json()["id"]

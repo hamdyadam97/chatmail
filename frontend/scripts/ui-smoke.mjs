@@ -2532,12 +2532,27 @@ async function main() {
         cycleXlsx = readFileSync(file).subarray(0, 2).toString('latin1') === 'PK';
       }
 
+      // PDF: ملف %PDF يُنزَّل بنفس الفلاتر المعروضة.
+      const [pdfDl] = await Promise.all([
+        admin.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
+        admin.page.getByRole('button', { name: 'تصدير PDF' }).click({ timeout: 10000 }).catch(() => undefined),
+      ]);
+      let cyclePdf = false;
+      if (pdfDl) {
+        const file = path.join(ARTIFACTS, 'cycle.pdf');
+        await pdfDl.saveAs(file);
+        const { readFileSync } = await import('node:fs');
+        cyclePdf = readFileSync(file).subarray(0, 4).toString('latin1') === '%PDF';
+      }
+      if (!cyclePdf) console.log(`    لقطة: ${await shot(admin, 'cycle-pdf')}`);
+
       // كل عرض وتصدير يُدقَّقان بعدد الصفوف فقط.
       const cycleAuditDb = await runPython(
         'from apps.audit.models import AuditLog as L; ' +
-          'v = L.objects.filter(action="request_cycle_viewed").count(); e = L.objects.filter(action="request_cycle_exported").count(); ' +
+          'v = L.objects.filter(action="request_cycle_viewed").count(); ' +
+          'fmts = set(L.objects.filter(action="request_cycle_exported").values_list("metadata__format", flat=True)); ' +
           'm = L.objects.filter(action="request_cycle_viewed").last().metadata; ' +
-          'assert v >= 1 and e >= 1 and m.get("rows", 0) >= 1 and "مستلزمات" not in str(m)',
+          'assert v >= 1 and fmts == {"xlsx", "pdf"} and m.get("rows", 0) >= 1 and "مستلزمات" not in str(m)',
       ).then(() => true).catch(() => false);
 
       if (!(tableShown && stepsOk)) console.log(`    لقطة: ${await shot(admin, 'cycle-report')} — console: ${admin.page.errors.slice(-3).join(' | ')}`);
@@ -2548,8 +2563,8 @@ async function main() {
         `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
       check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «لم يدقق» تفلتر الجدول (ولا تدخله معاملات لم تبلغ التدقيق) و«مسح» يرجع الكل',
         tilesClickable, `chip + rows + noPreAudit + match + clear + back`);
-      check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel يعمل، والعرض والتصدير يُدقَّقان',
-        timelineShown && cycleXlsx && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} audit=${cycleAuditDb}`);
+      check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel وPDF يعملان، والعرض والتصديران يُدقَّقان',
+        timelineShown && cycleXlsx && cyclePdf && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} pdf=${cyclePdf} audit=${cycleAuditDb}`);
     }
 
     section('9) أخطاء الـConsole');
