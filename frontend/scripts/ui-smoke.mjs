@@ -2488,6 +2488,22 @@ async function main() {
       const timelineShown = await admin.page.locator('text=سجل الأحداث').first().waitFor({ timeout: 10000 })
         .then(() => true).catch(() => false);
 
+      // البطاقات قابلة للضغط: «بلا تدقيق» يفلتر الجدول على طول، و«مسح» يرجع الكل.
+      const digits = (t) => parseInt(t.replace(/[^\d]/g, ''), 10);
+      const totalBefore = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null);
+      const noneBefore = await admin.page.getByTestId('cycle-tile-audit-none').innerText().then(digits).catch(() => null);
+      await admin.page.getByTestId('cycle-tile-audit-none').click();
+      const chipShown = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noneRowsOnly = await admin.page.locator('[data-testid^="cycle-row-"]')
+        .evaluateAll((rows) => rows.length > 0 && rows.every((r) => (r.lastElementChild?.textContent ?? '').includes('بلا تدقيق')))
+        .catch(() => false);
+      const totalMatches = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === noneBefore;
+      await admin.page.getByTestId('cycle-quickfilter').locator('button:has-text("مسح")').click({ timeout: 10000 }).catch(() => undefined);
+      const cleared = await admin.page.getByTestId('cycle-quickfilter').waitFor({ timeout: 10000 }).then(() => false).catch(() => true);
+      const totalBack = await admin.page.getByTestId('cycle-tile-total').innerText().then(digits).catch(() => null) === totalBefore;
+      const tilesClickable = chipShown && noneRowsOnly && totalMatches && cleared && totalBack;
+      if (!tilesClickable) console.log(`    لقطة: ${await shot(admin, 'cycle-tiles')} — chip=${chipShown} rowsNone=${noneRowsOnly} match=${totalMatches} cleared=${cleared} back=${totalBack}`);
+
       // Excel: ملف xlsx يُنزَّل.
       const [cycleDl] = await Promise.all([
         admin.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
@@ -2515,6 +2531,8 @@ async function main() {
       check('تقرير دورة الطلبات: الجدول يسمي معتمد كل خطوة ومنفّذ الطلب ومدققه بأوقاتهم',
         tableShown && stepsOk && execOk && auditOk && tilesOk,
         `table=${tableShown} steps=${stepsOk} exec=${execOk} audit=${auditOk} tiles=${tilesOk}`);
+      check('تقرير دورة الطلبات: بطاقات الملخص قابلة للضغط — «بلا تدقيق» تفلتر الجدول و«مسح» يرجع الكل',
+        tilesClickable, `chip + rows + match + clear + back`);
       check('تقرير دورة الطلبات: توسيع السطر يعرض سجل الأحداث، وتصدير Excel يعمل، والعرض والتصدير يُدقَّقان',
         timelineShown && cycleXlsx && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} audit=${cycleAuditDb}`);
     }

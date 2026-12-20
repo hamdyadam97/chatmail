@@ -109,11 +109,13 @@ const AUDIT_LABELS: Record<string, string> = {
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-function qsOf(p: { type: string; branch: string; status: string; from: string; to: string; q: string }): string {
+function qsOf(p: { type: string; branch: string; status: string; from: string; to: string; q: string; execution: string; audit: string }): string {
   const params = new URLSearchParams();
   if (p.type) params.set('type', p.type);
   if (p.branch) params.set('branch', p.branch);
   if (p.status) params.set('status', p.status);
+  if (p.execution) params.set('execution', p.execution);
+  if (p.audit) params.set('audit', p.audit);
   if (p.from) params.set('from', p.from);
   if (p.to) params.set('to', p.to);
   if (p.q.trim()) params.set('q', p.q.trim());
@@ -257,7 +259,8 @@ export function RequestCyclePage() {
   const [from, setFrom] = useState(isoDay(new Date(Date.now() - 89 * 86400_000)));
   const [to, setTo] = useState(isoDay(new Date()));
   const [q, setQ] = useState('');
-  const [applied, setApplied] = useState({ type: '', branch: '', status: '', from: '', to: '', q: '' });
+  const [qf, setQf] = useState({ execution: '', audit: '' });
+  const [applied, setApplied] = useState({ type: '', branch: '', status: '', from: '', to: '', q: '', execution: '', audit: '' });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -293,8 +296,35 @@ export function RequestCyclePage() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setExpanded(new Set());
-    setApplied({ type: typeId, branch: branchId, status, from, to, q });
+    setApplied({ type: typeId, branch: branchId, status, from, to, q, execution: qf.execution, audit: qf.audit });
   };
+
+  /** ضغطة بطاقة ملخص = فلتر فوري على الجدول (نفس قواعد البطاقة). */
+  const applyTile = (next: { status: string; execution: string; audit: string }) => {
+    setStatus(next.status);
+    setQf({ execution: next.execution, audit: next.audit });
+    setExpanded(new Set());
+    setApplied({ type: typeId, branch: branchId, status: next.status, from, to, q, execution: next.execution, audit: next.audit });
+  };
+
+  const QUICK_LABELS: Record<string, string> = {
+    waiting: 'بانتظار التنفيذ',
+    executed: 'تم التنفيذ',
+    blocked: 'تعذّر التنفيذ',
+    none: 'بلا تدقيق',
+    pending: 'بانتظار التدقيق',
+    flagged: 'ملاحظة تدقيق',
+    passed: 'تم التدقيق — سليم',
+    auto: 'تدقيق تلقائي',
+  };
+  const quickLabel = applied.status
+    ? STATUS_LABELS[applied.status as RequestStatus] ?? applied.status
+    : applied.execution
+      ? `التنفيذ: ${QUICK_LABELS[applied.execution] ?? applied.execution}`
+      : applied.audit
+        ? `التدقيق: ${QUICK_LABELS[applied.audit] ?? applied.audit}`
+        : '';
+  const clearQuick = () => applyTile({ status: '', execution: '', audit: '' });
 
   const exportExcel = async () => {
     setExportError(null);
@@ -395,13 +425,41 @@ export function RequestCyclePage() {
       {report && s && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-            <Card className="p-3"><div className="text-xs text-gray-500">إجمالي الطلبات</div><div className="mt-1 text-xl font-semibold tabular-nums text-gray-900">{s.total}</div></Card>
-            <Card className="p-3"><div className="text-xs text-gray-500">قيد الاعتماد</div><div className="mt-1 text-xl font-semibold tabular-nums text-amber-700">{s.by_status.pending ?? 0}</div></Card>
-            <Card className="p-3"><div className="text-xs text-gray-500">بانتظار التنفيذ</div><div className="mt-1 text-xl font-semibold tabular-nums text-violet-700">{s.execution.waiting}</div></Card>
-            <Card className="p-3"><div className="text-xs text-gray-500">تم التنفيذ</div><div className="mt-1 text-xl font-semibold tabular-nums text-teal-700">{s.execution.executed}</div></Card>
-            <Card className="p-3"><div className="text-xs text-gray-500">تم التدقيق — سليم</div><div className="mt-1 text-xl font-semibold tabular-nums text-emerald-700">{s.audit.passed}</div></Card>
-            <Card className="p-3"><div className="text-xs text-gray-500">بلا تدقيق</div><div className="mt-1 text-xl font-semibold tabular-nums text-gray-600">{s.audit.none}</div></Card>
+            {(
+              [
+                { testid: 'cycle-tile-total', label: 'إجمالي الطلبات', value: s.total, active: !applied.status && !applied.execution && !applied.audit, next: { status: '', execution: '', audit: '' }, tone: 'text-gray-900' },
+                { testid: 'cycle-tile-pending', label: 'قيد الاعتماد', value: s.by_status.pending ?? 0, active: applied.status === 'pending' && !applied.execution && !applied.audit, next: { status: 'pending', execution: '', audit: '' }, tone: 'text-amber-700' },
+                { testid: 'cycle-tile-waiting', label: 'بانتظار التنفيذ', value: s.execution.waiting, active: applied.execution === 'waiting', next: { status: '', execution: 'waiting', audit: '' }, tone: 'text-violet-700' },
+                { testid: 'cycle-tile-executed', label: 'تم التنفيذ', value: s.execution.executed, active: applied.execution === 'executed', next: { status: '', execution: 'executed', audit: '' }, tone: 'text-teal-700' },
+                { testid: 'cycle-tile-audit-passed', label: 'تم التدقيق — سليم', value: s.audit.passed, active: applied.audit === 'passed', next: { status: '', execution: '', audit: 'passed' }, tone: 'text-emerald-700' },
+                { testid: 'cycle-tile-audit-none', label: 'بلا تدقيق', value: s.audit.none, active: applied.audit === 'none', next: { status: '', execution: '', audit: 'none' }, tone: 'text-gray-600' },
+              ] as const
+            ).map((tile) => (
+              <button
+                key={tile.testid}
+                type="button"
+                data-testid={tile.testid}
+                aria-pressed={tile.active}
+                onClick={() => applyTile(tile.next)}
+                title="اضغط لعرض طلبات هذه الحالة"
+                className={cn(
+                  'rounded-xl border p-3 text-start transition',
+                  tile.active ? 'border-primary-600 bg-primary-50/50 ring-2 ring-primary-600' : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50',
+                )}
+              >
+                <div className="text-xs text-gray-500">{tile.label}</div>
+                <div className={cn('mt-1 text-xl font-semibold tabular-nums', tile.tone)}>{tile.value}</div>
+              </button>
+            ))}
           </div>
+          {quickLabel && (
+            <p className="flex items-center gap-2 text-xs text-gray-600" data-testid="cycle-quickfilter">
+              عرض محدد: <span className="font-medium text-gray-800">{quickLabel}</span>
+              <button type="button" onClick={clearQuick} className="rounded-full border border-gray-300 px-2 py-0.5 text-gray-500 hover:bg-gray-100">
+                مسح ×
+              </button>
+            </p>
+          )}
 
           <Card className="overflow-x-auto p-4">
             <div className="mb-2 flex items-center justify-between">

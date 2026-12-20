@@ -213,7 +213,8 @@ def _summary(rows) -> dict:
     return {"total": len(rows), "by_status": by_status, "execution": execution, "audit": audit, "presigned": presigned}
 
 
-def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=None, status="", q="") -> dict:
+def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=None, status="",
+                 execution="", audit="", q="") -> dict:
     require_access(user)
     start, end = parse_period(date_from, date_to)
     workflow = _resolve_workflow(_uuid(type_id, "type"))
@@ -222,6 +223,10 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         raise ValidationError({"branch": "فرع غير معروف."})
     if status and status not in dict(ApprovalRequest.STATUSES):
         raise ValidationError({"status": "حالة غير معروفة."})
+    if execution and execution not in frozenset(EXECUTION_LABELS):
+        raise ValidationError({"execution": "مرحلة تنفيذ غير معروفة."})
+    if audit and audit not in {"none", "pending", "flagged", "passed", "auto"}:
+        raise ValidationError({"audit": "حالة تدقيق غير معروفة."})
 
     qs = (
         ApprovalRequest.objects.filter(created_at__range=(start, end))
@@ -241,6 +246,22 @@ def build_cycle(*, user, type_id=None, date_from=None, date_to=None, branch_id=N
         qs = qs.filter(correspondence__sender_membership__branch_id=branch_uuid)
     if status:
         qs = qs.filter(status=status)
+    # مرحلة التنفيذ (كما يحسبها _execution_state — للبطاقات القابلة للضغط)
+    if execution == "executed":
+        qs = qs.filter(status="completed")
+    elif execution == "waiting":
+        qs = qs.filter(status="approved", execution_blocked_at__isnull=True)
+    elif execution == "blocked":
+        qs = qs.filter(status="approved", execution_blocked_at__isnull=False)
+    elif execution == "none":
+        qs = qs.exclude(status__in=["approved", "completed"])
+    # حالة التدقيق («none» = بلا مدقق ولم يُدقَّق، و«auto» = أُغلق تلقائيًا بانتهاء المهلة)
+    if audit == "auto":
+        qs = qs.filter(audit_auto=True)
+    elif audit == "none":
+        qs = qs.filter(audit_state="")
+    elif audit:
+        qs = qs.filter(audit_state=audit)
 
     needle = normalize(" ".join((q or "").split()))
     truncated = False

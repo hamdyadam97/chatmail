@@ -160,6 +160,41 @@ def test_filters_type_branch_status_dates_and_text(api_client, setup):
     assert early["summary"]["total"] == 0
 
 
+def test_execution_and_audit_filters(api_client, setup):
+    h, s = setup["h"], setup
+    waiting = _file(api_client, s, title="بانتظار التنفيذ").json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", waiting)
+    _sign_and_approve(api_client, s, "sr_exec", waiting)
+    blocked = _file(api_client, s, title="تعذّر التنفيذ").json()["id"]
+    _sign_and_approve(api_client, s, "sr_bm", blocked)
+    _sign_and_approve(api_client, s, "sr_exec", blocked)
+    assert api_client.post(f"{API}{blocked}/not-executed/", {"note": "لا رصيد"},
+                           format="json", **h["cy_acc"]).status_code == 200
+    plain = _file(api_client, s, title="عند المعتمدين").json()["id"]
+
+    by_exec = lambda **kw: [r["id"] for r in api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&execution={kw['v']}", **h["sr_exec"]).json()["rows"]]
+    assert set(by_exec(v="waiting")) == {waiting}
+    assert set(by_exec(v="blocked")) == {blocked}
+    assert set(by_exec(v="none")) == {plain}
+    assert set(by_exec(v="executed")) == set()
+    assert api_client.get(f"{CYCLE_URL}?execution=nope", **h["sr_exec"]).status_code == 400
+    # الفلتران يجتمعان مع الحالة: معتمد + بانتظار التنفيذ = الطلب الوحيد، والمعلَّم «تعذّر» لا يدخل
+    combo = api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&status=approved&execution=waiting", **h["sr_exec"]).json()
+    assert [r["id"] for r in combo["rows"]] == [waiting]
+
+    # التدقيق: نفّذ «بانتظار التنفيذ» ودقّقه «سليم»، ويبقى «تعذّر التنفيذ» بلا تدقيق
+    assert api_client.post(f"{API}{waiting}/execute/", {}, format="json", **h["cy_acc"]).status_code == 200
+    assert api_client.post(f"{API}{waiting}/audit/", {"result": "passed"}, format="json", **h["cy_aud"]).status_code == 200
+    by_audit = lambda v: [r["id"] for r in api_client.get(
+        f"{CYCLE_URL}?type={s['wf']['id']}&audit={v}", **h["sr_exec"]).json()["rows"]]
+    assert set(by_audit("passed")) == {waiting}
+    assert set(by_audit("none")) == {blocked, plain}
+    assert set(by_audit("pending")) == set()
+    assert api_client.get(f"{CYCLE_URL}?audit=nope", **h["sr_exec"]).status_code == 400
+
+
 def test_default_type_picks_the_expense_workflow_by_name(api_client, setup):
     h, s = setup["h"], setup
     mine = _file(api_client, s).json()["id"]

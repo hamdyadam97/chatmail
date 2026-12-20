@@ -92,6 +92,8 @@ def _cycle_report(request):
         date_to=params.get("to"),
         branch_id=params.get("branch"),
         status=params.get("status", ""),
+        execution=params.get("execution", ""),
+        audit=params.get("audit", ""),
         q=params.get("q", ""),
     )
 
