@@ -47,6 +47,7 @@ AUDIT_LABELS = {
     "pending": "لم يدقق",  # وصلت للتدقيق ولم تُدقَّق بعد — تظهر تلقائيًا عند دخول المرحلة
     "flagged": "ملاحظة تدقيق — عند المنفّذ",
     "passed": "تم التدقيق — سليم",
+    "auto": "تدقيق تلقائي",
 }
 # Timeline rows that are not the current round's decisions (those live in steps).
 TIMELINE_KINDS = {
@@ -112,7 +113,6 @@ def _resolve_workflow(type_id):
 
 
 def _step_rows(req) -> list[dict]:
-    by_slot = {}
     steps = []
     for step in sorted(req.steps.all(), key=lambda s: s.step_order):
         decisions = [d for d in step.decisions.all() if d.round == req.round]
@@ -549,6 +549,8 @@ def cycle_pdf(report: dict) -> bytes:
     bottom = pdf.h - PDF_MARGIN - 7
 
     def cell_lines(text, w):
+        # يُشكَّل النص مرة واحدة هنا؛ أسطره الجاهزة تُرسم كما هي — إعادة
+        # التشكيل عند الرسم (bidi مرة ثانية) كانت تقلب النص وتفك اتصاله.
         return pdf.multi_cell(w - 2, LINE_H, _ar(text), align="R", dry_run=True, output="LINES")
 
     def draw_row(values, *, fill=None):
@@ -560,11 +562,12 @@ def cycle_pdf(report: dict) -> bytes:
         x = pdf.w - PDF_MARGIN
         for (value, w), lines in zip(zip(values, widths), line_sets):
             x -= w
-            pdf.set_xy(x, y)
             if fill:
                 pdf.set_fill_color(*fill)
-            pdf.multi_cell(w, LINE_H, "\n".join(_ar(l) for l in lines), border=0,
-                           align="R", fill=bool(fill))
+                pdf.rect(x, y, w, height, style="F")
+            for k, line in enumerate(lines):
+                pdf.set_xy(x, y + k * LINE_H)
+                pdf.cell(w, LINE_H, line, align="R")
         pdf.set_draw_color(225, 228, 235)
         pdf.line(PDF_MARGIN, y + height, pdf.w - PDF_MARGIN, y + height)
         pdf.set_xy(PDF_MARGIN, y + height)
