@@ -23,16 +23,16 @@ import json
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.status import HTTP_409_CONFLICT
 
 from apps.accounts.models import User
 from apps.audit.services import log
 from apps.authorization.models import UserRoleAssignment
 from apps.authorization.services import has_permission
-from apps.correspondence.models import CorrespondenceParticipant
+from apps.correspondence.models import Correspondence, CorrespondenceParticipant
 from apps.correspondence.services import add_cc_reader, can_read, correspondence_content
 from apps.notifications.services import notify
 
@@ -44,6 +44,9 @@ from .models import (
     ApprovalRequestStep,
     ApprovalStepApprover,
     ApprovalWorkflow,
+    ExecutionReceipt,
+    ExecutionReceiptCorrection,
+    ExecutionReceiptView,
 )
 
 MAX_STEPS = 10
@@ -1353,6 +1356,8 @@ def execute(user, req, *, note: str = "", data: bytes | None = None, filename: s
             _start_audit_clock(req)
         req.save(update_fields=["status", "completed_at", "execution_blocked_at", "execution_file",
                                 "auditor", "audit_state", "audit_due_at", "audit_reminded_at"])
+        if stored is not None:
+            _attach_receipt(req, stored)
         _record(req, "executed", user, req.current_step_order or 1, note=note)
         notify(_execution_audience(req, user), "approval_executed", ref_type="approval_request", ref_id=req.id, actor=user)
         if req.audit_state == "pending":
@@ -1450,12 +1455,301 @@ def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filena
             req.execution_file = stored
             fields.append("execution_file")
         req.save(update_fields=fields)
+        if stored is not None:
+            _attach_receipt(req, stored, end_reason="audit_resend", ended_by=user)
         _record(req, "audit_resent", user, req.current_step_order or 1, note=note)
         if req.auditor_id:
             notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_audit_resent", target_type="approval_request", target_id=req.id,
         metadata={"note": bool(note), "file": stored is not None})
     return req
+
+
+# --- execution receipt: direct edit before view/auditor message, correction request after ---
+
+
+def _attach_receipt(req, stored_file, *, end_reason: str = "", ended_by=None) -> ExecutionReceipt:
+    """Make ``stored_file`` the current receipt version, closing the previous
+    one without ever deleting its blob. Caller holds the request row lock."""
+    current = req.execution_receipts.filter(superseded_at__isnull=True).first()
+    if current is not None and current.file_id == stored_file.id:
+        return current
+    if current is not None:
+        current.superseded_at = timezone.now()
+        current.end_reason = end_reason
+        current.ended_by = ended_by
+        current.save(update_fields=["superseded_at", "end_reason", "ended_by"])
+    receipt, _ = ExecutionReceipt.objects.get_or_create(
+        file=stored_file,
+        defaults={
+            "request": req,
+            "uploaded_by": stored_file.uploader,
+            "created_at": stored_file.uploaded_at or timezone.now(),
+        },
+    )
+    return receipt
+
+
+def current_receipt(req) -> ExecutionReceipt | None:
+    if not req.execution_file_id:
+        return None
+    receipt = req.execution_receipts.filter(superseded_at__isnull=True).select_related("file", "uploaded_by").first()
+    if receipt is None:
+        # Older rows / fixtures that set execution_file directly: adopt it once.
+        receipt = _attach_receipt(req, req.execution_file)
+    return receipt
+
+
+def receipt_lock_reason(req, receipt) -> str:
+    """"" = editable, "viewed" = another participant opened it,
+    "auditor_message" = the auditor wrote anything after it was uploaded."""
+    if receipt is None or receipt.superseded_at is not None:
+        return ""
+    if receipt.views.exclude(viewer_id=receipt.uploaded_by_id).exists():
+        return "viewed"
+    if req.auditor_id:
+        if ApprovalEvent.objects.filter(request=req, actor_id=req.auditor_id, created_at__gt=receipt.created_at).exists():
+            return "auditor_message"
+        if Correspondence.objects.filter(
+            thread=req.correspondence.thread, sender_id=req.auditor_id, sent_at__gt=receipt.created_at
+        ).exists():
+            return "auditor_message"
+    return ""
+
+
+def _has_pending_correction(req) -> bool:
+    return ExecutionReceiptCorrection.objects.filter(request=req, status="pending").exists()
+
+
+def can_edit_execution_receipt(user, req, receipt=None) -> bool:
+    if req.status != "completed" or not req.execution_file_id or not can_read(user, req.correspondence):
+        return False
+    receipt = receipt or current_receipt(req)
+    if receipt is None or receipt.uploaded_by_id != user.id or _has_pending_correction(req):
+        return False
+    return receipt_lock_reason(req, receipt) == ""
+
+
+def can_request_receipt_correction(user, req, receipt=None) -> bool:
+    if req.status != "completed" or not req.execution_file_id or not can_read(user, req.correspondence):
+        return False
+    receipt = receipt or current_receipt(req)
+    if receipt is None or receipt.uploaded_by_id != user.id or _has_pending_correction(req):
+        return False
+    return receipt_lock_reason(req, receipt) != ""
+
+
+def can_decide_receipt_correction(user, req, correction) -> bool:
+    return (
+        correction.status == "pending"
+        and correction.request_id == req.id
+        and can_read(user, req.correspondence)
+        and (req.auditor_id == user.id or is_executive(user))
+    )
+
+
+def record_receipt_view(user, stored_file) -> None:
+    """Record that a participant other than the uploader opened/downloaded the
+    current execution receipt. Serializes on the ApprovalRequest row so a
+    concurrent delete/replace cannot slip between opening and recording."""
+    with transaction.atomic():
+        req = (
+            ApprovalRequest.objects.select_for_update(of=("self",))
+            .filter(execution_file_id=stored_file.id, status="completed")
+            .select_related("correspondence")
+            .first()
+        )
+        if req is None or not can_read(user, req.correspondence):
+            return
+        receipt = current_receipt(req)
+        if receipt is None or receipt.uploaded_by_id == user.id:
+            return
+        view, created = ExecutionReceiptView.objects.get_or_create(receipt=receipt, viewer=user)
+        if not created:
+            ExecutionReceiptView.objects.filter(pk=view.pk).update(
+                views_count=F("views_count") + 1, last_viewed_at=timezone.now()
+            )
+
+
+def _lock_request_for_receipt(user, req) -> ApprovalRequest:
+    locked = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("correspondence").get(pk=req.pk)
+    if not can_read(user, locked.correspondence):
+        raise PermissionDenied("You cannot view this approval request.")
+    return locked
+
+
+def _ensure_direct_edit_allowed(user, req) -> ExecutionReceipt:
+    if req.status != "completed" or not req.execution_file_id:
+        raise Conflict("لا يوجد إيصال تنفيذ حالي على طلب منفَّذ.")
+    receipt = current_receipt(req)
+    if receipt is None or receipt.uploaded_by_id != user.id:
+        raise PermissionDenied("حذف الإيصال أو استبداله متاح لمن رفعه فقط.")
+    if _has_pending_correction(req):
+        raise Conflict("يوجد طلب تصحيح قيد المراجعة لهذا الإيصال.")
+    reason = receipt_lock_reason(req, receipt)
+    if reason == "viewed":
+        raise Conflict("اطّلع مشارك آخر على الإيصال — لم يعد متاحًا حذفه أو استبداله مباشرة؛ يمكنك إرسال طلب تصحيح.")
+    if reason == "auditor_message":
+        raise Conflict("أرسل المدقق رسالة أو ملاحظة بعد رفع الإيصال — لم يعد متاحًا حذفه أو استبداله مباشرة؛ يمكنك إرسال طلب تصحيح.")
+    return receipt
+
+
+def delete_execution_receipt(user, req) -> ApprovalRequest:
+    with transaction.atomic():
+        locked = _lock_request_for_receipt(user, req)
+        receipt = _ensure_direct_edit_allowed(user, locked)
+        receipt.superseded_at = timezone.now()
+        receipt.end_reason = "removed"
+        receipt.ended_by = user
+        receipt.save(update_fields=["superseded_at", "end_reason", "ended_by"])
+        locked.execution_file = None
+        locked.save(update_fields=["execution_file"])
+        _record(locked, "receipt_removed", user, locked.current_step_order or 1)
+    log(actor=user, action="approval_receipt_removed", target_type="approval_request", target_id=req.id)
+    return locked
+
+
+def replace_execution_receipt(user, req, *, data: bytes | None, filename: str = "") -> ApprovalRequest:
+    if not data:
+        raise ValidationError({"file": "أرفق ملف الإيصال الجديد."})
+    stored = _receipt(user, data, filename)
+    with transaction.atomic():
+        locked = _lock_request_for_receipt(user, req)
+        _ensure_direct_edit_allowed(user, locked)
+        _attach_receipt(locked, stored, end_reason="replaced", ended_by=user)
+        locked.execution_file = stored
+        locked.save(update_fields=["execution_file"])
+        _record(locked, "receipt_replaced", user, locked.current_step_order or 1)
+    log(actor=user, action="approval_receipt_replaced", target_type="approval_request", target_id=req.id)
+    return locked
+
+
+def _receipt_reviewers(req, *, exclude=None) -> list:
+    ids = set()
+    if req.auditor_id:
+        ids.add(req.auditor_id)
+    exec_ids = UserRoleAssignment.objects.filter(
+        user__is_active=True, role__code=OVERRIDE_ROLE, institute__isnull=True, branch__isnull=True, department__isnull=True,
+    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).values_list("user_id", flat=True)
+    ids.update(exec_ids)
+    ids.discard(exclude)
+    if not ids:
+        return []
+    return [
+        uid for uid in sorted(ids, key=str)
+        if can_read(User.objects.filter(id=uid).first(), req.correspondence)
+    ]
+
+
+def request_receipt_correction(user, req, *, reason: str, data: bytes | None, filename: str = "") -> ExecutionReceiptCorrection:
+    from apps import vault
+
+    reason = clean_note(reason)
+    if not reason:
+        raise ValidationError({"reason": "اكتب سبب طلب التصحيح."})
+    if not data:
+        raise ValidationError({"file": "أرفق الإيصال الجديد."})
+    stored = _receipt(user, data, filename)
+    cid = _new_uuid()
+    with transaction.atomic():
+        locked = _lock_request_for_receipt(user, req)
+        if locked.status != "completed" or not locked.execution_file_id:
+            raise Conflict("لا يوجد إيصال تنفيذ حالي على طلب منفَّذ.")
+        receipt = current_receipt(locked)
+        if receipt is None or receipt.uploaded_by_id != user.id:
+            raise PermissionDenied("طلب تصحيح الإيصال متاح لمن رفعه فقط.")
+        if _has_pending_correction(locked):
+            raise Conflict("يوجد طلب تصحيح قيد المراجعة لهذا الإيصال بالفعل.")
+        if receipt_lock_reason(locked, receipt) == "":
+            raise Conflict("الإيصال غير مقفل — يمكنك حذفه أو استبداله مباشرة دون طلب تصحيح.")
+        correction = ExecutionReceiptCorrection.objects.create(
+            id=cid, request=locked, old_receipt=receipt, new_file=stored, requested_by=user,
+            reason_enc=vault.seal(reason.encode(), purpose="receipt-correction", owner=cid),
+        )
+        _record(locked, "receipt_correction_requested", user, locked.current_step_order or 1, note=reason)
+        reviewers = _receipt_reviewers(locked, exclude=user.id)
+        if reviewers:
+            notify(reviewers, "approval_receipt_correction_requested", ref_type="approval_request", ref_id=locked.id, actor=user)
+    log(actor=user, action="approval_receipt_correction_requested", target_type="approval_request", target_id=req.id,
+        metadata={"correction_id": str(cid)})
+    return correction
+
+
+def decide_receipt_correction(user, req, correction_id, *, approved: bool, note: str = "") -> ExecutionReceiptCorrection:
+    from apps import vault
+
+    note = clean_note(note)
+    if not approved and not note:
+        raise ValidationError({"note": "اكتب سبب رفض طلب التصحيح."})
+    cid = correction_id
+    with transaction.atomic():
+        locked = _lock_request_for_receipt(user, req)
+        correction = (
+            ExecutionReceiptCorrection.objects.select_for_update(of=("self",))
+            .filter(id=cid, request=locked)
+            .select_related("old_receipt", "new_file", "requested_by")
+            .first()
+        )
+        if correction is None:
+            raise NotFound("طلب التصحيح غير موجود.")
+        if correction.status != "pending":
+            raise Conflict("تم البتّ في طلب التصحيح مسبقًا.")
+        if not (locked.auditor_id == user.id or is_executive(user)):
+            raise PermissionDenied("مراجعة طلب التصحيح للمدقق أو المدير التنفيذي المركزي فقط.")
+        if approved:
+            if correction.old_receipt.superseded_at is not None or locked.execution_file_id != correction.old_receipt.file_id:
+                raise Conflict("هذا الطلب يخص إيصالًا سابقًا لم يعد الإيصال الحالي.")
+            _attach_receipt(locked, correction.new_file, end_reason="corrected", ended_by=user)
+            locked.execution_file = correction.new_file
+            locked.save(update_fields=["execution_file"])
+            _record(locked, "receipt_correction_approved", user, locked.current_step_order or 1, note=note)
+        else:
+            _record(locked, "receipt_correction_rejected", user, locked.current_step_order or 1, note=note)
+        correction.status = "approved" if approved else "rejected"
+        correction.decided_by = user
+        correction.decided_at = timezone.now()
+        correction.decision_note_enc = (
+            vault.seal(note.encode(), purpose="receipt-correction-decision", owner=cid) if note else None
+        )
+        correction.save(update_fields=["status", "decided_by", "decided_at", "decision_note_enc"])
+        recipients = ({correction.requested_by_id} | set(_receipt_reviewers(locked, exclude=user.id))) - {user.id}
+        if recipients:
+            notify(
+                sorted(recipients, key=str),
+                "approval_receipt_correction_approved" if approved else "approval_receipt_correction_rejected",
+                ref_type="approval_request", ref_id=locked.id, actor=user,
+            )
+    log(actor=user, action="approval_receipt_correction_approved" if approved else "approval_receipt_correction_rejected",
+        target_type="approval_request", target_id=req.id, metadata={"correction_id": str(cid)})
+    return correction
+
+
+def correction_reason(correction) -> str:
+    from apps import vault
+
+    try:
+        return vault.open_(bytes(correction.reason_enc), purpose="receipt-correction", owner=correction.id).decode()
+    except vault.VaultError:
+        return ""
+
+
+def correction_decision_note(correction) -> str:
+    from apps import vault
+
+    if not correction.decision_note_enc:
+        return ""
+    try:
+        return vault.open_(
+            bytes(correction.decision_note_enc), purpose="receipt-correction-decision", owner=correction.id
+        ).decode()
+    except vault.VaultError:
+        return ""
+
+
+def _new_uuid():
+    import uuid as _uuid
+
+    return _uuid.uuid4()
 
 
 def can_reopen_audit(user, req) -> bool:

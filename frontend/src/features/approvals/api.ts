@@ -40,7 +40,8 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened';
+  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened'
+  | 'receipt_replaced' | 'receipt_removed' | 'receipt_correction_requested' | 'receipt_correction_approved' | 'receipt_correction_rejected';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
@@ -157,6 +158,52 @@ export interface ApprovalRequest {
   can_resend_audit?: boolean;
   /** مدير مركزي (تنفيذي/نظام) والطلب أُغلق «تدقيق تلقائي»: إعادته «لم يدقق» لفرصة جديدة. */
   can_reopen_audit?: boolean;
+  /** رفعت الإيصال ولم يطّلع عليه غيري ولم يكتب المدقق بعده: حذف/استبدال مباشر. */
+  can_edit_receipt?: boolean;
+  /** سبب قفل تعديل الإيصال: viewed | auditor_message (فارغ = التعديل مُتاح). */
+  receipt_lock_reason?: string;
+  /** رفعت الإيصال وقُفل: يمكنني إرسال طلب تصحيح (سبب + إيصال جديد). */
+  can_request_receipt_correction?: boolean;
+  /** طلب التصحيح المعلّق لهذا الطلب (إن وُجد). */
+  pending_receipt_correction?: ReceiptCorrectionInfo | null;
+  /** سجل نسخ الإيصالات بمن رفع كل نسخة ومن شاهدها (صفحة الطلب فقط). */
+  execution_receipts?: ExecutionReceiptInfo[];
+  /** طلبات تصحيح الإيصال وقراراتها (صفحة الطلب فقط). */
+  receipt_corrections?: ReceiptCorrectionInfo[];
+}
+
+export interface ReceiptViewInfo {
+  viewer: UserRef;
+  first_viewed_at: string;
+  last_viewed_at: string;
+  views_count: number;
+}
+
+export interface ExecutionReceiptInfo {
+  id: string;
+  file: FileRef;
+  uploaded_by: UserRef;
+  created_at: string;
+  superseded_at: string | null;
+  end_reason: '' | 'removed' | 'replaced' | 'corrected' | 'audit_resend';
+  end_reason_label: string;
+  ended_by: UserRef | null;
+  is_current: boolean;
+  views: ReceiptViewInfo[];
+}
+
+export interface ReceiptCorrectionInfo {
+  id: string;
+  old_file: FileRef;
+  new_file: FileRef;
+  requested_by: UserRef;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: string;
+  decided_by: UserRef | null;
+  decided_at: string | null;
+  decision_note: string;
+  can_decide: boolean;
 }
 
 export type FileKind = 'sign' | 'view';
@@ -286,6 +333,39 @@ export const approvalsApi = {
   },
   notExecuted: (id: string, note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
+  /** رافع الإيصال قبل الاطلاع: استبداله بملف جديد. */
+  replaceReceipt: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return rawFetch(`/approvals/${id}/execution-receipt/replace/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
+      async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new ApiError(res.status, data);
+        return data as ApprovalRequest;
+      },
+    );
+  },
+  /** رافع الإيصال قبل الاطلاع: حذفه (يُحفظ في السجل دون فقدانه). */
+  deleteReceipt: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/execution-receipt/delete/`, { method: 'POST' }),
+  /** رافع الإيصال المقفل: طلب تصحيح (سبب + الإيصال الجديد). */
+  requestReceiptCorrection: (id: string, body: { reason: string; file: File }) => {
+    const form = new FormData();
+    form.append('reason', body.reason);
+    form.append('file', body.file, body.file.name);
+    return rawFetch(`/approvals/${id}/receipt-corrections/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
+      async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new ApiError(res.status, data);
+        return data as ApprovalRequest;
+      },
+    );
+  },
+  /** المدقق أو المدير التنفيذي: اعتماد/رفض طلب التصحيح (أول قرار يحسم). */
+  decideReceiptCorrection: (id: string, correctionId: string, decision: 'approve' | 'reject', note: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/receipt-corrections/${correctionId}/${decision}/`, {
+      method: 'POST',
+      body: { note },
+    }),
   /** مدير مركزي: «تدقيق تلقائي» يعود «لم يدقق» بمهلة جديدة كاملة للمدقق. */
   reopenAudit: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/audit-reopen/`, { method: 'POST' }),
   forCorrespondence: (correspondenceId: string) =>
@@ -470,4 +550,9 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
   audit_auto_passed: 'انتهت مهلة تدقيقه — أُغلق «تدقيق تلقائي»',
   audit_reopened: 'أُعيد فتح التدقيق — فرصة جديدة للمدقق',
+  receipt_replaced: 'استبدل إيصال التنفيذ',
+  receipt_removed: 'حذف إيصال التنفيذ',
+  receipt_correction_requested: 'طلب تصحيح إيصال التنفيذ',
+  receipt_correction_approved: 'اعتمد تصحيح إيصال التنفيذ',
+  receipt_correction_rejected: 'رفض تصحيح إيصال التنفيذ',
 };

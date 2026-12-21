@@ -117,6 +117,13 @@ def purge(user: User) -> dict:
 
         kept |= set(BranchAuditEvent.files.through.objects.filter(storedfile__uploader=user)
                     .values_list("storedfile_id", flat=True))
+        # Execution receipts and their correction requests keep every version.
+        from apps.approvals.models import ExecutionReceipt, ExecutionReceiptCorrection
+
+        kept |= set(ExecutionReceipt.objects.filter(uploaded_by=user).values_list("file_id", flat=True))
+        kept |= set(
+            ExecutionReceiptCorrection.objects.filter(new_file__uploader=user).values_list("new_file_id", flat=True)
+        )
         orphans = StoredFile.objects.filter(uploader=user, deleted_at__isnull=True).exclude(
             id__in=EncryptedAttachment.objects.values("stored_file_id")
         ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id")).exclude(id__in=kept)

@@ -405,6 +405,7 @@ async function main() {
     // تحديد عدة موظفين وحذفهم معًا.
     await runPython(
       "from apps.accounts.models import User; " +
+        "User.objects.filter(username__in=('bulk.one', 'bulk.two', 'bulk.keep')).delete(); " +
         "[User.objects.create(username=n, full_name=n) for n in ('bulk.one', 'bulk.two', 'bulk.keep')]",
     );
     await admin.page.reload();
@@ -2110,6 +2111,112 @@ async function main() {
       await chips.filter({ hasText: 'كل المراحل' }).click().catch(() => undefined);
       check('«مرحلة الطلب»: الموقّع ورقيًا تحت «عند المنفّذ مباشرة» لا «عند المعتمدين»، والعدد يطابق القائمة',
         shownDirect && n === rowsNow && notUnderApprovers, `direct=${shownDirect} chip=${n} label=${directLabel} rows=${rowsNow} notApprovers=${notUnderApprovers}`);
+    }
+
+    {
+      // تعديل إيصال التنفيذ وطلب تصحيحه: قبل الاطلاع تعديل مباشر (استبدال/حذف مع بقاء النسخ)،
+      // وبعد الاطلاع يُقفل ويطلب رافعه تصحيحًا يبتّ فيه المدقق مستقلين، والقرار الأول يحسم.
+      section('8هـ-2) تعديل إيصال التنفيذ وطلب تصحيحه');
+      const pid = presignedUrl.split('/').pop();
+      const reset = () => runPython(
+        'from apps.approvals.models import ApprovalRequest as R; ' +
+          `R.objects.filter(id=${JSON.stringify(pid)}).update(status="approved", completed_at=None, execution_file=None, audit_state="", auditor=None, execution_blocked_at=None, decided_at=None)`,
+      ).catch(() => undefined);
+      // نجعل خالد الدوسري مدققًا لنوع «إجازة موقّعة» — يُنسخ إلى الطلب عند التنفيذ.
+      await runPython(
+        'from apps.accounts.models import User; from apps.approvals.models import ApprovalWorkflow as W; ' +
+          'W.objects.filter(name="إجازة موقّعة").update(auditor=User.objects.get(username="manager"))',
+      ).catch(() => undefined);
+
+      // أ) التعديل المباشر قبل الاطلاع: استبدال ثم حذف، والنسخ تبقى في السجل.
+      await reset();
+      await mohamed2.page.goto(presignedUrl);
+      await mohamed2.page.getByTestId('execute-panel').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mohamed2.page.setInputFiles('#execute-file', reqPdf).catch(() => undefined);
+      await mohamed2.page.getByTestId('execute-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const editBox = await mohamed2.page.getByTestId('receipt-edit-box').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mohamed2.page.getByTestId('receipt-replace-open').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.setInputFiles('#receipt-replace-file', reqPdf).catch(() => undefined);
+      await mohamed2.page.getByTestId('receipt-replace-submit').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.getByTestId('receipt-history').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mohamed2.page.getByTestId('receipt-delete-open').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.getByTestId('receipt-delete-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const receiptGone = await mohamed2.page.locator('[data-testid="execution-info"] button:has-text("إيصال التنفيذ")')
+        .waitFor({ state: 'detached', timeout: 15000 }).then(() => true).catch(() => false);
+      const directDb = await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; from apps.correspondence.models import StoredFile as S; ' +
+          `r = R.objects.get(id=${JSON.stringify(pid)}); ` +
+          'assert r.status == "completed" and r.execution_file_id is None; ' +
+          'rows = sorted(r.execution_receipts.values_list("end_reason", flat=True)); ' +
+          'assert rows == ["removed", "replaced"], rows; ' +
+          'assert all(S.objects.get(id=f).deleted_at is None for f in r.execution_receipts.values_list("file_id", flat=True))',
+      ).then(() => true).catch(() => false);
+      check('الإيصال قبل الاطلاع: استبدال وحذف مباشران من صفحة الطلب، والنسخ القديمة محفوظة في السجل دون فقدان',
+        editBox && receiptGone && directDb, `edit=${editBox} gone=${receiptGone} db=${directDb}`);
+
+      // ب) الاطلاع يقفل التعديل المباشر ويظهر «طلب تصحيح الإيصال».
+      await reset();
+      await mohamed2.page.goto(presignedUrl);
+      await mohamed2.page.setInputFiles('#execute-file', reqPdf).catch(() => undefined);
+      await mohamed2.page.getByTestId('execute-submit').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.locator('[data-testid="execution-info"] button:has-text("إيصال التنفيذ")').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await ahmed.page.goto(presignedUrl);
+      const [viewDl] = await Promise.all([
+        ahmed.page.waitForEvent('download', { timeout: 20000 }).catch(() => null),
+        ahmed.page.locator('button:has-text("إيصال التنفيذ")').click({ timeout: 15000 }).catch(() => undefined),
+      ]);
+      await mohamed2.page.reload();
+      const lockBox = await mohamed2.page.getByTestId('receipt-correction-box').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const lockText = await mohamed2.page.getByTestId('receipt-correction-box').innerText({ timeout: 5000 }).catch(() => '');
+      const viewedReason = lockText.includes('اطّلع مشارك آخر');
+      const viewersDb = await runPython(
+        'from apps.approvals.models import ExecutionReceiptView as V; ' +
+          'assert V.objects.filter(viewer__username="ahmed").exists()',
+      ).then(() => true).catch(() => false);
+      check('بعد الاطلاع: تنزيل الإيصال يقفل التعديل المباشر ويُظهر «طلب تصحيح الإيصال»، ويُسجَّل المشاهد بوقته',
+        Boolean(viewDl) && lockBox && viewedReason && viewersDb,
+        `dl=${Boolean(viewDl)} box=${lockBox} reason=${viewedReason} db=${viewersDb}`);
+
+      // ج) رافع الإيصال يطلب تصحيحًا ← المدقق يعتمد ← الإيصال الجديد يصبح الحالي والطلب على حاله.
+      await mohamed2.page.getByTestId('receipt-correction-open').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.fill('#receipt-correction-reason', 'أرفقت إيصالًا خاطئًا بالخطأ').catch(() => undefined);
+      await mohamed2.page.setInputFiles('#receipt-correction-file', reqPdf).catch(() => undefined);
+      await mohamed2.page.getByTestId('receipt-correction-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const statusBox = await mohamed2.page.getByTestId('receipt-correction-status').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const askDb = await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+          `r = R.objects.get(id=${JSON.stringify(pid)}); c = r.receipt_corrections.get(status="pending"); ` +
+          'assert c.reason_enc; ' +
+          'assert N.objects.filter(user=r.auditor, ref_id=r.id, kind="approval_receipt_correction_requested").exists()',
+      ).then(() => true).catch(() => false);
+      await manager.page.goto(presignedUrl);
+      const reviewPanel = await manager.page.getByTestId('receipt-correction-review').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await manager.page.getByTestId('correction-approve-open').click({ timeout: 10000 }).catch(() => undefined);
+      await manager.page.getByTestId('correction-approve-submit').click({ timeout: 10000 }).catch(() => undefined);
+      await manager.page.locator('[data-testid="receipt-history"] summary').click({ timeout: 10000 }).catch(() => undefined);
+      const correctedShown = await manager.page.locator('[data-testid="receipt-corrections-history"]:has-text("اعتُمد التصحيح")')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const approveDb = await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; from apps.correspondence.models import StoredFile as S; ' +
+          'from apps.notifications.models import Notification as N; from apps.audit.models import AuditLog as L; ' +
+          `r = R.objects.get(id=${JSON.stringify(pid)}); c = r.receipt_corrections.get(); ` +
+          'assert r.status == "completed" and r.execution_file_id == c.new_file_id; ' +
+          'assert r.execution_receipts.filter(end_reason="corrected").count() == 1; ' +
+          'assert all(S.objects.get(id=f).deleted_at is None for f in r.execution_receipts.values_list("file_id", flat=True)); ' +
+          'assert N.objects.filter(user=r.executor, ref_id=r.id, kind="approval_receipt_correction_approved").exists(); ' +
+          'assert L.objects.filter(action="approval_receipt_correction_approved", target_id=r.id).exists(); ' +
+          'assert "receipt_correction_requested" in list(r.events.values_list("kind", flat=True))',
+      ).then(() => true).catch(() => false);
+      check('طلب التصحيح: رافع الإيصال يرسله بسبب وملف ← المدقق يعتمد مستقلًا ← الإيصال الجديد حالي والطلب والتدقيق على حالهما',
+        statusBox && askDb && reviewPanel && correctedShown && approveDb,
+        `status=${statusBox} ask=${askDb} review=${reviewPanel} shown=${correctedShown} db=${approveDb}`);
+
+      // د) القرار الثاني بعد الحسم مرفوض: تختفي لوحة المراجعة ولا يُنشأ قرار جديد.
+      const secondPanel = (await manager.page.getByTestId('receipt-correction-review').count()) === 0;
+      const secondDb = await runPython(
+        'from apps.approvals.models import ExecutionReceiptCorrection as C; assert C.objects.count() == 1',
+      ).then(() => true).catch(() => false);
+      check('قرار ثانٍ بعد الحسم: تختفي لوحة المراجعة ولا يُنشأ قرار جديد', secondPanel && secondDb, `panel=${secondPanel} db=${secondDb}`);
     }
 
     section('8و) التذكيرات');

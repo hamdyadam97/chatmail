@@ -89,7 +89,46 @@ def _file_dict(f) -> dict:
     }
 
 
-def request_dict(req: ApprovalRequest, viewer) -> dict:
+def _receipt_dict(r) -> dict:
+    return {
+        "id": str(r.id),
+        "file": file_meta(r.file),
+        "uploaded_by": _user_ref(r.uploaded_by),
+        "created_at": r.created_at.isoformat(),
+        "superseded_at": r.superseded_at.isoformat() if r.superseded_at else None,
+        "end_reason": r.end_reason,
+        "end_reason_label": r.get_end_reason_display(),
+        "ended_by": _user_ref(r.ended_by) if r.ended_by_id else None,
+        "is_current": r.superseded_at is None,
+        "views": [
+            {
+                "viewer": _user_ref(v.viewer),
+                "first_viewed_at": v.first_viewed_at.isoformat(),
+                "last_viewed_at": v.last_viewed_at.isoformat(),
+                "views_count": v.views_count,
+            }
+            for v in r.views.all()
+        ],
+    }
+
+
+def _correction_dict(c, viewer, req) -> dict:
+    return {
+        "id": str(c.id),
+        "old_file": file_meta(c.old_receipt.file),
+        "new_file": file_meta(c.new_file),
+        "requested_by": _user_ref(c.requested_by),
+        "reason": services.correction_reason(c),
+        "status": c.status,
+        "created_at": c.created_at.isoformat(),
+        "decided_by": _user_ref(c.decided_by) if c.decided_by_id else None,
+        "decided_at": c.decided_at.isoformat() if c.decided_at else None,
+        "decision_note": services.correction_decision_note(c),
+        "can_decide": services.can_decide_receipt_correction(viewer, req, c),
+    }
+
+
+def request_dict(req: ApprovalRequest, viewer, *, detail: bool = False) -> dict:
     steps = []
     for step in req.steps.prefetch_related("approvers__user", "decisions__approver").order_by("step_order"):
         by_slot = {str(d.slot_user_id): d for d in step.decisions.all() if d.round == req.round}
@@ -114,6 +153,30 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
     c = req.correspondence
     signed_request = services.is_signed_request(req)
     content = correspondence_content(c) or {}
+    can_edit_receipt = False
+    receipt_lock = ""
+    can_request_correction = False
+    pending_correction = None
+    receipt_history = detail and (
+        req.execution_file_id is not None or req.execution_receipts.exists()
+    )
+    if req.status == "completed" and req.execution_file_id:
+        involved = detail or viewer.id in {req.executor_id, req.auditor_id} or services.is_executive(viewer)
+        if involved:
+            receipt = services.current_receipt(req)
+            receipt_lock = services.receipt_lock_reason(req, receipt)
+            can_edit_receipt = (
+                receipt is not None and receipt.uploaded_by_id == viewer.id
+                and not services._has_pending_correction(req) and receipt_lock == ""
+            )
+            can_request_correction = (
+                receipt is not None and receipt.uploaded_by_id == viewer.id
+                and not services._has_pending_correction(req) and receipt_lock != ""
+            )
+            pending = req.receipt_corrections.filter(status="pending").select_related(
+                "old_receipt__file", "new_file", "requested_by", "decided_by"
+            ).first()
+            pending_correction = _correction_dict(pending, viewer, req) if pending else None
     return {
         "id": str(req.id),
         "correspondence": {"id": str(c.id), "reference_number": c.reference_number},
@@ -179,6 +242,21 @@ def request_dict(req: ApprovalRequest, viewer) -> dict:
         "can_audit": services.can_audit(viewer, req),
         "can_resend_audit": services.can_resend_audit(viewer, req),
         "can_reopen_audit": services.can_reopen_audit(viewer, req),
+        "can_edit_receipt": can_edit_receipt,
+        "receipt_lock_reason": receipt_lock,
+        "can_request_receipt_correction": can_request_correction,
+        "pending_receipt_correction": pending_correction,
+        "execution_receipts": (
+            [_receipt_dict(r) for r in req.execution_receipts.select_related("file", "uploaded_by", "ended_by")
+             .prefetch_related("views__viewer")]
+            if receipt_history else []
+        ),
+        "receipt_corrections": (
+            [_correction_dict(x, viewer, req) for x in req.receipt_corrections.select_related(
+                "old_receipt__file", "new_file", "requested_by", "decided_by"
+            )]
+            if receipt_history else []
+        ),
     }
 
 
@@ -328,7 +406,7 @@ class ApprovalDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, request_id):
-        return Response(request_dict(services.get_viewable(request.user, request_id), request.user))
+        return Response(request_dict(services.get_viewable(request.user, request_id), request.user, detail=True))
 
 
 class DecideSerializer(serializers.Serializer):
@@ -484,7 +562,7 @@ class ExecuteView(APIView):
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
         )
-        return Response(request_dict(req, request.user))
+        return Response(request_dict(req, request.user, detail=True))
 
 
 class AuditView(APIView):
@@ -523,7 +601,88 @@ class ResendAuditView(APIView):
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
         )
-        return Response(request_dict(req, request.user))
+        return Response(request_dict(req, request.user, detail=True))
+
+
+class ExecutionReceiptReplaceView(APIView):
+    """POST multipart {file}: the uploader replaces the execution receipt —
+    only while nobody else viewed it and the auditor wrote nothing after it."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": "أرفق ملف الإيصال الجديد."})
+        if upload.size > services.MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
+        req = services.replace_execution_receipt(request.user, req, data=upload.read(), filename=upload.name or "")
+        return Response(request_dict(req, request.user, detail=True))
+
+
+class ExecutionReceiptDeleteView(APIView):
+    """POST: the uploader removes the execution receipt while it is still editable."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        req = services.delete_execution_receipt(request.user, req)
+        return Response(request_dict(req, request.user, detail=True))
+
+
+class ReceiptCorrectionCreateView(APIView):
+    """POST multipart {reason, file}: the uploader asks for a receipt correction —
+    needed once direct editing is locked (viewed, or the auditor wrote after it)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        req = services.get_viewable(request.user, request_id)
+        reason = str(request.data.get("reason") or "")
+        if len(reason) > services.MAX_NOTE:
+            raise ValidationError({"reason": f"السبب حتى {services.MAX_NOTE} حرف."})
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": "أرفق الإيصال الجديد."})
+        if upload.size > services.MAX_REQUEST_FILE_BYTES:
+            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
+        services.request_receipt_correction(
+            request.user, req, reason=reason,
+            data=upload.read(), filename=upload.name or "",
+        )
+        req.refresh_from_db()
+        return Response(request_dict(req, request.user, detail=True), status=status.HTTP_201_CREATED)
+
+
+class ReceiptCorrectionDecideView(APIView):
+    """POST {note?}: the auditor or a central executive approves/rejects a pending
+    receipt correction independently — the first decision settles it."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+    approve = False
+
+    def post(self, request, request_id, correction_id):
+        req = services.get_viewable(request.user, request_id)
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        services.decide_receipt_correction(request.user, req, correction_id, approved=self.approve, note=note)
+        req.refresh_from_db()
+        return Response(request_dict(req, request.user, detail=True))
+
+
+class ReceiptCorrectionApproveView(ReceiptCorrectionDecideView):
+    approve = True
+
+
+class ReceiptCorrectionRejectView(ReceiptCorrectionDecideView):
+    approve = False
 
 
 class AuditReopenView(APIView):

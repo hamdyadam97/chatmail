@@ -16,6 +16,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 STEP_TYPES = [
     ("all", "جميع معتمدي الخطوة"),
@@ -346,13 +347,19 @@ class ApprovalEvent(models.Model):
         ("audit_auto_passed", "تدقيق تلقائي — انتهت مهلة المدقق"),
         # A central manager re-opened the auto-closed audit: the auditor gets a fresh chance.
         ("audit_reopened", "إعادة فتح التدقيق — فرصة جديدة للمدقق"),
+        # Execution receipt edits (only the receipt document; the request lifecycle never changes).
+        ("receipt_replaced", "استبدال إيصال التنفيذ"),
+        ("receipt_removed", "حذف إيصال التنفيذ"),
+        ("receipt_correction_requested", "طلب تصحيح إيصال التنفيذ"),
+        ("receipt_correction_approved", "اعتماد تصحيح إيصال التنفيذ"),
+        ("receipt_correction_rejected", "رفض تصحيح إيصال التنفيذ"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name="events")
     round = models.PositiveSmallIntegerField(default=1)
     step_order = models.PositiveSmallIntegerField()
-    kind = models.CharField(max_length=20, choices=KINDS)
+    kind = models.CharField(max_length=32, choices=KINDS)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     # Delegated decisions: the approver whose slot was filled.
     on_behalf_of = models.ForeignKey(
@@ -366,6 +373,92 @@ class ApprovalEvent(models.Model):
     class Meta:
         db_table = "approval_events"
         indexes = [models.Index(fields=["request", "created_at"], name="idx_approval_event_time")]
+
+
+class ExecutionReceipt(models.Model):
+    """Every execution-receipt version attached to a request. Old versions are
+    closed (``superseded_at``), never deleted from the database or storage."""
+
+    END_REASONS = [
+        ("", "الإيصال الحالي"),
+        ("removed", "حُذف قبل الاطلاع"),
+        ("replaced", "استُبدل قبل الاطلاع"),
+        ("corrected", "استُبدل بتصحيح معتمد"),
+        ("audit_resend", "استُبدل عند إعادة التدقيق"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name="execution_receipts")
+    file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    # Set to the file's upload instant on new uploads so an auditor message sent
+    # while the executor was uploading still counts as «بعد رفع الإيصال».
+    created_at = models.DateTimeField(default=timezone.now)
+    superseded_at = models.DateTimeField(null=True, blank=True)
+    end_reason = models.CharField(max_length=16, choices=END_REASONS, default="", blank=True)
+    ended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "approval_execution_receipts"
+        constraints = [
+            models.UniqueConstraint(fields=["file"], name="uq_execution_receipt_file"),
+            models.UniqueConstraint(
+                fields=["request"], condition=Q(superseded_at__isnull=True), name="uq_execution_receipt_current"
+            ),
+        ]
+        ordering = ["-created_at", "-id"]
+
+
+class ExecutionReceiptView(models.Model):
+    """A participant other than the uploader opened/previewed/downloaded the
+    receipt. Recorded from the attachment download endpoint (web and mobile)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    receipt = models.ForeignKey(ExecutionReceipt, on_delete=models.CASCADE, related_name="views")
+    viewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    first_viewed_at = models.DateTimeField(auto_now_add=True)
+    last_viewed_at = models.DateTimeField(auto_now=True)
+    views_count = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "approval_execution_receipt_views"
+        constraints = [
+            models.UniqueConstraint(fields=["receipt", "viewer"], name="uq_execution_receipt_viewer"),
+        ]
+        ordering = ["first_viewed_at", "id"]
+
+
+class ExecutionReceiptCorrection(models.Model):
+    """«طلب تصحيح الإيصال» once direct editing is locked. Either the request's
+    auditor or a central executive decides independently; the first decision
+    closes the request."""
+
+    STATUSES = [("pending", "بانتظار المراجعة"), ("approved", "معتمد"), ("rejected", "مرفوض")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name="receipt_corrections")
+    old_receipt = models.ForeignKey(ExecutionReceipt, on_delete=models.PROTECT, related_name="corrections")
+    new_file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    reason_enc = models.BinaryField()
+    status = models.CharField(max_length=12, choices=STATUSES, default="pending")
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    decision_note_enc = models.BinaryField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "approval_execution_receipt_corrections"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request"], condition=Q(status="pending"), name="uq_receipt_correction_one_pending"
+            ),
+        ]
+        ordering = ["-created_at", "-id"]
 
 
 class ApprovalDelegation(models.Model):

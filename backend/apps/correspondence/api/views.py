@@ -415,4 +415,8 @@ class AttachmentDownloadView(APIView):
 
     def get(self, request, stored_file_id):
         stored = services.get_downloadable(request.user, stored_file_id)
+        # اطلاع آخرين على إيصال التنفيذ يقفل تعديله المباشر (موقع أو تطبيق).
+        from apps.approvals.services import record_receipt_view
+
+        record_receipt_view(request.user, stored)
         return attachment_response(services.read_blob(stored), services.file_meta(stored)["name"])

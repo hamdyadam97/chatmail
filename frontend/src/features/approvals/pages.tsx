@@ -1357,6 +1357,14 @@ function ApprovalDetail({ id }: { id: string }) {
             {request.execution_file && <FileButton file={request.execution_file} label="إيصال التنفيذ" />}
           </div>
         )}
+        {request.can_edit_receipt && <ReceiptEditBox request={request} onDone={() => void refresh()} />}
+        {(request.can_request_receipt_correction || request.pending_receipt_correction) && (
+          <ReceiptCorrectionRequestBox request={request} onDone={() => void refresh()} />
+        )}
+        {request.pending_receipt_correction?.can_decide && (
+          <ReceiptCorrectionReviewPanel request={request} onDone={() => void refresh()} />
+        )}
+        {(request.execution_receipts?.length ?? 0) > 0 && <ReceiptHistorySection request={request} />}
         {request.can_execute && <ExecutePanel request={request} onDone={() => void refresh()} />}
         {request.can_audit && <AuditPanel request={request} onDone={() => void refresh()} />}
         {request.can_resend_audit && <ResendAuditPanel request={request} onDone={() => void refresh()} />}
@@ -1891,6 +1899,300 @@ function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDon
         </Button>
       </div>
     </div>
+  );
+}
+
+/** رافع الإيصال قبل الاطلاع عليه أو على رسالة من المدقق: استبداله أو حذفه مباشرة. */
+function ReceiptEditBox({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [mode, setMode] = useState<'replace' | 'delete' | ''>('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reset = () => {
+    setMode('');
+    setFile(null);
+    setError(null);
+  };
+  const act = useMutation({
+    mutationFn: () =>
+      mode === 'replace' ? approvalsApi.replaceReceipt(request.id, file!) : approvalsApi.deleteReceipt(request.id),
+    onSuccess: () => {
+      reset();
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر التعديل')),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 text-sm" data-testid="receipt-edit-box">
+      <p className="flex items-center gap-2 font-medium text-gray-900">
+        <Paperclip className="h-4 w-4 text-gray-500" />
+        الإيصال لم يطّلع عليه أحد بعد ولم يكتب المدقق بعده — يمكنك تعديله
+      </p>
+      {mode === '' ? (
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => setMode('replace')} data-testid="receipt-replace-open">
+            استبدال الإيصال
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setMode('delete')} data-testid="receipt-delete-open">
+            حذف الإيصال
+          </Button>
+        </div>
+      ) : mode === 'replace' ? (
+        <div className="space-y-2">
+          <Label htmlFor="receipt-replace-file">الإيصال الجديد (PDF أو صورة)</Label>
+          <input
+            id="receipt-replace-file"
+            type="file"
+            accept="application/pdf,image/png,image/jpeg"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+          />
+          <p className="text-xs text-gray-600">يُحفظ الإيصال القديم في سجل الإيصالات ولا يُفقد.</p>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex gap-2">
+            <Button size="sm" disabled={!file} loading={act.isPending} onClick={() => act.mutate()} data-testid="receipt-replace-submit">
+              تأكيد الاستبدال
+            </Button>
+            <Button size="sm" variant="ghost" onClick={reset}>
+              إلغاء
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-gray-700">
+            حذف الإيصال الحالي؟ يُحفظ في سجل الإيصالات ولا يُفقد من النظام، ويبقى الطلب «منفَّذًا» بدون إيصال مرفق.
+          </p>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex gap-2">
+            <Button size="sm" variant="danger" loading={act.isPending} onClick={() => act.mutate()} data-testid="receipt-delete-submit">
+              نعم، احذف الإيصال
+            </Button>
+            <Button size="sm" variant="ghost" onClick={reset}>
+              إلغاء
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** رافع الإيصال بعد قفله (اطّلاع أو رسالة المدقق): طلب التصحيح، أو متابعة طلبه المعلّق. */
+function ReceiptCorrectionRequestBox({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const pending = request.pending_receipt_correction;
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const send = useMutation({
+    mutationFn: () => approvalsApi.requestReceiptCorrection(request.id, { reason, file: file! }),
+    onSuccess: () => {
+      setReason('');
+      setFile(null);
+      setOpen(false);
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر إرسال الطلب')),
+  });
+  const lockLabel =
+    request.receipt_lock_reason === 'auditor_message'
+      ? 'أرسل المدقق رسالة أو ملاحظة بعد رفع الإيصال'
+      : 'اطّلع مشارك آخر على الإيصال';
+  if (pending) {
+    return (
+      <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-3 text-sm" data-testid="receipt-correction-status">
+        <p className="font-medium text-amber-900">
+          طلب تصحيح الإيصال قيد المراجعة — بانتظار {request.auditor?.full_name ?? 'المدقق'} أو المدير التنفيذي
+        </p>
+        <p className="text-gray-700">السبب: {pending.reason}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-gray-500">الإيصال الجديد المقترح:</span>
+          <FileButton file={pending.new_file} label={pending.new_file.name} />
+        </div>
+      </div>
+    );
+  }
+  if (!request.can_request_receipt_correction) return null;
+  return (
+    <div className="space-y-3 rounded-lg border border-amber-200 bg-white p-4 text-sm" data-testid="receipt-correction-box">
+      <p className="flex items-center gap-2 font-medium text-gray-900">
+        <Lock className="h-4 w-4 text-amber-700" />
+        {lockLabel} — التعديل المباشر غير متاح
+      </p>
+      {open ? (
+        <>
+          <div>
+            <Label htmlFor="receipt-correction-reason">سبب طلب التصحيح</Label>
+            <textarea
+              id="receipt-correction-reason"
+              value={reason}
+              maxLength={1000}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+              className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+            />
+          </div>
+          <div>
+            <Label htmlFor="receipt-correction-file">الإيصال الجديد (PDF أو صورة)</Label>
+            <input
+              id="receipt-correction-file"
+              type="file"
+              accept="application/pdf,image/png,image/jpeg"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+            />
+          </div>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex gap-2">
+            <Button size="sm" disabled={!reason.trim() || !file} loading={send.isPending} onClick={() => send.mutate()} data-testid="receipt-correction-submit">
+              إرسال طلب التصحيح
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              إلغاء
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="receipt-correction-open">
+          طلب تصحيح الإيصال
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** المدقق أو المدير التنفيذي: مراجعة طلب التصحيح واعتماده أو رفضه — أول قرار يحسم. */
+function ReceiptCorrectionReviewPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const pending = request.pending_receipt_correction!;
+  const [mode, setMode] = useState<'approve' | 'reject' | ''>('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: () => approvalsApi.decideReceiptCorrection(request.id, pending.id, mode as 'approve' | 'reject', note),
+    onSuccess: () => {
+      setMode('');
+      setNote('');
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر البتّ في الطلب')),
+  });
+  return (
+    <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 text-sm" data-testid="receipt-correction-review">
+      <p className="flex items-center gap-2 font-medium text-gray-900">
+        <FilePlus2 className="h-4 w-4 text-indigo-700" />
+        طلب تصحيح إيصال التنفيذ من {pending.requested_by.full_name}
+      </p>
+      <p className="text-gray-700">
+        <span className="font-medium">السبب:</span> {pending.reason}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-gray-500">الإيصال المقترح:</span>
+        <FileButton file={pending.new_file} label={pending.new_file.name} />
+      </div>
+      {mode === '' ? (
+        <div className="flex gap-2">
+          <Button size="sm" variant="primary" onClick={() => setMode('approve')} data-testid="correction-approve-open">
+            اعتماد التصحيح
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setMode('reject')} data-testid="correction-reject-open">
+            رفض التصحيح
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-md border border-gray-200 bg-white p-3">
+          <Label htmlFor="correction-note">{mode === 'reject' ? 'سبب الرفض (إلزامي)' : 'ملاحظة (اختيارية)'}</Label>
+          <textarea
+            id="correction-note"
+            value={note}
+            maxLength={1000}
+            onChange={(e) => setNote(e.target.value)}
+            rows={2}
+            className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+          />
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant={mode === 'reject' ? 'danger' : 'primary'}
+              disabled={mode === 'reject' && !note.trim()}
+              loading={act.isPending}
+              onClick={() => act.mutate()}
+              data-testid={mode === 'reject' ? 'correction-reject-submit' : 'correction-approve-submit'}
+            >
+              {mode === 'reject' ? 'تأكيد الرفض' : 'تأكيد الاعتماد'}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setMode(''); setNote(''); setError(null); }}>
+              إلغاء
+            </Button>
+          </div>
+          <p className="text-xs text-gray-600">
+            قرارك مستقل — موافقتك أو رفضك تحسم الطلب، ولا يعيد فتح دورة الطلب ولا التوقيعات ولا التدقيق.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** سجل الإيصالات: النسخ السابقة ومن شاهد كل نسخة ومتى، وطلبات التصحيح وقراراتها. */
+function ReceiptHistorySection({ request }: { request: ApprovalRequest }) {
+  const receipts = request.execution_receipts ?? [];
+  const corrections = request.receipt_corrections ?? [];
+  if (!receipts.length) return null;
+  return (
+    <details className="rounded-lg border border-gray-200 bg-white p-3 text-sm" data-testid="receipt-history">
+      <summary className="cursor-pointer select-none font-medium text-gray-900">سجل الإيصالات ({receipts.length})</summary>
+      <ul className="mt-3 space-y-3">
+        {receipts.map((r) => (
+          <li key={r.id} className="space-y-1 rounded-md border border-gray-100 bg-gray-50/60 p-2.5" data-testid="receipt-version">
+            <div className="flex flex-wrap items-center gap-2">
+              <FileButton file={r.file} label={r.file.name} />
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-xs',
+                  r.is_current ? 'bg-emerald-100 text-emerald-900' : 'bg-gray-200 text-gray-700',
+                )}
+              >
+                {r.is_current ? 'الحالي' : r.end_reason_label}
+              </span>
+            </div>
+            <p className="text-xs text-gray-600">
+              رفعه {r.uploaded_by.full_name} — {formatDate(r.created_at)}
+              {!r.is_current && r.ended_by && r.superseded_at
+                ? ` · ${r.end_reason_label} بواسطة ${r.ended_by.full_name} — ${formatDate(r.superseded_at)}`
+                : ''}
+            </p>
+            {r.views.length > 0 && (
+              <p className="text-xs text-gray-600" data-testid="receipt-viewers">
+                شاهده:{' '}
+                {r.views
+                  .map((v) => `${v.viewer.full_name} (${formatDate(v.first_viewed_at)}${v.views_count > 1 ? ` — ${v.views_count} مرات` : ''})`)
+                  .join('، ')}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      {corrections.length > 0 && (
+        <div className="mt-3 space-y-1.5 border-t border-gray-100 pt-3" data-testid="receipt-corrections-history">
+          <p className="text-xs font-medium text-gray-700">طلبات التصحيح:</p>
+          <ul className="space-y-1.5">
+            {corrections.map((c) => (
+              <li key={c.id} className="text-xs text-gray-600">
+                {c.requested_by.full_name} — {formatDate(c.created_at)} — «{c.reason}» —{' '}
+                {c.status === 'pending'
+                  ? 'بانتظار المراجعة'
+                  : c.status === 'approved'
+                    ? `اعتُمد التصحيح بواسطة ${c.decided_by?.full_name ?? ''} — ${formatDate(c.decided_at)}${c.decision_note ? ` — «${c.decision_note}»` : ''}`
+                    : `رُفض التصحيح بواسطة ${c.decided_by?.full_name ?? ''} — ${formatDate(c.decided_at)}${c.decision_note ? ` — «${c.decision_note}»` : ''}`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </details>
   );
 }
 
