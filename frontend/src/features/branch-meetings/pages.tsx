@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CalendarCheck2, CheckCircle2, MapPin, Smartphone, Users } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarCheck2, CheckCircle2, MapPin, Plus, Smartphone, Users, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
@@ -17,12 +17,15 @@ import {
   branchMeetingsApi,
   clock,
   DEPT_LABEL,
+  KIND_LABEL,
   REASON_LABEL,
   ROLE_LABEL,
   STATUS_LABEL,
   WEEKDAYS,
   type CardStatus,
   type Department,
+  type FieldKind,
+  type ItemField,
   type Meeting,
   type MeetingItem,
   type MeetingSettings,
@@ -302,12 +305,14 @@ function parseCoords(text: string): [number, number] | null {
 
 type SiteDraft = { enabled: boolean; coords: string; radius: string };
 
-function BranchSettingsRow({ b, draft, heads, onDraft, onHead }: {
+function BranchSettingsRow({ b, draft, heads, quality, onDraft, onHead, onQuality }: {
   b: MeetingSettings['branches'][number];
   draft: SiteDraft;
   heads: Partial<Record<Department, string | null>>;
+  quality: string[] | undefined;
   onDraft: (d: SiteDraft) => void;
   onHead: (dept: Department, id: string | null) => void;
+  onQuality: (ids: string[]) => void;
 }) {
   const coordsOk = !draft.coords.trim() || parseCoords(draft.coords) !== null;
   return (
@@ -348,8 +353,95 @@ function BranchSettingsRow({ b, draft, heads, onDraft, onHead }: {
             />
           );
         })}
+        <RecipientPicker
+          id={`bm-quality-${b.id}`}
+          label="متابعة الجودة (يقرأ محاضر الفرع)"
+          value={quality ?? b.quality.map((q) => q.id)}
+          onChange={(v) => onQuality(v.slice(0, 10))}
+        />
       </div>
     </div>
+  );
+}
+
+/** «خانات تقارير الأقسام» المشتركة لكل الفروع: تُضاف وتُزال من هنا؛ التقارير المكتوبة تحتفظ بقيمها. */
+function SharedFieldsCard({ data }: { data: MeetingSettings }) {
+  const queryClient = useQueryClient();
+  const [dept, setDept] = useState<Department>('finance');
+  const [label, setLabel] = useState('');
+  const [kind, setKind] = useState<FieldKind>('text');
+  const [required, setRequired] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
+  const add = useMutation({
+    mutationFn: () => branchMeetingsApi.addField({ department: dept, label, kind, required, branch_id: null }),
+    onSuccess: () => {
+      setLabel('');
+      setRequired(false);
+      setError(null);
+      refresh();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إضافة الخانة')),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => branchMeetingsApi.removeField(id),
+    onSuccess: refresh,
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إزالة الخانة')),
+  });
+  const fields = data.fields.filter((f) => f.department === dept);
+  return (
+    <Card className="space-y-3 p-4" data-testid="bm-fields">
+      <div>
+        <h3 className="font-semibold text-gray-900">خانات تقارير الأقسام</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          كل قسم يملأ تقريره اليومي من الخانات دي، والمدير يعتمده. الخانة اللي تتشال تختفي من التقارير الجديدة بس، والتقارير المكتوبة قبلها تفضل بقيمها. رئيس القسم يقدر يزود خانات خاصة بفرعه من المحضر.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {(Object.keys(DEPT_LABEL) as Department[]).map((d) => (
+          <Chip key={d} active={dept === d} onClick={() => setDept(d)}>
+            {DEPT_LABEL[d]}
+          </Chip>
+        ))}
+      </div>
+      <ul className="divide-y divide-gray-100 text-sm" data-testid="bm-fields-list">
+        {fields.map((f) => (
+          <li key={f.id} className="flex items-center justify-between gap-2 py-1.5" data-testid="bm-shared-field" data-label={f.label}>
+            <span>
+              {f.label} <span className="text-xs text-gray-500">({KIND_LABEL[f.kind]}{f.required ? ' · مطلوبة' : ''})</span>
+            </span>
+            <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => remove.mutate(f.id)} data-testid="bm-shared-field-remove">
+              إزالة
+            </button>
+          </li>
+        ))}
+        {!fields.length && <li className="py-2 text-gray-400">لا خانات لهذا القسم.</li>}
+      </ul>
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_9rem_auto_auto]">
+        <div>
+          <Label htmlFor="bm-field-label">خانة جديدة في {DEPT_LABEL[dept]}</Label>
+          <Input id="bm-field-label" value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="bm-field-kind">النوع</Label>
+          <select id="bm-field-kind" value={kind} onChange={(e) => setKind(e.target.value as FieldKind)} className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+            {(Object.keys(KIND_LABEL) as FieldKind[]).map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABEL[k]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <label className="flex items-center gap-1.5 pb-2 text-sm">
+          <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
+          مطلوبة
+        </label>
+        <Button size="sm" variant="outline" disabled={!label.trim()} loading={add.isPending} onClick={() => add.mutate()} data-testid="bm-field-add">
+          إضافة الخانة
+        </Button>
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+    </Card>
   );
 }
 
@@ -359,6 +451,7 @@ function SettingsPanel() {
   const [values, setValues] = useState<Record<string, number | number[]>>({});
   const [sites, setSites] = useState<Record<string, SiteDraft>>({});
   const [heads, setHeads] = useState<Record<string, Partial<Record<Department, string | null>>>>({});
+  const [quality, setQuality] = useState<Record<string, string[]>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [leaveUser, setLeaveUser] = useState<string[]>([]);
@@ -379,13 +472,14 @@ function SettingsPanel() {
         const c = parseCoords(d.coords);
         sitesOut[id] = { enabled: d.enabled, latitude: c ? c[0] : null, longitude: c ? c[1] : null, radius_m: d.radius ? Number(d.radius) : null };
       }
-      return branchMeetingsApi.saveSettings({ ...values, sites: sitesOut, heads });
+      return branchMeetingsApi.saveSettings({ ...values, sites: sitesOut, heads, quality });
     },
     onSuccess: (out) => {
       apply(out);
       setValues({});
       setSites({});
       setHeads({});
+      setQuality({});
       setError(null);
       setMessage('تم الحفظ');
     },
@@ -421,7 +515,7 @@ function SettingsPanel() {
     setMessage(null);
   };
   const offDays = val('off_days');
-  const dirty = Object.keys(values).length + Object.keys(sites).length + Object.keys(heads).length > 0;
+  const dirty = Object.keys(values).length + Object.keys(sites).length + Object.keys(heads).length + Object.keys(quality).length > 0;
   const draftOf = (b: MeetingSettings['branches'][number]): SiteDraft =>
     sites[b.id] ?? { enabled: b.enabled, coords: b.latitude !== null && b.longitude !== null ? `${b.latitude}, ${b.longitude}` : '', radius: b.radius_m ? String(b.radius_m) : '' };
   return (
@@ -478,7 +572,9 @@ function SettingsPanel() {
       <Card className="overflow-hidden">
         <div className="border-b border-gray-100 p-4">
           <h3 className="font-semibold text-gray-900">الفروع ورؤساء الأقسام</h3>
-          <p className="mt-1 text-xs text-gray-500">فعّل الاجتماع للفرع بعد تحديد موقعه. رئيس كل قسم يسجّل حضوره من موبايله؛ ممكن شخص واحد يمسك أكثر من قسم.</p>
+          <p className="mt-1 text-xs text-gray-500">
+            فعّل الاجتماع للفرع بعد تحديد موقعه. رئيس كل قسم يسجّل حضوره من موبايله؛ ممكن شخص واحد يمسك أكثر من قسم. الموارد البشرية تظهر في محضر الفرع لما يتحدد لها رئيس. متابعة الجودة تقرأ محاضر الفرع وتقريره الشهري ولا تكتب فيها.
+          </p>
         </div>
         <div className="divide-y divide-gray-100">
           {data.branches.map((b) => (
@@ -487,12 +583,17 @@ function SettingsPanel() {
               b={b}
               draft={draftOf(b)}
               heads={heads[b.id] ?? {}}
+              quality={quality[b.id]}
               onDraft={(d) => {
                 setSites((p) => ({ ...p, [b.id]: d }));
                 setMessage(null);
               }}
               onHead={(dept, id) => {
                 setHeads((p) => ({ ...p, [b.id]: { ...(p[b.id] ?? {}), [dept]: id } }));
+                setMessage(null);
+              }}
+              onQuality={(ids) => {
+                setQuality((p) => ({ ...p, [b.id]: ids }));
                 setMessage(null);
               }}
             />
@@ -506,6 +607,8 @@ function SettingsPanel() {
           حفظ الإعدادات
         </Button>
       </div>
+
+      <SharedFieldsCard data={data} />
 
       <Card className="space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">الإجازات</h3>
@@ -640,12 +743,139 @@ const STATE_LABEL: Record<string, [string, string]> = {
   leave: ['في إجازة', 'text-gray-500'],
 };
 
+function shownValue(f: ItemField): string {
+  if (f.kind === 'yesno') return f.value === 'yes' ? 'نعم' : f.value === 'no' ? 'لا' : '';
+  return f.value;
+}
+
+function FieldInput({ f, value, onChange }: { f: ItemField; value: string; onChange: (v: string) => void }) {
+  const id = `bm-field-${f.id}`;
+  if (f.kind === 'yesno') {
+    return (
+      <select id={id} data-label={f.label} value={value} onChange={(e) => onChange(e.target.value)} className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
+        <option value="">—</option>
+        <option value="yes">نعم</option>
+        <option value="no">لا</option>
+      </select>
+    );
+  }
+  if (f.kind === 'number') {
+    return <Input id={id} data-label={f.label} dir="ltr" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return (
+    <textarea
+      id={id}
+      data-label={f.label}
+      rows={2}
+      maxLength={2000}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+    />
+  );
+}
+
+/** خانة خاصة بالفرع يضيفها رئيس القسم أو مدير الفرع؛ تظهر في تقارير الفرع من بعدها. */
+function AddBranchField({ meeting, item, onDone }: { meeting: Meeting; item: MeetingItem; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState('');
+  const [kind, setKind] = useState<FieldKind>('text');
+  const [error, setError] = useState<string | null>(null);
+  const add = useMutation({
+    mutationFn: () => branchMeetingsApi.addField({ department: item.department, label, kind, required: false, branch_id: meeting.branch.id }),
+    onSuccess: () => {
+      setLabel('');
+      setOpen(false);
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إضافة الخانة')),
+  });
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="flex items-center gap-1 text-xs font-medium text-primary-700 hover:underline" data-testid={`bm-newfield-open-${item.department}`}>
+        <Plus className="h-3.5 w-3.5" />
+        خانة جديدة لفرعنا
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-lg bg-gray-50 p-2">
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_8rem_auto]">
+        <div>
+          <Label htmlFor={`bm-newfield-${item.department}`}>اسم الخانة</Label>
+          <Input id={`bm-newfield-${item.department}`} value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor={`bm-newfield-kind-${item.department}`}>النوع</Label>
+          <select
+            id={`bm-newfield-kind-${item.department}`}
+            value={kind}
+            onChange={(e) => setKind(e.target.value as FieldKind)}
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+          >
+            {(Object.keys(KIND_LABEL) as FieldKind[]).map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABEL[k]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex gap-1">
+          <Button size="sm" variant="outline" disabled={!label.trim()} loading={add.isPending} onClick={() => add.mutate()} data-testid={`bm-newfield-add-${item.department}`}>
+            إضافة
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            إلغاء
+          </Button>
+        </div>
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+    </div>
+  );
+}
+
+function ApproveBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
+  const queryClient = useQueryClient();
+  const [note, setNote] = useState(item.review);
+  const [error, setError] = useState<string | null>(null);
+  const approve = useMutation({
+    mutationFn: () => branchMeetingsApi.approve(meeting.id, { department: item.department, note }),
+    onSuccess: (m) => {
+      queryClient.setQueryData(['branch-meetings', 'meeting', meeting.id], m);
+      setError(null);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الاعتماد')),
+  });
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 p-2">
+      <Label htmlFor={`bm-review-${item.department}`}>ملاحظات المدير وتوجيهاته (اختياري)</Label>
+      <textarea
+        id={`bm-review-${item.department}`}
+        rows={2}
+        maxLength={2000}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+      />
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end">
+        <Button size="sm" loading={approve.isPending} onClick={() => approve.mutate()} data-testid={`bm-approve-${item.department}`}>
+          {item.approved_at ? 'تحديث الاعتماد' : 'اعتماد التقرير'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<{ done: string; today: string; blockers: string } | null>(null);
+  const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'meeting', meeting.id] });
   const save = useMutation({
-    mutationFn: () => branchMeetingsApi.item(meeting.id, { department: item.department, ...(draft ?? item) }),
+    mutationFn: () => branchMeetingsApi.item(meeting.id, { department: item.department, values: draft ?? {} }),
     onSuccess: (m) => {
       queryClient.setQueryData(['branch-meetings', 'meeting', meeting.id], m);
       setDraft(null);
@@ -653,23 +883,15 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
   });
-  const v = draft ?? { done: item.done, today: item.today, blockers: item.blockers };
-  const field = (key: 'done' | 'today' | 'blockers', label: string) => (
-    <div>
-      <Label htmlFor={`bm-${item.department}-${key}`}>{label}</Label>
-      <textarea
-        id={`bm-${item.department}-${key}`}
-        rows={2}
-        maxLength={2000}
-        value={v[key]}
-        onChange={(e) => setDraft({ ...v, [key]: e.target.value })}
-        className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
-      />
-    </div>
-  );
-  const empty = !item.done && !item.today && !item.blockers;
+  const removeField = useMutation({
+    mutationFn: (id: string) => branchMeetingsApi.removeField(id),
+    onSuccess: refresh,
+    onError: (err) => setError(toUserMessage(err, 'تعذرت إزالة الخانة')),
+  });
+  const values: Record<string, string> = draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value]));
+  const filled = item.fields.filter((f) => f.value);
   return (
-    <div className="space-y-2 p-4" data-testid="bm-item" data-dept={item.department}>
+    <div className="space-y-3 p-4" data-testid="bm-item" data-dept={item.department}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium text-gray-900">{item.label}</p>
         <p className="text-xs text-gray-500">
@@ -679,40 +901,71 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
       </div>
       {item.can_edit ? (
         <>
-          {field('done', 'اللي اتعمل امبارح')}
-          {field('today', 'اللي هيتعمل النهارده')}
-          {field('blockers', 'المعوقات')}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {editable.map((f) => (
+              <div key={f.id} className={cn(f.kind === 'text' && 'sm:col-span-2')} data-testid="bm-field">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={`bm-field-${f.id}`}>
+                    {f.label}
+                    {f.required && <span className="text-red-600"> *</span>}
+                    {f.scope === 'branch' && <span className="text-xs font-normal text-gray-500"> (خاصة بالفرع)</span>}
+                  </Label>
+                  {f.can_remove && (
+                    <button
+                      type="button"
+                      aria-label={`إزالة خانة ${f.label}`}
+                      title="إزالة الخانة من التقارير الجديدة"
+                      onClick={() => removeField.mutate(f.id)}
+                      className="text-gray-400 hover:text-red-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <FieldInput f={f} value={values[f.id] ?? ''} onChange={(v) => setDraft({ ...values, [f.id]: v })} />
+              </div>
+            ))}
+          </div>
+          {item.fields
+            .filter((f) => f.scope === 'removed')
+            .map((f) => (
+              <p key={`${f.id}-${f.label}`} className="text-xs text-gray-500">
+                {f.label} (خانة أُزيلت): {shownValue(f)}
+              </p>
+            ))}
           {error && <p className="text-sm text-red-600">{error}</p>}
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {item.can_add_field ? <AddBranchField meeting={meeting} item={item} onDone={refresh} /> : <span />}
             <Button size="sm" disabled={!draft} loading={save.isPending} onClick={() => save.mutate()} data-testid={`bm-item-save-${item.department}`}>
-              حفظ البند
+              حفظ التقرير
             </Button>
           </div>
         </>
-      ) : empty ? (
-        <p className="text-sm text-gray-400">لم يُكتب بند.</p>
+      ) : !filled.length ? (
+        <p className="text-sm text-gray-400">لم يُكتب تقرير.</p>
       ) : (
-        <dl className="space-y-1 text-sm">
-          {item.done && (
-            <div>
-              <dt className="text-xs text-gray-500">اللي اتعمل امبارح</dt>
-              <dd className="whitespace-pre-wrap text-gray-800">{item.done}</dd>
+        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+          {filled.map((f) => (
+            <div key={`${f.id}-${f.label}`} className={cn(f.kind === 'text' && 'sm:col-span-2')}>
+              <dt className="text-xs text-gray-500">{f.label}</dt>
+              <dd className="whitespace-pre-wrap text-gray-800" data-testid="bm-field-value">
+                {shownValue(f)}
+              </dd>
             </div>
-          )}
-          {item.today && (
-            <div>
-              <dt className="text-xs text-gray-500">اللي هيتعمل النهارده</dt>
-              <dd className="whitespace-pre-wrap text-gray-800">{item.today}</dd>
-            </div>
-          )}
-          {item.blockers && (
-            <div>
-              <dt className="text-xs text-gray-500">المعوقات</dt>
-              <dd className="whitespace-pre-wrap text-gray-800">{item.blockers}</dd>
-            </div>
-          )}
+          ))}
         </dl>
       )}
+      {item.approved_at && (
+        <div className="space-y-0.5 rounded-lg bg-emerald-50 p-2 text-sm" data-testid="bm-approved">
+          <p className="flex items-center gap-1.5 font-medium text-emerald-800">
+            <BadgeCheck className="h-4 w-4" />
+            اعتمده {item.approved_by?.full_name ?? 'المدير'} {timeLabel(item.approved_at)}
+          </p>
+          {item.review && <p className="whitespace-pre-wrap text-gray-800">{item.review}</p>}
+        </div>
+      )}
+      {!item.approved_at && item.written && !meeting.open && <p className="text-xs text-amber-700">لم يعتمده المدير.</p>}
+      {item.can_approve && <ApproveBox key={item.approved_at ?? 'new'} meeting={meeting} item={item} />}
     </div>
   );
 }
@@ -804,6 +1057,8 @@ function MeetingDetail({ id }: { id: string }) {
   });
   const [closeError, setCloseError] = useState<string | null>(null);
   const close = useMutation({
+    // A refresh already on its way would bring back the open minutes (and the code panel).
+    onMutate: () => queryClient.cancelQueries({ queryKey: ['branch-meetings', 'meeting', id] }),
     mutationFn: () => branchMeetingsApi.close(id),
     onSuccess: (out) => {
       queryClient.setQueryData(['branch-meetings', 'meeting', id], out);

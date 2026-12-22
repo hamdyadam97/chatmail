@@ -1,13 +1,13 @@
-/** محضر الاجتماع اليومي: الكود (للمدير)، الحضور، بند كل قسم، القرارات، التأكيد، والقفل. */
+/** محضر الاجتماع اليومي: الكود (للمدير)، الحضور، تقرير كل قسم واعتماده، القرارات، التأكيد، والقفل. */
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CheckInPanel, MeetingStatusChip } from '@/components/branchMeetings';
 import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, Header, Loading, T, success } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
+import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type ItemField, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 
 function time(iso: string | null): string {
@@ -24,7 +24,7 @@ const STATE: Record<string, [string, string]> = {
 };
 
 function CodeBox({ id }: { id: string }) {
-  const [code, setCode] = useState<{ code: string; seconds: number } | null>(null);
+  const [code, setCode] = useState<{ code: string | null; seconds: number } | null>(null);
   const [left, setLeft] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -55,34 +55,60 @@ function CodeBox({ id }: { id: string }) {
   );
 }
 
+function shown(f: ItemField): string {
+  if (f.kind === 'yesno') return f.value === 'yes' ? 'نعم' : f.value === 'no' ? 'لا' : '';
+  return f.value;
+}
+
+function YesNo({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <View style={{ flexDirection: row, gap: 8 }}>
+      {(
+        [
+          ['yes', 'نعم'],
+          ['no', 'لا'],
+        ] as const
+      ).map(([k, label]) => (
+        <Pressable
+          key={k}
+          accessibilityRole="button"
+          accessibilityState={{ selected: value === k }}
+          onPress={() => onChange(value === k ? '' : k)}
+          style={[styles.chip, value === k && styles.chipOn]}
+        >
+          <Text style={{ color: value === k ? '#fff' : colors.text, fontSize: font.small, fontWeight: '700' }}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/** تقرير القسم: خانات يحددها المسؤول (ورئيس القسم لفرعه من الويب)، والمدير يعتمده بملاحظاته وتوجيهاته. */
 function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingItem; onSaved: (m: Meeting) => void }) {
-  const [draft, setDraft] = useState({ done: item.done, today: item.today, blockers: item.blockers });
+  const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(editable.map((f) => [f.id, f.value])));
   const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(item.review);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const set = (k: keyof typeof draft, v: string) => {
-    setDraft((d) => ({ ...d, [k]: v }));
+  const set = (id: string, v: string) => {
+    setValues((d) => ({ ...d, [id]: v }));
     setDirty(true);
   };
-  const save = async () => {
-    setBusy(true);
+  const run = async (key: string, fn: () => Promise<Meeting>) => {
+    setBusy(key);
     try {
-      onSaved(await branchMeetingsApi.item(meeting.id, { department: item.department, ...draft }));
+      onSaved(await fn());
       setDirty(false);
       setError(null);
       success();
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
-  const fields: Array<[keyof typeof draft, string]> = [
-    ['done', 'اللي اتعمل امبارح'],
-    ['today', 'اللي هيتعمل النهارده'],
-    ['blockers', 'المعوقات'],
-  ];
-  const empty = !item.done && !item.today && !item.blockers;
+  const filled = item.fields.filter((f) => f.value);
   return (
     <View style={styles.card}>
       <T style={{ fontWeight: '800' }}>{item.label}</T>
@@ -92,27 +118,74 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
       </T>
       {item.can_edit ? (
         <>
-          {fields.map(([k, label]) => (
-            <View key={k} style={{ gap: 4 }}>
-              <T style={styles.meta}>{label}</T>
-              <TextInput value={draft[k]} onChangeText={(v) => set(k, v)} multiline maxLength={2000} style={styles.input} />
+          {editable.map((f) => (
+            <View key={f.id} style={{ gap: 4 }}>
+              <T style={styles.meta}>
+                {f.label}
+                {f.required ? ' *' : ''}
+                {f.scope === 'branch' ? ' (خاصة بالفرع)' : ''}
+              </T>
+              {f.kind === 'yesno' ? (
+                <YesNo value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} />
+              ) : (
+                <TextInput
+                  value={values[f.id] ?? ''}
+                  onChangeText={(v) => set(f.id, v)}
+                  multiline={f.kind === 'text'}
+                  keyboardType={f.kind === 'number' ? 'decimal-pad' : 'default'}
+                  maxLength={2000}
+                  style={[styles.input, f.kind === 'number' && { minHeight: 0 }]}
+                />
+              )}
             </View>
           ))}
-          <ErrorBox message={error} />
-          <Button title="حفظ البند" disabled={!dirty} loading={busy} onPress={() => void save()} />
+          {item.fields
+            .filter((f) => f.scope === 'removed')
+            .map((f) => (
+              <T key={`${f.id}-${f.label}`} style={styles.meta}>
+                {f.label} (خانة أُزيلت): {shown(f)}
+              </T>
+            ))}
+          <Button
+            title="حفظ التقرير"
+            disabled={!dirty}
+            loading={busy === 'save'}
+            onPress={() => void run('save', () => branchMeetingsApi.item(meeting.id, { department: item.department, values }))}
+          />
         </>
-      ) : empty ? (
-        <T style={styles.meta}>لم يُكتب بند.</T>
+      ) : !filled.length ? (
+        <T style={styles.meta}>لم يُكتب تقرير.</T>
       ) : (
-        fields
-          .filter(([k]) => item[k])
-          .map(([k, label]) => (
-            <View key={k}>
-              <T style={styles.meta}>{label}</T>
-              <T>{item[k]}</T>
-            </View>
-          ))
+        filled.map((f) => (
+          <View key={`${f.id}-${f.label}`}>
+            <T style={styles.meta}>{f.label}</T>
+            <T>{shown(f)}</T>
+          </View>
+        ))
       )}
+      {item.approved_at && (
+        <View style={styles.approved}>
+          <Text style={{ color: colors.successText, fontWeight: '700', fontSize: font.small }}>
+            اعتمده {item.approved_by?.full_name ?? 'المدير'} {time(item.approved_at)}
+          </Text>
+          {!!item.review && <T>{item.review}</T>}
+        </View>
+      )}
+      {!item.approved_at && item.written && !meeting.open && <T style={{ color: colors.goldText, fontSize: font.tiny }}>لم يعتمده المدير.</T>}
+      {item.can_approve && (
+        <>
+          <T style={styles.meta}>ملاحظات المدير وتوجيهاته (اختياري)</T>
+          <TextInput value={note} onChangeText={setNote} multiline maxLength={2000} style={styles.input} />
+          <Button
+            title={item.approved_at ? 'تحديث الاعتماد' : 'اعتماد التقرير'}
+            variant="secondary"
+            icon="checkmark-circle-outline"
+            loading={busy === 'approve'}
+            onPress={() => void run('approve', () => branchMeetingsApi.approve(meeting.id, { department: item.department, note }))}
+          />
+        </>
+      )}
+      <ErrorBox message={error} />
     </View>
   );
 }
@@ -243,7 +316,7 @@ export default function MeetingScreen() {
             </View>
 
             {m.items.map((item) => (
-              <ItemCard key={`${item.department}-${item.updated_at ?? ''}`} meeting={m} item={item} onSaved={setM} />
+              <ItemCard key={`${item.department}-${item.updated_at ?? ''}-${item.fields.length}`} meeting={m} item={item} onSaved={setM} />
             ))}
 
             <View style={styles.card}>
@@ -311,6 +384,9 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 14, gap: 8 },
   meta: { fontSize: font.tiny, color: colors.textMuted },
   code: { fontSize: 40, fontWeight: '700', letterSpacing: 8, color: colors.navy },
+  chip: { paddingHorizontal: 18, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
+  chipOn: { backgroundColor: colors.navyFill, borderColor: colors.navyFill },
+  approved: { backgroundColor: colors.successSoft, borderRadius: radius.md, padding: 10, gap: 4 },
   input: {
     ...textRight,
     minHeight: 60,

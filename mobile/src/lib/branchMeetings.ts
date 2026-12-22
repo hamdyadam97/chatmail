@@ -8,11 +8,12 @@ export interface MeetingUserRef {
   username: string;
 }
 
-export type Department = 'finance' | 'training' | 'marketing' | 'admin';
+export type Department = 'finance' | 'training' | 'marketing' | 'admin' | 'hr';
+export type FieldKind = 'number' | 'text' | 'yesno';
 export type RemoteReason = 'visit' | 'work_task' | 'outside_meeting' | 'other_branch';
 export type MeetingStatus = 'open' | 'held' | 'partial' | 'weak' | 'missed' | 'exempt';
 export type CardStatus = MeetingStatus | 'not_started';
-export type CardRole = 'manager' | 'head' | 'regional' | 'executive' | 'witness';
+export type CardRole = 'manager' | 'head' | 'regional' | 'quality' | 'executive' | 'witness';
 
 export interface BranchRef {
   id: string;
@@ -36,16 +37,29 @@ export interface TodayCard {
   check_in_id: string | null;
 }
 
+/** خانة في تقرير القسم؛ «removed» أُزيلت بعد ما اتكتبت، و«saved» نسخة المحضر المقفول. */
+export interface ItemField {
+  id: string;
+  label: string;
+  kind: FieldKind;
+  required: boolean;
+  scope: 'shared' | 'branch' | 'removed' | 'saved';
+  value: string;
+}
+
 export interface MeetingItem {
   department: Department;
   label: string;
   author: MeetingUserRef | null;
   head: MeetingUserRef | null;
-  done: string;
-  today: string;
-  blockers: string;
+  fields: ItemField[];
+  written: boolean;
   updated_at: string | null;
+  approved_at: string | null;
+  approved_by: MeetingUserRef | null;
+  review: string;
   can_edit: boolean;
+  can_approve: boolean;
 }
 
 export interface Attendance {
@@ -113,12 +127,14 @@ export const DEPT_LABEL: Record<Department, string> = {
   training: 'قسم التدريب',
   marketing: 'قسم التسويق',
   admin: 'القسم الإداري',
+  hr: 'الموارد البشرية',
 };
 
 export const ROLE_LABEL: Record<CardRole, string> = {
   manager: 'مدير الفرع',
   head: 'رئيس قسم',
   regional: 'المدير الإقليمي',
+  quality: 'متابعة الجودة',
   executive: 'متابعة',
   witness: 'موظف بالفرع',
 };
@@ -129,11 +145,13 @@ export const branchMeetingsApi = {
   start: (body: { branch_id: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
     api<Meeting>('/branch-meetings/start/', { method: 'POST', body }),
   get: (id: string) => api<Meeting>(`/branch-meetings/${id}/`),
-  code: (id: string) => api<{ code: string; seconds: number }>(`/branch-meetings/${id}/code/`),
+  code: (id: string) => api<{ code: string | null; seconds: number }>(`/branch-meetings/${id}/code/`),
   checkIn: (id: string, body: { code: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
     api<Meeting>(`/branch-meetings/${id}/check-in/`, { method: 'POST', body }),
-  item: (id: string, body: { department: Department; done: string; today: string; blockers: string }) =>
+  item: (id: string, body: { department: Department; values: Record<string, string> }) =>
     api<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
+  approve: (id: string, body: { department: Department; note: string }) =>
+    api<Meeting>(`/branch-meetings/${id}/approve/`, { method: 'POST', body }),
   decisions: (id: string, text: string) => api<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
   confirm: (id: string, objection: string) => api<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),
   close: (id: string) => api<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),

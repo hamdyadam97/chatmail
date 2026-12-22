@@ -14,7 +14,15 @@ from django.utils import timezone
 
 from apps.audit.models import AuditLog
 from apps.branch_meetings import services
-from apps.branch_meetings.models import BranchMeeting, MeetingAttendance, MeetingItem, MeetingWarning
+from apps.branch_meetings.models import (
+    BranchMeeting,
+    MeetingAttendance,
+    MeetingItem,
+    MeetingMember,
+    MeetingWarning,
+    QualityFollower,
+    ReportField,
+)
 from apps.notifications.models import Notification
 
 from .conftest import assign_role
@@ -74,6 +82,14 @@ def org(api_client, user_factory, branch_a, branch_a2, clock):
 def _start(api_client, o, mode="in_branch", location=INSIDE, reason="", app=True):
     body = {"branch_id": str(o["branch"].id), "mode": mode, "reason": reason, "location": location}
     return api_client.post(f"{API}start/", body, format="json", **o["h"]["bm_mgr"], **(APP if app else {}))
+
+
+def _field(dept, label):
+    return str(ReportField.objects.get(department=dept, branch__isnull=True, active=True, label=label).id)
+
+
+def _item(api_client, o, who, mid, dept, values):
+    return api_client.post(f"{API}{mid}/item/", {"department": dept, "values": values}, format="json", **o["h"][who])
 
 
 def _code(o, mid):
@@ -151,11 +167,10 @@ def test_full_meeting_is_held(api_client, org, clock):
     assert _check_in(api_client, org, "bm_mkt", mid).status_code == 200
     assert _check_in(api_client, org, "bm_adm", mid, mode="remote", reason="visit").status_code == 200
     # Items: a head for their own departments, after checking in.
-    r = api_client.post(f"{API}{mid}/item/", {"department": "training", "done": "اختبار الدفعة", "today": "تسليم الشهادات"},
-                        format="json", **h["bm_fin"])
+    results = _field("training", "نتائج الاختبارات")
+    r = _item(api_client, org, "bm_fin", mid, "training", {results: "اختبار الدفعة", _field("training", "هل تمت الاختبارات؟"): "yes"})
     assert r.status_code == 200, r.content
-    assert api_client.post(f"{API}{mid}/item/", {"department": "finance", "done": "x"}, format="json",
-                           **h["bm_mkt"]).status_code == 403
+    assert _item(api_client, org, "bm_mkt", mid, "finance", {_field("finance", "الإيرادات"): "5"}).status_code == 403
     assert api_client.post(f"{API}{mid}/decisions/", {"text": "متابعة التحصيل يوميًا"}, format="json",
                            **h["bm_mkt"]).status_code == 403
     assert api_client.post(f"{API}{mid}/decisions/", {"text": "متابعة التحصيل يوميًا"}, format="json",
@@ -168,15 +183,18 @@ def test_full_meeting_is_held(api_client, org, clock):
     detail = api_client.get(f"{API}{mid}/", **h["bm_exec"]).json()
     assert detail["decisions"] == "متابعة التحصيل يوميًا"
     training = next(i for i in detail["items"] if i["department"] == "training")
-    assert training["done"] == "اختبار الدفعة" and training["author"]["id"] == str(org["fin"].id)
+    shown = {f["label"]: f["value"] for f in training["fields"]}
+    assert shown["نتائج الاختبارات"] == "اختبار الدفعة" and shown["هل تمت الاختبارات؟"] == "yes"
+    assert training["author"]["id"] == str(org["fin"].id)
     assert {a["kind"] for a in detail["attendance"]} == {"in_branch", "remote"}
     assert all(a["distance_m"] is None or a["distance_m"] < 150 for a in detail["attendance"])
     assert api_client.post(f"{API}{mid}/close/", {}, format="json", **h["bm_fin"]).status_code == 403
     r = api_client.post(f"{API}{mid}/close/", {}, format="json", **h["bm_mgr"])
     assert r.status_code == 200 and r.json()["status"] == "held" and r.json()["proofs"] == 2
+    # A code poll racing the close: no code, no error.
+    assert api_client.get(f"{API}{mid}/code/", **h["bm_mgr"]).json() == {"code": None, "seconds": 0}
     # Locked after close.
-    assert api_client.post(f"{API}{mid}/item/", {"department": "marketing", "done": "x"}, format="json",
-                           **h["bm_mkt"]).status_code == 409
+    assert _item(api_client, org, "bm_mkt", mid, "marketing", {_field("marketing", "عدد المسجلين"): "3"}).status_code == 409
     titles = Notification.objects.filter(ref_id=mid).values_list("title_generic", flat=True)
     assert all("التحصيل" not in t and "اختبار" not in t for t in titles)
 
@@ -320,3 +338,111 @@ def test_today_cards_and_report(api_client, org, clock):
     assert api_client.get(f"{API}report/?month=2026-12", **org["h"]["bm_fin"]).status_code == 403
     hist = api_client.get(f"{API}history/?month=2026-12", **org["h"]["bm_exec"]).json()
     assert [x["id"] for x in hist] == [mid]
+
+
+def test_report_fields_values_and_manager_approval(api_client, org, clock):
+    """The department's report is its fields (user decision 2026-12-22): numbers are
+    numbers, a required field must be filled, the manager approves with a sealed
+    note, an edit afterwards clears the approval, a field removed later keeps its
+    value in the reports already written."""
+    mid = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_fin", mid)
+    revenue, expenses, notes = _field("finance", "الإيرادات"), _field("finance", "المصروفات"), _field("finance", "ملاحظات مالية")
+    r = _item(api_client, org, "bm_fin", mid, "finance", {revenue: "عشرة"})
+    assert r.status_code == 400 and "رقم" in str(r.json())
+    assert _item(api_client, org, "bm_fin", mid, "finance", {revenue: ""}).status_code == 400  # empty report
+    ReportField.objects.filter(id=expenses).update(required=True)
+    r = _item(api_client, org, "bm_fin", mid, "finance", {revenue: "١٬٢٥٠"})
+    assert r.status_code == 400 and "المصروفات" in str(r.json())
+    r = _item(api_client, org, "bm_fin", mid, "finance", {revenue: "١٬٢٥٠", expenses: "300.50", notes: "تحصيل دفعة يناير"})
+    assert r.status_code == 200, r.content
+    fin = next(i for i in r.json()["items"] if i["department"] == "finance")
+    shown = {f["label"]: f["value"] for f in fin["fields"]}
+    assert shown["الإيرادات"] == "1250" and shown["المصروفات"] == "300.5" and fin["approved_at"] is None
+    assert not fin["can_approve"]  # a head does not approve
+    # The manager approves with a directive — sealed.
+    h = org["h"]
+    assert api_client.post(f"{API}{mid}/approve/", {"department": "finance", "note": "x"}, format="json",
+                           **h["bm_fin"]).status_code == 403
+    assert api_client.post(f"{API}{mid}/approve/", {"department": "marketing"}, format="json",
+                           **h["bm_mgr"]).status_code == 400  # nothing written yet
+    r = api_client.post(f"{API}{mid}/approve/", {"department": "finance", "note": "راجعوا مصروفات الصيانة"},
+                        format="json", **h["bm_mgr"])
+    fin = next(i for i in r.json()["items"] if i["department"] == "finance")
+    assert fin["approved_at"] and fin["approved_by"]["id"] == str(org["mgr"].id) and fin["review"] == "راجعوا مصروفات الصيانة"
+    item = MeetingItem.objects.get(meeting_id=mid, department="finance")
+    assert "الصيانة".encode() not in bytes(item.review_enc) and "يناير".encode() not in bytes(item.body_enc)
+    assert AuditLog.objects.filter(action="branch_meeting_item_approved").exists()
+    assert "الصيانة" not in str(list(AuditLog.objects.values_list("metadata", flat=True)))
+    # Saving the same values keeps the approval; a change clears it.
+    _item(api_client, org, "bm_fin", mid, "finance", {revenue: "1250", expenses: "300.5", notes: "تحصيل دفعة يناير"})
+    assert MeetingItem.objects.get(id=item.id).approved_at is not None
+    _item(api_client, org, "bm_fin", mid, "finance", {revenue: "1300", expenses: "300.5", notes: "تحصيل دفعة يناير"})
+    assert MeetingItem.objects.get(id=item.id).approved_at is None
+    # The administrator removes «ملاحظات مالية»: the item still shows its value.
+    assert api_client.delete(f"{API}fields/{notes}/", **h["bm_admin"]).status_code == 200
+    fin = next(i for i in api_client.get(f"{API}{mid}/", **h["bm_fin"]).json()["items"] if i["department"] == "finance")
+    removed = next(f for f in fin["fields"] if f["label"] == "ملاحظات مالية")
+    assert removed["scope"] == "removed" and removed["value"] == "تحصيل دفعة يناير"
+    api_client.post(f"{API}{mid}/close/", {}, format="json", **h["bm_mgr"])
+    closed = next(i for i in api_client.get(f"{API}{mid}/", **h["bm_exec"]).json()["items"] if i["department"] == "finance")
+    assert {f["label"] for f in closed["fields"]} >= {"الإيرادات", "المصروفات", "ملاحظات مالية"}
+    assert all(f["scope"] == "saved" for f in closed["fields"])
+
+
+def test_fields_added_and_removed_by_who_may(api_client, org, clock):
+    h, branch = org["h"], str(org["branch"].id)
+    body = {"department": "marketing", "label": "زيارات الشركات", "kind": "number", "branch_id": branch}
+    # Shared fields: the administrators only; a branch's own: its manager or that head.
+    assert api_client.post(f"{API}fields/", {**body, "branch_id": None}, format="json", **h["bm_mkt"]).status_code == 403
+    assert api_client.post(f"{API}fields/", body, format="json", **h["bm_fin"]).status_code == 403   # not marketing's head
+    assert api_client.post(f"{API}fields/", body, format="json", **h["bm_out"]).status_code == 403
+    r = api_client.post(f"{API}fields/", body, format="json", **h["bm_mkt"])
+    assert r.status_code == 201 and r.json()["scope"] == "branch"
+    assert api_client.post(f"{API}fields/", body, format="json", **h["bm_mkt"]).status_code == 409  # twice
+    own = r.json()["id"]
+    r = api_client.post(f"{API}fields/", {"department": "hr", "label": "التأمينات", "kind": "text"}, format="json", **h["bm_exec"])
+    assert r.status_code == 201 and r.json()["scope"] == "shared"
+    assert any(f["label"] == "التأمينات" for f in api_client.get(f"{API}settings/", **h["bm_admin"]).json()["fields"])
+    # The branch's field shows on its marketing report, after the shared ones.
+    mid = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_mkt", mid)
+    mkt = next(i for i in api_client.get(f"{API}{mid}/", **h["bm_mkt"]).json()["items"] if i["department"] == "marketing")
+    assert mkt["fields"][-1]["id"] == own and mkt["can_add_field"]
+    assert mkt["fields"][-1]["can_remove"] and not mkt["fields"][0]["can_remove"]  # a shared one: not theirs
+    assert api_client.delete(f"{API}fields/{mkt['fields'][0]['id']}/", **h["bm_mkt"]).status_code == 403
+    assert api_client.delete(f"{API}fields/{own}/", **h["bm_mkt"]).status_code == 200
+    f = ReportField.objects.get(id=own)
+    assert not f.active and f.removed_by == org["mkt"] and f.removed_at is not None and f.created_by == org["mkt"]
+    assert AuditLog.objects.filter(action="branch_meeting_field_removed", target_id=own).exists()
+    assert api_client.delete(f"{API}fields/{own}/", **h["bm_mkt"]).status_code == 400  # already removed
+
+
+def test_hr_department_and_quality_follower(api_client, org, clock):
+    h, branch = org["h"], org["branch"]
+    mid = _start(api_client, org).json()["id"]
+    depts = [i["department"] for i in api_client.get(f"{API}{mid}/", **h["bm_mgr"]).json()["items"]]
+    assert "hr" not in depts and depts == ["finance", "training", "marketing", "admin"]
+    # «متابعة الجودة»: set in the settings; reads today's meeting from then on.
+    assert api_client.get(f"{API}{mid}/", **h["bm_out"]).status_code == 403
+    r = api_client.put(f"{API}settings/", {
+        "heads": {str(branch.id): {"hr": str(org["adm"].id)}},
+        "quality": {str(branch.id): [str(org["out"].id)]},
+    }, format="json", **h["bm_admin"])
+    assert r.status_code == 200, r.content
+    row = next(b for b in r.json()["branches"] if b["id"] == str(branch.id))
+    assert [q["id"] for q in row["quality"]] == [str(org["out"].id)]
+    assert QualityFollower.objects.filter(branch=branch, user=org["out"]).exists()
+    assert MeetingMember.objects.get(meeting_id=mid, user=org["out"]).role == "quality"
+    detail = api_client.get(f"{API}{mid}/", **h["bm_out"])
+    assert detail.status_code == 200 and "hr" in [i["department"] for i in detail.json()["items"]]
+    assert all(not i["can_edit"] and not i["can_approve"] for i in detail.json()["items"])
+    card = next(c for c in api_client.get(f"{API}today/", **h["bm_out"]).json()["cards"] if c["branch"]["id"] == str(branch.id))
+    assert card["role"] == "quality" and card["meeting_id"] == mid
+    assert api_client.get(f"{API}report/?month=2026-12", **h["bm_out"]).status_code == 200
+    # The HR head reports on the HR fields.
+    _check_in(api_client, org, "bm_adm", mid)
+    assert _item(api_client, org, "bm_adm", mid, "hr", {_field("hr", "طلبات الاستقدام"): "طلبان"}).status_code == 200
+    # Removed from the follow-up: next meetings no longer include them.
+    api_client.put(f"{API}settings/", {"quality": {str(branch.id): []}}, format="json", **h["bm_admin"])
+    assert not QualityFollower.objects.exists()

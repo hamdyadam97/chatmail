@@ -2787,6 +2787,20 @@ async function main() {
       check('متابعة الفروع: المسؤول يفعّل الاجتماع اليومي لفرع الرياض بموقعه ويحدد رئيس القسم المالي',
         bmSaved && settingsDb, `saved=${bmSaved} db=${settingsDb}`);
 
+      // خانات تقارير الأقسام: المسؤول يزود خانة رقمية مشتركة لقسم التدريب (الخانات الافتراضية من محضر 2026-12-22).
+      const fieldsCard = ap.getByTestId('bm-fields');
+      await fieldsCard.getByRole('button', { name: 'قسم التدريب' }).click({ timeout: 10000 }).catch(() => undefined);
+      const defaultsShown = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="نتائج الاختبارات"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await fieldsCard.locator('#bm-field-label').fill('عدد الزيارات الصفية').catch(() => undefined);
+      await fieldsCard.locator('#bm-field-kind').selectOption('number').catch(() => undefined);
+      await fieldsCard.getByTestId('bm-field-add').click({ timeout: 10000 }).catch(() => undefined);
+      const sharedAdded = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="عدد الزيارات الصفية"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await fieldsCard.getByRole('button', { name: 'الموارد البشرية' }).click({ timeout: 10000 }).catch(() => undefined);
+      const hrDefaults = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="حالة نطاقات"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      if (!sharedAdded) console.log(`    لقطة: ${await shot(admin, 'bm-fields')}`);
+      check('متابعة الفروع: خانات التقارير الافتراضية موجودة (التدريب والموارد البشرية)، والمسؤول يزود خانة رقمية مشتركة',
+        defaultsShown && sharedAdded && hrDefaults, `defaults=${defaultsShown} added=${sharedAdded} hr=${hrDefaults}`);
+
       // مدير الفرع بره الفرع: يبدأ الاجتماع «عن بُعد» بسبب من الويب، والكود يظهر على شاشته.
       const mp = manager.page;
       await mp.goto(`${UI}/home`);
@@ -2813,13 +2827,31 @@ async function main() {
           'loc = {"latitude": 24.7139, "longitude": 46.6753, "accuracy": 10, "mocked": False}; ' +
           '[services.check_in(User.objects.get(username=u), m, code=services.current_code(m)[0], mode="in_branch", location=loc, from_app=True) for u in ("ahmed", "mohamed")]',
       ).then(() => true).catch(() => false);
-      // محمد يكتب بند التدريب ويؤكد، وأحمد يؤكد من الويب.
-      await mohamed2.page.goto(`${UI}/branch-meetings/${bmId}`);
-      await mohamed2.page.fill('#bm-training-done', 'اختبار الدفعة الثانية').catch(() => undefined);
-      await mohamed2.page.fill('#bm-training-blockers', 'قاعة التدريب تحت الصيانة').catch(() => undefined);
-      await mohamed2.page.getByTestId('bm-item-save-training').click({ timeout: 10000 }).catch(() => undefined);
-      await mohamed2.page.locator('#bm-training-done').waitFor({ timeout: 5000 }).catch(() => undefined);
-      await mohamed2.page.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
+      // محمد يملأ تقرير التدريب من الخانات، ويزود خانة خاصة بفرعه، ويؤكد؛ وأحمد يؤكد من الويب.
+      const op = mohamed2.page;
+      await op.goto(`${UI}/branch-meetings/${bmId}`);
+      const tItem = op.locator('[data-testid="bm-item"][data-dept="training"]');
+      await tItem.locator('[data-label="نتائج الاختبارات"]').fill('اختبار الدفعة الثانية', { timeout: 15000 }).catch(() => undefined);
+      await tItem.locator('select[data-label="هل تمت الاختبارات؟"]').selectOption('yes').catch(() => undefined);
+      await tItem.locator('[data-label="عدد الزيارات الصفية"]').fill('٢').catch(() => undefined);
+      await tItem.locator('[data-label="المعوقات"]').fill('قاعة التدريب تحت الصيانة').catch(() => undefined);
+      await tItem.getByTestId('bm-item-save-training').click({ timeout: 10000 }).catch(() => undefined);
+      await op.waitForFunction(() => document.querySelector('[data-testid="bm-item-save-training"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
+      await tItem.getByTestId('bm-newfield-open-training').click({ timeout: 10000 }).catch(() => undefined);
+      await tItem.locator('#bm-newfield-training').fill('زيارات أولياء الأمور').catch(() => undefined);
+      await tItem.getByTestId('bm-newfield-add-training').click({ timeout: 10000 }).catch(() => undefined);
+      const branchField = await tItem.locator('[data-label="زيارات أولياء الأمور"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const itemDb = await runPython(
+        'from apps.branch_meetings import services; from apps.branch_meetings.models import MeetingItem, ReportField; ' +
+          `i = MeetingItem.objects.get(meeting_id=${JSON.stringify(bmId)}, department="training"); ` +
+          'v = {x["label"]: x["value"] for x in services.item_values(i)}; ' +
+          'assert v["نتائج الاختبارات"] == "اختبار الدفعة الثانية" and v["هل تمت الاختبارات؟"] == "yes" and v["عدد الزيارات الصفية"] == "2", v; ' +
+          'f = ReportField.objects.get(label="زيارات أولياء الأمور"); assert f.branch.code == "RYD" and f.created_by.username == "mohamed"',
+      ).then(() => true).catch(() => false);
+      if (!itemDb || !branchField) console.log(`    لقطة: ${await shot(mohamed2, 'bm-item')}`);
+      check('متابعة الفروع: رئيس التدريب يملأ تقريره من الخانات (نص ونعم/لا ورقم بأرقام عربية) ويزود خانة خاصة بفرعه',
+        itemDb && branchField, `db=${itemDb} branchField=${branchField}`);
+      await op.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
       const mohamedConfirmed = await mohamed2.page.locator('text=أكدت حضورك والمحضر').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       await ahmed.page.goto(`${UI}/branch-meetings/${bmId}`);
       await ahmed.page.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
@@ -2827,8 +2859,20 @@ async function main() {
       check('متابعة الفروع: رئيسا القسمين يسجّلان من داخل الفرع، ومحمد يكتب بند التدريب، والاثنان يؤكدان المحضر',
         checkedIn && mohamedConfirmed && ahmedConfirmed, `checkIn=${checkedIn} mohamed=${mohamedConfirmed} ahmed=${ahmedConfirmed}`);
 
-      // المدير يكتب القرارات ويقفل ← «ناقص» (سارة غائبة بلا إجازة)، والإثبات اثنان.
+      // المدير يعتمد تقرير التدريب بتوجيه، ثم يكتب القرارات ويقفل ← «ناقص» (سارة غائبة بلا إجازة)، والإثبات اثنان.
       await mp.goto(`${UI}/branch-meetings/${bmId}`);
+      const mItem = mp.locator('[data-testid="bm-item"][data-dept="training"]');
+      await mItem.locator('#bm-review-training').fill('تابعوا الصيانة مع الإدارة', { timeout: 15000 }).catch(() => undefined);
+      await mItem.getByTestId('bm-approve-training').click({ timeout: 10000 }).catch(() => undefined);
+      const approved = await mItem.locator('[data-testid="bm-approved"]:has-text("تابعوا الصيانة")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const approvedDb = await runPython(
+        'from apps.branch_meetings.models import MeetingItem; ' +
+          `i = MeetingItem.objects.get(meeting_id=${JSON.stringify(bmId)}, department="training"); ` +
+          'assert i.approved_at and i.approved_by_id == i.meeting.manager_id; ' +
+          'assert "الصيانة".encode() not in bytes(i.review_enc)',
+      ).then(() => true).catch(() => false);
+      if (!approved) console.log(`    لقطة: ${await shot(manager, 'bm-approve')}`);
+      check('متابعة الفروع: مدير الفرع يعتمد تقرير التدريب بتوجيه مختوم', approved && approvedDb, `ui=${approved} db=${approvedDb}`);
       await mp.fill('#bm-decisions', 'نقل التدريب للقاعة الثانية لحين الصيانة').catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').click({ timeout: 10000 }).catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);
@@ -2845,7 +2889,7 @@ async function main() {
       // المدير التنفيذي: مشارك من البداية — يقرأ المحضر، والتقرير الشهري يعدّه.
       const xp = archivist.page;
       await xp.goto(`${UI}/branch-meetings/${bmId}`);
-      const execReads = await xp.locator('[data-testid="bm-item"][data-dept="training"]:has-text("اختبار الدفعة الثانية")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const execReads = await xp.locator('[data-testid="bm-item"][data-dept="training"]:has-text("اختبار الدفعة الثانية"):has([data-testid="bm-approved"])').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       const execDecisions = await xp.getByTestId('bm-decisions-text').innerText({ timeout: 10000 }).catch(() => '');
       await xp.goto(`${UI}/branch-meetings`);
       await xp.getByTestId('bm-tabs').getByRole('button', { name: 'تقرير الشهر' }).click({ timeout: 15000 }).catch(() => undefined);

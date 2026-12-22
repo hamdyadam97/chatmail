@@ -21,13 +21,60 @@ from apps.org.models import Branch
 from .. import services
 from ..models import (
     DEPARTMENTS,
+    FIELD_KINDS,
     REMOTE_REASONS,
     BranchSite,
     DepartmentHead,
     MeetingAttendance,
     MeetingHoliday,
     MeetingLeave,
+    QualityFollower,
+    ReportField,
 )
+
+DEPT_LABEL = dict(DEPARTMENTS)
+
+
+def _field_ref(f) -> dict:
+    return {"id": str(f.id), "department": f.department, "label": f.label, "kind": f.kind, "required": f.required,
+            "scope": "branch" if f.branch_id else "shared"}
+
+
+def item_dict(m, key, item, fields, *, viewer, open_, is_manager, head) -> dict:
+    """One department's report: while open, the current fields with the saved
+    values (and any saved value of a field removed since); once closed, the
+    item's own copy only."""
+    saved = services.item_values(item) if item else []
+    by_field = {v.get("field_id"): v for v in saved if v.get("field_id")}
+    can_fields = open_ and services.can_edit_fields(viewer, key, m.branch)
+    rows = []
+    if open_:
+        for f in fields:
+            rows.append({**_field_ref(f), "value": by_field.get(str(f.id), {}).get("value", ""),
+                         "can_remove": can_fields and (f.branch_id is not None or services.can_manage(viewer))})
+        live = {str(f.id) for f in fields}
+        extra = [v for v in saved if v.get("field_id") not in live and v.get("value")]
+    else:
+        extra = saved
+    for v in extra:
+        rows.append({"id": v.get("field_id") or "", "department": key, "label": v.get("label", ""),
+                     "kind": v.get("kind", "text"), "required": False, "scope": "removed" if open_ else "saved",
+                     "value": v.get("value", ""), "can_remove": False})
+    return {
+        "department": key,
+        "label": DEPT_LABEL[key],
+        "author": _user_ref(item.author) if item else None,
+        "head": head,
+        "fields": rows,
+        "written": item is not None,
+        "updated_at": _iso(item.updated_at) if item else None,
+        "approved_at": _iso(item.approved_at) if item else None,
+        "approved_by": _user_ref(item.approved_by) if item and item.approved_by_id else None,
+        "review": services.review_text(item) if item else "",
+        "can_edit": open_ and services.can_write_item(viewer, m, key),
+        "can_approve": open_ and is_manager and item is not None,
+        "can_add_field": can_fields,
+    }
 
 
 def _user_ref(user) -> dict | None:
@@ -69,9 +116,11 @@ def meeting_dict(m, viewer) -> dict:
     people = {str(u.id): u for u in User.objects.filter(id__in=[e["user_id"] for e in expected])}
     for e in expected:
         e["user"] = _user_ref(people.get(e["user_id"]))
-    items = {i.department: i for i in m.items.select_related("author")}
+    items = {i.department: i for i in m.items.select_related("author", "approved_by")}
     mine = services.headed_departments(viewer, m.branch)
     is_manager = m.manager_id == viewer.id
+    fields = services.active_fields(m.branch)
+    head_of = {h.department: _user_ref(h.user) for h in DepartmentHead.objects.filter(branch=m.branch).select_related("user")}
     me = by_user.get(str(viewer.id))
     return {
         "id": str(m.id),
@@ -104,16 +153,9 @@ def meeting_dict(m, viewer) -> dict:
             "confirmed_at": _iso(a.confirmed_at),
             "objection": services.objection_text(a),
         } for a in rows],
-        "items": [{
-            "department": key,
-            "label": label,
-            "author": _user_ref(items[key].author) if key in items else None,
-            **(services.item_body(items[key]) if key in items else {"done": "", "today": "", "blockers": ""}),
-            "updated_at": _iso(items[key].updated_at) if key in items else None,
-            "can_edit": open_ and services.can_write_item(viewer, m, key),
-            "head": next((_user_ref(h.user) for h in DepartmentHead.objects.filter(branch=m.branch, department=key)
-                          .select_related("user")), None),
-        } for key, label in DEPARTMENTS],
+        "items": [item_dict(m, key, items.get(key), fields.get(key, []), viewer=viewer, open_=open_,
+                            is_manager=is_manager, head=head_of.get(key))
+                  for key in services.shown_departments(m.branch, items)],
         "decisions": services.decisions_text(m),
         "is_manager": is_manager,
         "my_departments": mine,
@@ -146,6 +188,7 @@ class MetaView(APIView):
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
             "departments": [{"key": k, "label": v} for k, v in DEPARTMENTS],
+            "field_kinds": [{"key": k, "label": v} for k, v in FIELD_KINDS],
             "reasons": [{"key": k, "label": v} for k, v in REMOTE_REASONS],
         })
 
@@ -186,21 +229,34 @@ class CodeView(APIView):
 
     def get(self, request, meeting_id):
         m = services.get_viewable(request.user, meeting_id)
-        if m.manager_id != request.user.id or not services.is_open(m):
+        if m.manager_id != request.user.id:
             return Response({"detail": "الكود يظهر لمن بدأ الاجتماع وهو مفتوح."}, status=status.HTTP_403_FORBIDDEN)
+        if not services.is_open(m):
+            # A poll racing the close: no code any more, and no error for the manager's screen.
+            return Response({"code": None, "seconds": 0})
         code, seconds = services.current_code(m)
         return Response({"code": code, "seconds": seconds})
 
 
 class _ItemSerializer(serializers.Serializer):
-    done = serializers.CharField(required=False, allow_blank=True, max_length=services.MAX_TEXT)
-    today = serializers.CharField(required=False, allow_blank=True, max_length=services.MAX_TEXT)
-    blockers = serializers.CharField(required=False, allow_blank=True, max_length=services.MAX_TEXT)
+    department = serializers.ChoiceField(choices=[k for k, _ in DEPARTMENTS])
+    values = serializers.DictField(child=serializers.CharField(allow_blank=True, max_length=services.MAX_TEXT),
+                                   required=False, default=dict)
+
+    def validate_values(self, value):
+        if len(value) > 2 * services.MAX_FIELDS:
+            raise serializers.ValidationError("خانات كثيرة.")
+        return value
+
+
+class _ApproveSerializer(serializers.Serializer):
+    department = serializers.ChoiceField(choices=[k for k, _ in DEPARTMENTS])
+    note = serializers.CharField(required=False, allow_blank=True, max_length=services.MAX_TEXT, default="")
 
 
 class ActionView(APIView):
     """POST check-in {code, mode, reason?, location?} | decisions {text} | confirm {objection?} | close
-    | item {department, done?, today?, blockers?}"""
+    | item {department, values: {field_id: value}} | approve {department, note?}"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, meeting_id, action):
@@ -214,7 +270,11 @@ class ActionView(APIView):
         if action == "item":
             s = _ItemSerializer(data=request.data)
             s.is_valid(raise_exception=True)
-            services.write_item(user, m, str(request.data.get("department", "")), **s.validated_data)
+            services.write_item(user, m, s.validated_data["department"], values=s.validated_data["values"])
+        elif action == "approve":
+            s = _ApproveSerializer(data=request.data)
+            s.is_valid(raise_exception=True)
+            services.approve_item(user, m, s.validated_data["department"], note=s.validated_data["note"])
         elif action == "decisions":
             services.write_decisions(user, m, str(request.data.get("text", "")))
         elif action == "confirm":
@@ -285,6 +345,7 @@ class _SettingsSerializer(serializers.Serializer):
     radius_m = serializers.IntegerField(required=False)
     sites = serializers.DictField(child=_SiteSerializer(), required=False)
     heads = serializers.DictField(child=serializers.DictField(child=serializers.UUIDField(allow_null=True)), required=False)
+    quality = serializers.DictField(child=serializers.ListField(child=serializers.UUIDField(), max_length=10), required=False)
 
 
 def settings_payload() -> dict:
@@ -293,6 +354,9 @@ def settings_payload() -> dict:
     heads: dict[str, dict] = {}
     for h in DepartmentHead.objects.select_related("user"):
         heads.setdefault(str(h.branch_id), {})[h.department] = _user_ref(h.user)
+    quality: dict[str, list] = {}
+    for q in QualityFollower.objects.select_related("user").order_by("created_at"):
+        quality.setdefault(str(q.branch_id), []).append(_user_ref(q.user))
     branches = []
     for b in Branch.objects.filter(is_active=True).select_related("institute").order_by("institute__name", "name"):
         s = sites.get(str(b.id))
@@ -304,6 +368,7 @@ def settings_payload() -> dict:
             "radius_m": s.radius_m if s else None,
             "managers": _people(branch_manager_ids(b)),
             "heads": heads.get(str(b.id), {}),
+            "quality": quality.get(str(b.id), []),
         })
     since = services.local_today() - timedelta(days=30)
     return {
@@ -311,6 +376,8 @@ def settings_payload() -> dict:
         "close_grace": cfg.close_grace, "off_days": cfg.off_days, "remote_days": cfg.remote_days,
         "absence_limit": cfg.absence_limit, "radius_m": cfg.radius_m,
         "branches": branches,
+        "fields": [_field_ref(f) for f in ReportField.objects.filter(active=True, branch__isnull=True)
+                   .order_by("department", "order", "created_at")],
         "leaves": [{"id": str(lv.id), "user": _user_ref(lv.user), "start": lv.start.isoformat(), "end": lv.end.isoformat()}
                    for lv in MeetingLeave.objects.filter(end__gte=since).select_related("user").order_by("start")],
         "holidays": [{"id": str(h.id), "date": h.date.isoformat(), "label": h.label}
@@ -332,11 +399,45 @@ class SettingsView(APIView):
         d = dict(s.validated_data)
         sites = d.pop("sites", None)
         heads = d.pop("heads", None)
+        quality = d.pop("quality", None)
         services.save_settings(
             request.user, values=d, sites=sites,
             heads={b: {k: (str(v) if v else None) for k, v in depts.items()} for b, depts in (heads or {}).items()},
+            quality={b: [str(u) for u in ids] for b, ids in (quality or {}).items()},
         )
         return Response(settings_payload())
+
+
+class _FieldSerializer(serializers.Serializer):
+    department = serializers.ChoiceField(choices=[k for k, _ in DEPARTMENTS])
+    label = serializers.CharField(max_length=services.MAX_LABEL)
+    kind = serializers.ChoiceField(choices=[k for k, _ in FIELD_KINDS], default="text")
+    required = serializers.BooleanField(required=False, default=False)
+    branch_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class FieldsView(APIView):
+    """POST {department, label, kind, required?, branch_id?}: a report field —
+    shared (no branch, the administrators) or the branch's own (its manager or
+    that department's head)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        s = _FieldSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        f = services.add_field(request.user, department=d["department"], label=d["label"], kind=d["kind"],
+                               required=d["required"], branch_id=str(d["branch_id"]) if d.get("branch_id") else None)
+        return Response(_field_ref(f), status=status.HTTP_201_CREATED)
+
+
+class FieldDetailView(APIView):
+    """DELETE: hide the field from new reports (past reports keep it)."""
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, field_id):
+        f = services.remove_field(request.user, field_id)
+        return Response(_field_ref(f))
 
 
 class _LeaveSerializer(serializers.Serializer):

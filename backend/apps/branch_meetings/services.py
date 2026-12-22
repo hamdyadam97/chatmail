@@ -27,7 +27,9 @@ from apps.notifications.services import notify
 from apps.org.models import Branch, EmployeeMembership
 
 from .models import (
+    CORE_DEPARTMENTS,
     DEPARTMENTS,
+    FIELD_KINDS,
     REMOTE_REASONS,
     BranchMeeting,
     BranchSite,
@@ -40,6 +42,8 @@ from .models import (
     MeetingMember,
     MeetingNotice,
     MeetingWarning,
+    QualityFollower,
+    ReportField,
 )
 
 REF = "branch_meeting"
@@ -52,6 +56,10 @@ MAX_CODE_TRIES = 8
 MAX_LEAVE_DAYS = 366
 CODE_SECONDS = 60
 MIN_PROOFS = 2
+MAX_FIELDS = 40          # active fields per department and scope
+MAX_LABEL = 120
+KIND_LABEL = dict(FIELD_KINDS)
+LEGACY_LABELS = (("done", "اللي اتعمل امبارح"), ("today", "اللي هيتعمل النهارده"), ("blockers", "المعوقات"))
 
 
 class Conflict(APIException):
@@ -107,6 +115,15 @@ def heads_of(branch) -> dict[str, list[str]]:
 def headed_departments(user, branch) -> list[str]:
     return list(DepartmentHead.objects.filter(branch=branch, user=user).order_by("department")
                 .values_list("department", flat=True))
+
+
+def quality_ids(branch) -> list[str]:
+    return sorted({str(u) for u in QualityFollower.objects.filter(branch=branch, user__is_active=True)
+                   .values_list("user_id", flat=True)})
+
+
+def quality_branch_ids(user) -> set[str]:
+    return {str(b) for b in QualityFollower.objects.filter(user=user).values_list("branch_id", flat=True)}
 
 
 def is_branch_employee(user, branch) -> bool:
@@ -252,8 +269,35 @@ def open_json(blob, purpose, owner, default):
         return default
 
 
-def item_body(item) -> dict:
-    return open_json(item.body_enc, "branch-meeting-item", item.id, {"done": "", "today": "", "blockers": ""})
+def item_values(item) -> list[dict]:
+    """The item's own copy: [{field_id, label, kind, value}]. An item written
+    before the report fields (done / today / blockers) reads as three text boxes."""
+    body = open_json(item.body_enc, "branch-meeting-item", item.id, {})
+    if isinstance(body.get("values"), list):
+        return [v for v in body["values"] if isinstance(v, dict)]
+    return [{"field_id": "", "label": label, "kind": "text", "value": str(body.get(key) or "")}
+            for key, label in LEGACY_LABELS if body.get(key)]
+
+
+def review_text(item) -> str:
+    return open_json(item.review_enc, "branch-meeting-review", item.id, {"text": ""}).get("text", "")
+
+
+def active_fields(branch) -> dict[str, list[ReportField]]:
+    """{department: [fields]} for the branch: the shared ones first, then the
+    branch's own, each in the order they were added."""
+    out: dict[str, list[ReportField]] = {}
+    rows = ReportField.objects.filter(active=True).filter(Q(branch__isnull=True) | Q(branch=branch))
+    for f in sorted(rows, key=lambda f: (f.branch_id is not None, f.order, f.created_at)):
+        out.setdefault(f.department, []).append(f)
+    return out
+
+
+def shown_departments(branch, item_departments=()) -> list[str]:
+    """The four core departments always; any other where the branch has a head
+    for it or it already has an item."""
+    headed = set(DepartmentHead.objects.filter(branch=branch).values_list("department", flat=True))
+    return [k for k, _ in DEPARTMENTS if k in CORE_DEPARTMENTS or k in headed or k in set(item_departments)]
 
 
 def decisions_text(meeting) -> str:
@@ -286,6 +330,8 @@ def _seed_members(meeting) -> None:
         _add_member(meeting, uid, "executive")
     for uid in regional_ids(branch):
         _add_member(meeting, uid, "regional")
+    for uid in quality_ids(branch):
+        _add_member(meeting, uid, "quality")
 
 
 def _watchers(branch) -> list[str]:
@@ -422,26 +468,141 @@ def can_write_item(user, meeting, department) -> bool:
     return MeetingAttendance.objects.filter(meeting=meeting, user=user).exists()
 
 
-def write_item(user, meeting, department: str, *, done="", today="", blockers="", now=None) -> MeetingItem:
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫", "01234567890123456789.")
+
+
+def _clean_value(field, raw) -> str:
+    value = str(raw if raw is not None else "").strip()
+    if field.kind == "number":
+        value = value.translate(_ARABIC_DIGITS).replace(",", "").replace("٬", "").replace(" ", "")
+        if value:
+            try:
+                number = float(value)
+            except ValueError:
+                raise ValidationError({"values": f"«{field.label}» رقم فقط."})
+            if not math.isfinite(number) or abs(number) >= 1e12:
+                raise ValidationError({"values": f"«{field.label}» رقم غير صالح."})
+            value = str(int(number)) if number == int(number) else f"{number:.2f}".rstrip("0")
+    elif field.kind == "yesno":
+        if value not in ("", "yes", "no"):
+            raise ValidationError({"values": f"«{field.label}»: نعم أو لا."})
+    else:
+        value = value[:MAX_TEXT]
+    if field.required and not value:
+        raise ValidationError({"values": f"اكتب «{field.label}»."})
+    return value
+
+
+def write_item(user, meeting, department: str, *, values=None, now=None) -> MeetingItem:
+    """`values`: {field_id: value} for the department's report fields."""
     if department not in DEPT_LABEL:
         raise ValidationError({"department": "قسم غير معروف."})
     if not is_open(meeting, now):
         raise Conflict("أُغلق المحضر.")
     if not can_write_item(user, meeting, department):
-        raise PermissionDenied("رئيس القسم يكتب بنده بعد تسجيل حضوره، أو مدير الفرع.")
-    body = {"done": _clean(done, MAX_TEXT), "today": _clean(today, MAX_TEXT), "blockers": _clean(blockers, MAX_TEXT)}
-    if not any(body.values()):
-        raise ValidationError({"done": "اكتب البند."})
+        raise PermissionDenied("رئيس القسم يكتب تقريره بعد تسجيل حضوره، أو مدير الفرع.")
+    fields = active_fields(meeting.branch).get(department, [])
+    if not fields:
+        raise ValidationError({"values": "لا خانات لتقرير هذا القسم — راجع الإعدادات."})
+    raw = values if isinstance(values, dict) else {}
+    snapshot = [{"field_id": str(f.id), "label": f.label, "kind": f.kind, "value": _clean_value(f, raw.get(str(f.id)))}
+                for f in fields]
+    if not any(v["value"] for v in snapshot):
+        raise ValidationError({"values": "اكتب التقرير."})
     with transaction.atomic():
-        item = MeetingItem.objects.filter(meeting=meeting, department=department).first()
+        item = MeetingItem.objects.select_for_update().filter(meeting=meeting, department=department).first()
+        reset = False
         if item is None:
             item = MeetingItem(meeting=meeting, department=department, author=user)
+        else:
+            # A field removed after this item was written keeps its value here.
+            live = {v["field_id"] for v in snapshot}
+            snapshot += [v for v in item_values(item) if v.get("field_id") not in live and v.get("value")]
+            reset = item.approved_at is not None and item_values(item) != snapshot
         item.author = user
-        item.body_enc = vault.seal_json(body, purpose="branch-meeting-item", owner=item.id)
+        item.body_enc = vault.seal_json({"values": snapshot}, purpose="branch-meeting-item", owner=item.id)
+        if reset:
+            item.approved_at, item.approved_by = None, None
         item.save()
     log(actor=user, action="branch_meeting_item", target_type=REF, target_id=meeting.id,
-        metadata={"department": department, "blockers": bool(body["blockers"])})
+        metadata={"department": department, "filled": sum(1 for v in snapshot if v["value"]), "approval_reset": reset})
     return item
+
+
+def approve_item(user, meeting, department: str, *, note: str = "", now=None) -> MeetingItem:
+    """«الاعتماد»: the manager has read the department's report and adds their
+    note or directive. Editing the report afterwards clears the approval."""
+    if meeting.manager_id != user.id:
+        raise PermissionDenied("مدير الفرع يعتمد تقارير الأقسام.")
+    if not is_open(meeting, now):
+        raise Conflict("أُغلق المحضر.")
+    item = MeetingItem.objects.filter(meeting=meeting, department=department).first()
+    if item is None:
+        raise ValidationError({"department": "القسم لم يكتب تقريره بعد."})
+    note = _clean(note, MAX_TEXT)
+    item.approved_at, item.approved_by = now or _now(), user
+    item.review_enc = vault.seal_json({"text": note}, purpose="branch-meeting-review", owner=item.id) if note else None
+    item.save(update_fields=["approved_at", "approved_by", "review_enc", "updated_at"])
+    log(actor=user, action="branch_meeting_item_approved", target_type=REF, target_id=meeting.id,
+        metadata={"department": department, "note": bool(note)})
+    return item
+
+
+# --- the report fields ------------------------------------------------------------------------
+
+def can_edit_fields(user, department, branch) -> bool:
+    """Shared fields: the administrators. A branch's own: also its manager and
+    the head of that department there."""
+    if can_manage(user):
+        return True
+    if branch is None:
+        return False
+    return str(branch.id) in managed_branch_ids(user) or department in headed_departments(user, branch)
+
+
+def add_field(actor, *, department: str, label: str, kind: str = "text", required: bool = False,
+              branch_id=None) -> ReportField:
+    if department not in DEPT_LABEL:
+        raise ValidationError({"department": "قسم غير معروف."})
+    label = " ".join(str(label or "").split())[:MAX_LABEL]
+    if not label:
+        raise ValidationError({"label": "اكتب اسم الخانة."})
+    if kind not in KIND_LABEL:
+        raise ValidationError({"kind": "نوع الخانة غير معروف."})
+    branch = None
+    if branch_id:
+        branch = Branch.objects.filter(id=branch_id, is_active=True).first()
+        if branch is None:
+            raise ValidationError({"branch_id": "فرع غير موجود."})
+    if not can_edit_fields(actor, department, branch):
+        raise PermissionDenied("الخانات المشتركة للمسؤول، وخانات الفرع لمديره ورئيس القسم.")
+    scope = ReportField.objects.filter(department=department, branch=branch, active=True)
+    if scope.count() >= MAX_FIELDS:
+        raise ValidationError({"label": f"الحد {MAX_FIELDS} خانة للقسم."})
+    same = ReportField.objects.filter(department=department, active=True, label=label)
+    clash = Q(branch__isnull=True) | Q(branch=branch) if branch is not None else Q(branch__isnull=True)
+    if same.filter(clash).exists():
+        raise Conflict("الخانة موجودة بالفعل.")
+    last = scope.order_by("-order").values_list("order", flat=True).first() or 0
+    field = ReportField.objects.create(department=department, branch=branch, label=label, kind=kind,
+                                       required=bool(required), order=last + 1, created_by=actor)
+    log(actor=actor, action="branch_meeting_field_added", target_type="branch_meeting_field", target_id=field.id,
+        metadata={"department": department, "scope": "branch" if branch else "shared", "kind": kind,
+                  "required": bool(required)})
+    return field
+
+
+def remove_field(actor, field_id) -> ReportField:
+    field = ReportField.objects.select_related("branch").filter(id=field_id, active=True).first()
+    if field is None:
+        raise ValidationError({"detail": "الخانة غير موجودة أو أُزيلت."})
+    if not can_edit_fields(actor, field.department, field.branch):
+        raise PermissionDenied("الخانات المشتركة للمسؤول، وخانات الفرع لمديره ورئيس القسم.")
+    field.active, field.removed_by, field.removed_at = False, actor, _now()
+    field.save(update_fields=["active", "removed_by", "removed_at"])
+    log(actor=actor, action="branch_meeting_field_removed", target_type="branch_meeting_field", target_id=field.id,
+        metadata={"department": field.department, "scope": "branch" if field.branch_id else "shared"})
+    return field
 
 
 def write_decisions(user, meeting, text: str, *, now=None) -> BranchMeeting:
@@ -652,9 +813,10 @@ CONFIG_LIMITS = {
 }
 
 
-def save_settings(actor, *, values=None, sites=None, heads=None) -> MeetingConfig:
+def save_settings(actor, *, values=None, sites=None, heads=None, quality=None) -> MeetingConfig:
     """`values`: config fields; `sites`: {branch_id: {enabled, latitude, longitude, radius_m}};
-    `heads`: {branch_id: {department: user_id or None}}."""
+    `heads`: {branch_id: {department: user_id or None}}; `quality`: {branch_id: [user_id]}
+    — the branch's «متابعة الجودة», replacing the list."""
     if not can_manage(actor):
         raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
     cfg = config()
@@ -676,7 +838,7 @@ def save_settings(actor, *, values=None, sites=None, heads=None) -> MeetingConfi
     if cfg.window_end <= cfg.window_start or cfg.remind_before > cfg.window_end - cfg.window_start \
             or cfg.window_end + cfg.close_grace >= 24 * 60:
         raise ValidationError({"window_end": "مواعيد الاجتماع غير متسقة."})
-    changed_sites = changed_heads = 0
+    changed_sites = changed_heads = changed_quality = 0
     with transaction.atomic():
         if fields:
             cfg.save(update_fields=[*fields, "updated_at"])
@@ -719,8 +881,24 @@ def save_settings(actor, *, values=None, sites=None, heads=None) -> MeetingConfi
                     raise ValidationError({"heads": "موظف غير موجود أو غير نشط."})
                 DepartmentHead.objects.update_or_create(branch=branch, department=dept, defaults={"user": user})
                 changed_heads += 1
+        for branch_id, user_ids in (quality or {}).items():
+            branch = Branch.objects.filter(id=branch_id).first()
+            if branch is None:
+                raise ValidationError({"quality": "فرع غير موجود."})
+            wanted = {str(u) for u in user_ids or []}
+            users = {str(u.id): u for u in User.objects.filter(id__in=list(wanted), is_active=True)}
+            if set(users) != wanted:
+                raise ValidationError({"quality": "موظف غير موجود أو غير نشط."})
+            QualityFollower.objects.filter(branch=branch).exclude(user_id__in=list(wanted)).delete()
+            for uid in wanted:
+                _, created = QualityFollower.objects.get_or_create(branch=branch, user=users[uid])
+                changed_quality += int(created)
+            # Today's meeting already exists: the follower reads it from now.
+            for meeting in BranchMeeting.objects.filter(branch=branch, date=local_today()):
+                for uid in wanted:
+                    _add_member(meeting, uid, "quality")
     log(actor=actor, action="branch_meeting_settings", target_type="branch_meeting_config", target_id=None,
-        metadata={"fields": fields, "sites": changed_sites, "heads": changed_heads})
+        metadata={"fields": fields, "sites": changed_sites, "heads": changed_heads, "quality": changed_quality})
     return cfg
 
 
@@ -779,11 +957,11 @@ def report_branch_ids(user) -> set[str] | None:
     """Branches whose counts the user sees; None = every enabled branch."""
     if can_manage(user):
         return None
-    return managed_branch_ids(user) | regional_branch_ids(user)
+    return managed_branch_ids(user) | regional_branch_ids(user) | quality_branch_ids(user)
 
 
 def can_report(user) -> bool:
-    return can_manage(user) or bool(managed_branch_ids(user) | regional_branch_ids(user))
+    return can_manage(user) or bool(managed_branch_ids(user) | regional_branch_ids(user) | quality_branch_ids(user))
 
 
 def report(user, *, month: date, now=None) -> list[dict]:
@@ -851,10 +1029,11 @@ def today_cards(user, now=None) -> list[dict]:
     for h in DepartmentHead.objects.filter(user=user, branch_id__in=list(sites)).order_by("department"):
         headed.setdefault(str(h.branch_id), []).append(h.department)
     regional = regional_branch_ids(user) & set(sites)
+    quality = quality_branch_ids(user) & set(sites)
     watcher = is_executive(user) or can_manage(user)
     employee = {str(b) for b in EmployeeMembership.objects.filter(
         user=user, ended_on__isnull=True, branch_id__in=list(sites)).values_list("branch_id", flat=True)}
-    ids = managed | set(headed) | regional | employee | (set(sites) if watcher else set())
+    ids = managed | set(headed) | regional | quality | employee | (set(sites) if watcher else set())
     meetings = {str(m.branch_id): m for m in BranchMeeting.objects.filter(date=day, branch_id__in=list(ids))}
     member_of = set(MeetingMember.objects.filter(user=user, meeting__in=list(meetings.values()))
                     .values_list("meeting_id", flat=True))
@@ -865,7 +1044,7 @@ def today_cards(user, now=None) -> list[dict]:
         b = sites[bid].branch
         m = meetings.get(bid)
         role = ("manager" if bid in managed else "head" if bid in headed else "regional" if bid in regional
-                else "executive" if watcher else "witness")
+                else "quality" if bid in quality else "executive" if watcher else "witness")
         managers = branch_manager_ids(b)
         manager_on_leave = bool(managers) and on_leave_ids(managers, day) == set(managers)
         is_open_now = m is not None and is_open(m, now)

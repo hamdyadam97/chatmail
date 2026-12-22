@@ -2,11 +2,12 @@
 import { apiFetch } from '../../shared/api';
 import type { UserRef } from '../approvals/api';
 
-export type Department = 'finance' | 'training' | 'marketing' | 'admin';
+export type Department = 'finance' | 'training' | 'marketing' | 'admin' | 'hr';
+export type FieldKind = 'number' | 'text' | 'yesno';
 export type RemoteReason = 'visit' | 'work_task' | 'outside_meeting' | 'other_branch';
 export type MeetingStatus = 'open' | 'held' | 'partial' | 'weak' | 'missed' | 'exempt';
 export type CardStatus = MeetingStatus | 'not_started';
-export type CardRole = 'manager' | 'head' | 'regional' | 'executive' | 'witness';
+export type CardRole = 'manager' | 'head' | 'regional' | 'quality' | 'executive' | 'witness';
 
 export interface BranchRef {
   id: string;
@@ -21,6 +22,7 @@ export interface MeetingMeta {
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
+  field_kinds: Array<{ key: FieldKind; label: string }>;
   reasons: Array<{ key: RemoteReason; label: string }>;
 }
 
@@ -40,16 +42,35 @@ export interface TodayCard {
   check_in_id: string | null;
 }
 
+/** خانة في تقرير القسم: مشتركة (من الإعدادات) أو خاصة بالفرع؛ «removed» أُزيلت بعد ما اتكتبت، و«saved» نسخة المحضر المقفول. */
+export interface ReportField {
+  id: string;
+  department: Department;
+  label: string;
+  kind: FieldKind;
+  required: boolean;
+  scope: 'shared' | 'branch' | 'removed' | 'saved';
+}
+
+export interface ItemField extends ReportField {
+  value: string;
+  can_remove: boolean;
+}
+
 export interface MeetingItem {
   department: Department;
   label: string;
   author: UserRef | null;
   head: UserRef | null;
-  done: string;
-  today: string;
-  blockers: string;
+  fields: ItemField[];
+  written: boolean;
   updated_at: string | null;
+  approved_at: string | null;
+  approved_by: UserRef | null;
+  review: string;
   can_edit: boolean;
+  can_approve: boolean;
+  can_add_field: boolean;
 }
 
 export interface Attendance {
@@ -139,6 +160,7 @@ export interface SettingsBranch extends BranchRef {
   radius_m: number | null;
   managers: UserRef[];
   heads: Partial<Record<Department, UserRef>>;
+  quality: UserRef[];
 }
 
 export interface MeetingSettings {
@@ -151,6 +173,7 @@ export interface MeetingSettings {
   absence_limit: number;
   radius_m: number;
   branches: SettingsBranch[];
+  fields: ReportField[];
   leaves: Array<{ id: string; user: UserRef; start: string; end: string }>;
   holidays: Array<{ id: string; date: string; label: string }>;
 }
@@ -177,12 +200,16 @@ export const DEPT_LABEL: Record<Department, string> = {
   training: 'قسم التدريب',
   marketing: 'قسم التسويق',
   admin: 'القسم الإداري',
+  hr: 'الموارد البشرية',
 };
+
+export const KIND_LABEL: Record<FieldKind, string> = { number: 'رقم', text: 'نص', yesno: 'نعم / لا' };
 
 export const ROLE_LABEL: Record<CardRole, string> = {
   manager: 'مدير الفرع',
   head: 'رئيس قسم',
   regional: 'المدير الإقليمي',
+  quality: 'متابعة الجودة',
   executive: 'متابعة',
   witness: 'موظف بالفرع',
 };
@@ -208,9 +235,14 @@ export const branchMeetingsApi = {
   start: (body: { branch_id: string; mode: 'remote'; reason: RemoteReason }) =>
     apiFetch<Meeting>('/branch-meetings/start/', { method: 'POST', body }),
   get: (id: string) => apiFetch<Meeting>(`/branch-meetings/${id}/`),
-  code: (id: string) => apiFetch<{ code: string; seconds: number }>(`/branch-meetings/${id}/code/`),
-  item: (id: string, body: { department: Department; done: string; today: string; blockers: string }) =>
+  code: (id: string) => apiFetch<{ code: string | null; seconds: number }>(`/branch-meetings/${id}/code/`),
+  item: (id: string, body: { department: Department; values: Record<string, string> }) =>
     apiFetch<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
+  approve: (id: string, body: { department: Department; note: string }) =>
+    apiFetch<Meeting>(`/branch-meetings/${id}/approve/`, { method: 'POST', body }),
+  addField: (body: { department: Department; label: string; kind: FieldKind; required: boolean; branch_id: string | null }) =>
+    apiFetch<ReportField>('/branch-meetings/fields/', { method: 'POST', body }),
+  removeField: (id: string) => apiFetch<ReportField>(`/branch-meetings/fields/${id}/`, { method: 'DELETE' }),
   decisions: (id: string, text: string) => apiFetch<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
   confirm: (id: string, objection: string) => apiFetch<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),
   close: (id: string) => apiFetch<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),

@@ -41,6 +41,16 @@ DEPARTMENTS = [
     ("training", "قسم التدريب"),
     ("marketing", "قسم التسويق"),
     ("admin", "القسم الإداري"),
+    ("hr", "الموارد البشرية"),
+]
+# Always on the minutes; any other department shows only where it has a head
+# (or already has an item) — not every branch has «الموارد البشرية».
+CORE_DEPARTMENTS = ("finance", "training", "marketing", "admin")
+
+FIELD_KINDS = [
+    ("number", "رقم"),
+    ("text", "نص"),
+    ("yesno", "نعم / لا"),
 ]
 
 REMOTE_REASONS = [
@@ -180,6 +190,7 @@ class MeetingMember(models.Model):
         ("witness", "شاهد"),
         ("executive", "المدير التنفيذي"),
         ("regional", "المدير الإقليمي"),
+        ("quality", "متابعة الجودة"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -214,8 +225,49 @@ class MeetingAttendance(models.Model):
         constraints = [models.UniqueConstraint(fields=["meeting", "user"], name="uq_branch_meeting_attendee")]
 
 
+class ReportField(models.Model):
+    """One box of a department's daily report. `branch` None = every branch
+    (set by the administrators); a branch = that branch only (added by its
+    department head or manager). Removing hides it from new reports — past
+    items keep their own copy of the label and the value."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    department = models.CharField(max_length=12, choices=DEPARTMENTS)
+    branch = models.ForeignKey("org.Branch", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    label = models.CharField(max_length=120)
+    kind = models.CharField(max_length=8, choices=FIELD_KINDS, default="text")
+    required = models.BooleanField(default=False)
+    order = models.PositiveSmallIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")  # None = the defaults from the 2026-12-22 minutes
+    created_at = models.DateTimeField(auto_now_add=True)
+    removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+    removed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "branch_meeting_fields"
+        indexes = [models.Index(fields=["department", "active"], name="idx_meeting_field_dept")]
+
+
+class QualityFollower(models.Model):
+    """«متابعة الجودة» of a branch: added to each of its meetings as a reader."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_quality"
+        constraints = [models.UniqueConstraint(fields=["branch", "user"], name="uq_meeting_quality")]
+
+
 class MeetingItem(models.Model):
-    """One department's item: done yesterday, today's work, blockers (sealed)."""
+    """One department's daily report (sealed): a copy of each field's label and
+    its value, so a field removed later still reads right here. The manager
+    approves it with an optional note or directive (sealed too)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     meeting = models.ForeignKey(BranchMeeting, on_delete=models.CASCADE, related_name="items")
@@ -223,6 +275,10 @@ class MeetingItem(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     body_enc = models.BinaryField()
     updated_at = models.DateTimeField(auto_now=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    review_enc = models.BinaryField(null=True, blank=True)
 
     class Meta:
         db_table = "branch_meeting_items"
