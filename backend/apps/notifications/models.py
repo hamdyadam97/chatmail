@@ -87,6 +87,8 @@ class Notification(models.Model):
         ("branch_meeting_missed", "لم يُعقد الاجتماع اليومي"),
         ("branch_meeting_warning", "إنذار — عدم عقد الاجتماع اليومي"),
         ("branch_meeting_head_warning", "إنذار — غياب رئيس قسم"),
+        ("branch_weekly_due", "موعد تسليم التقرير الشامل الأسبوعي"),
+        ("branch_weekly_submitted", "سُلّم التقرير الشامل الأسبوعي لفرع"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

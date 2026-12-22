@@ -88,6 +88,8 @@ TITLES = {
     "branch_meeting_missed": "لم يُعقد الاجتماع اليومي لفرع اليوم",
     "branch_meeting_warning": "إنذار — تكرر عدم عقد الاجتماع اليومي لفرع هذا الشهر",
     "branch_meeting_head_warning": "إنذار — تكرر غياب رئيس قسم عن الاجتماع اليومي هذا الشهر",
+    "branch_weekly_due": "اليوم موعد تسليم التقرير الشامل الأسبوعي للفرع",
+    "branch_weekly_submitted": "سُلّم التقرير الشامل الأسبوعي لفرع",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -119,6 +121,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/branch-audits/{ref_id}"
     if ref_type == "branch_meeting":
         return f"/branch-meetings/{ref_id}" if ref_id else "/branch-meetings"
+    if ref_type == "branch_weekly" and ref_id:
+        return f"/branch-meetings/weekly/{ref_id}"
     if ref_type == "task_order" and ref_id:
         return f"/task-orders/{ref_id}"
     if ref_type == "announcement" and ref_id:

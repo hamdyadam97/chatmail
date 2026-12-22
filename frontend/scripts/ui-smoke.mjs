@@ -2886,6 +2886,28 @@ async function main() {
       ).then(() => true).catch(() => false);
       if (!approved) console.log(`    لقطة: ${await shot(manager, 'bm-approve')}`);
       check('متابعة الفروع: مدير الفرع يعتمد تقرير التدريب بتوجيه مختوم', approved && approvedDb, `ui=${approved} db=${approvedDb}`);
+
+      // التوصيات: المدير يكتب اثنتين (تدريب + عامة) ويعلّم الأولى «تمت» — والثانية تفضل مفتوحة.
+      const acts = mp.getByTestId('bm-actions');
+      await acts.locator('#bm-action-text').fill('تجهيز القاعة الثانية للتدريب', { timeout: 15000 }).catch(() => undefined);
+      await acts.locator('#bm-action-dept').selectOption('training').catch(() => undefined);
+      await acts.getByTestId('bm-action-add').click({ timeout: 10000 }).catch(() => undefined);
+      await acts.locator('[data-testid="bm-action"]:has-text("تجهيز القاعة")').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await acts.locator('#bm-action-text').fill('مراجعة عقود الطلاب الجدد').catch(() => undefined);
+      await acts.locator('#bm-action-dept').selectOption('').catch(() => undefined);
+      await acts.getByTestId('bm-action-add').click({ timeout: 10000 }).catch(() => undefined);
+      await acts.locator('[data-testid="bm-action"]:has-text("مراجعة عقود")').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await acts.locator('[data-testid="bm-action"]:has-text("تجهيز القاعة")').getByTestId('bm-action-done').click({ timeout: 10000 }).catch(() => undefined);
+      const actDone = await acts.locator('[data-testid="bm-action"][data-status="done"]:has-text("تجهيز القاعة")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const actOpen = await acts.locator('[data-testid="bm-action"][data-status="open"]:has-text("مراجعة عقود")').count().catch(() => 0);
+      const actsDb = await runPython(
+        'from apps.branch_meetings.models import MeetingAction; ' +
+          `rows = list(MeetingAction.objects.filter(meeting_id=${JSON.stringify(bmId)})); ` +
+          'assert sorted(a.status for a in rows) == ["done", "open"], rows; assert all("القاعة".encode() not in bytes(a.body_enc) for a in rows)',
+      ).then(() => true).catch(() => false);
+      if (!actDone) console.log(`    لقطة: ${await shot(manager, 'bm-actions')}`);
+      check('متابعة الفروع: المدير يكتب توصيتين في المحضر ويعلّم واحدة «تمت» (مختومة)', actDone && actOpen === 1 && actsDb,
+        `done=${actDone} open=${actOpen} db=${actsDb}`);
       await mp.fill('#bm-decisions', 'نقل التدريب للقاعة الثانية لحين الصيانة').catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').click({ timeout: 10000 }).catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);
@@ -2922,6 +2944,41 @@ async function main() {
       check('متابعة الفروع: المدير التنفيذي يقرأ المحضر والقرارات، والتقرير الشهري يعدّ «ناقص»، والمحتوى مختوم والإشعارات بلا محتوى ولا موقع في السجل',
         execReads && execDecisions.includes('الثانية لحين الصيانة') && /الرياض/.test(reportRow) && reportRow.includes('100%') && bmDb,
         `reads=${execReads} decisions=${execDecisions.slice(0, 20)} report=${reportRow.replace(/\s+/g, ' ').slice(0, 60)} db=${bmDb}`);
+
+      // التقرير الشامل الأسبوعي: اليوم يُجعل آخر يوم عمل في الأسبوع (الأيام بعده إجازة) فيقدر المدير يسلّم.
+      await runPython(
+        'from apps.branch_meetings import services; from apps.branch_meetings.models import MeetingConfig; ' +
+          'd = services.local_today(); after = [(d.weekday() + i) % 7 for i in range(1, (4 - d.weekday()) % 7 + 1)]; ' +
+          'MeetingConfig.objects.filter(pk=1).update(off_days=after)',
+      ).catch(() => undefined);
+      await mp.goto(`${UI}/branch-meetings`);
+      await mp.getByTestId('bm-tabs').getByRole('button', { name: 'التقرير الأسبوعي' }).click({ timeout: 15000 }).catch(() => undefined);
+      const wRow = mp.locator('[data-testid="bm-weekly-row"][data-branch*="الرياض"]').first();
+      const wRowText = await wRow.innerText({ timeout: 15000 }).catch(() => '');
+      await wRow.getByTestId('bm-weekly-open').click({ timeout: 10000 }).catch(() => undefined);
+      await mp.waitForURL(/\/branch-meetings\/weekly\/[0-9a-f-]{36}$/, { timeout: 15000 }).catch(() => undefined);
+      const weeklyId = mp.url().split('/').pop() ?? '';
+      const achievementText = await mp.getByTestId('bm-weekly-achievement').innerText({ timeout: 15000 }).catch(() => '');
+      const visits = await mp.locator('[data-testid="bm-weekly-dept"][data-dept="training"] [data-testid="bm-weekly-field"][data-label="عدد الزيارات الصفية"]').innerText({ timeout: 10000 }).catch(() => '');
+      await mp.locator('#bm-weekly-notes').fill('أسبوع مستقر، والتدريب انتقل للقاعة الثانية').catch(() => undefined);
+      await mp.getByTestId('bm-weekly-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const submitted = await mp.locator('[data-testid="bm-weekly-state"]:has-text("سُلّم")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const weeklyDb = await runPython(
+        'from apps.branch_meetings.models import WeeklyReport; from apps.notifications.models import Notification as N; ' +
+          `r = WeeklyReport.objects.get(id=${JSON.stringify(weeklyId)}); ` +
+          'assert r.submitted_at and r.actions_done == 1 and r.actions_total == 2 and "القاعة".encode() not in bytes(r.notes_enc); ' +
+          'assert N.objects.filter(ref_id=r.id, kind="branch_weekly_submitted", user__username="archivist").exists(); ' +
+          'assert all("القاعة" not in n.title_generic for n in N.objects.filter(ref_id=r.id))',
+      ).then(() => true).catch(() => false);
+      if (!submitted) console.log(`    لقطة: ${await shot(manager, 'bm-weekly')}`);
+      check('متابعة الفروع: التقرير الشامل الأسبوعي يجمع الخانات ويحسب نسبة الإنجاز 50%، والمدير يكتب ملاحظاته ويسلّمه فيُبلَّغ التنفيذي',
+        wRowText.includes('50%') && achievementText.includes('50%') && visits.includes('2') && submitted && weeklyDb,
+        `row=${wRowText.replace(/\s+/g, ' ').slice(0, 60)} ach=${achievementText} visits=${visits.replace(/\s+/g, ' ')} submitted=${submitted} db=${weeklyDb}`);
+      // المدير التنفيذي يفتحه من الإشعار ويقرأ الملاحظات.
+      await xp.goto(`${UI}/branch-meetings/weekly/${weeklyId}`);
+      const execNotes = await xp.getByTestId('bm-weekly-notes-text').innerText({ timeout: 15000 }).catch(() => '');
+      check('متابعة الفروع: المدير التنفيذي يقرأ التقرير الأسبوعي المسلَّم وملاحظات المدير', execNotes.includes('انتقل للقاعة الثانية'), `notes=${execNotes.slice(0, 30)}`);
+      await runPython('from apps.branch_meetings.models import MeetingConfig; MeetingConfig.objects.filter(pk=1).update(off_days=[])').catch(() => undefined);
     }
 
     section('9) أخطاء الـConsole');

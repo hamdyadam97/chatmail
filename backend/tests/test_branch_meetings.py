@@ -477,3 +477,98 @@ def test_only_named_people_of_the_branch_see_it(api_client, org, clock):
     # Taken off the list: no card any more.
     api_client.put(f"{API}settings/", {"witnesses": {str(branch.id): []}}, format="json", **h["bm_admin"])
     assert api_client.get(f"{API}today/", **h["bm_clerk"]).json()["cards"] == []
+
+
+def test_follow_ups_carry_over_and_the_weekly_report(api_client, org, clock):
+    """«التقرير الشامل الأسبوعي» (user decision 2026-12-22): the week's totals from
+    the department reports, decisions and directives, follow-ups carried until
+    done, «نسبة الإنجاز», the manager's notes and submission."""
+    from apps.branch_meetings.models import MeetingAction, WeeklyReport
+    h = org["h"]
+    revenue, yes = _field("finance", "الإيرادات"), _field("training", "هل تمت الاختبارات؟")
+    # Wednesday: finance reports, the manager writes two follow-ups and a directive.
+    clock["now"] = at(9, 5)
+    mid = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_fin", mid)
+    _item(api_client, org, "bm_fin", mid, "finance", {revenue: "1000"})
+    _item(api_client, org, "bm_fin", mid, "training", {yes: "yes"})
+    api_client.post(f"{API}{mid}/approve/", {"department": "finance", "note": "خفضوا المصروفات"}, format="json", **h["bm_mgr"])
+    assert api_client.post(f"{API}{mid}/add-action/", {"text": "x"}, format="json", **h["bm_fin"]).status_code == 403
+    r = api_client.post(f"{API}{mid}/add-action/", {"text": "تحصيل متأخرات الدفعة", "department": "finance"},
+                        format="json", **h["bm_mgr"])
+    assert r.status_code == 200 and r.json()["can_add_action"]
+    api_client.post(f"{API}{mid}/add-action/", {"text": "صيانة القاعة الثانية"}, format="json", **h["bm_mgr"])
+    api_client.post(f"{API}{mid}/decisions/", {"text": "اجتماع أولياء الأمور الخميس"}, format="json", **h["bm_mgr"])
+    a1 = MeetingAction.objects.get(department="finance")
+    assert "متأخرات".encode() not in bytes(a1.body_enc)
+    api_client.post(f"{API}{mid}/close/", {}, format="json", **h["bm_mgr"])
+    # Thursday: the open follow-ups are carried into the new minutes.
+    clock["now"] = at(9, 5, DAY + timedelta(days=1))
+    mid2 = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_fin", mid2)
+    d2 = api_client.get(f"{API}{mid2}/", **h["bm_fin"]).json()
+    assert [a["carried"] for a in d2["actions"]] == [True, True]
+    fin_action = next(a for a in d2["actions"] if a["department"] == "finance")
+    general = next(a for a in d2["actions"] if not a["department"])
+    assert fin_action["can_done"] and not general["can_done"]  # the finance head settles finance only
+    assert api_client.post(f"{API}actions/{general['id']}/", {"status": "done"}, format="json", **h["bm_fin"]).status_code == 403
+    assert api_client.post(f"{API}actions/{fin_action['id']}/", {"status": "dropped"}, format="json", **h["bm_fin"]).status_code == 403
+    assert api_client.post(f"{API}actions/{fin_action['id']}/", {"status": "done"}, format="json", **h["bm_fin"]).status_code == 200
+    assert api_client.post(f"{API}actions/{general['id']}/", {"status": "done"}, format="json", **h["bm_out"]).status_code == 403
+    _item(api_client, org, "bm_fin", mid2, "finance", {revenue: "500"})
+    api_client.post(f"{API}{mid2}/add-action/", {"text": "بند يُلغى"}, format="json", **h["bm_mgr"])
+    dropped = MeetingAction.objects.get(meeting_id=mid2)
+    assert api_client.post(f"{API}actions/{dropped.id}/", {"status": "dropped"}, format="json", **h["bm_mgr"]).status_code == 200
+    api_client.post(f"{API}{mid2}/close/", {}, format="json", **h["bm_mgr"])
+    # The weekly report (Saturday 19 → Friday 25).
+    week = f"{API}weekly/?branch={org['branch'].id}&week={DAY.isoformat()}"
+    assert api_client.get(week, **h["bm_out"]).status_code == 403
+    assert api_client.get(week, **h["bm_plain"]).status_code == 403
+    rep = api_client.get(week, **h["bm_exec"]).json()
+    assert rep["week_start"] == "2026-12-19" and rep["deadline"] == "2026-12-26"
+    fin = next(d for d in rep["departments"] if d["department"] == "finance")
+    assert fin["days"] == 2 and fin["approved"] == 1
+    assert next(f for f in fin["fields"] if f["label"] == "الإيرادات")["sum"] == 1500
+    tr = next(d for d in rep["departments"] if d["department"] == "training")
+    assert next(f for f in tr["fields"] if f["label"] == "هل تمت الاختبارات؟")["yes"] == 1
+    assert rep["decisions"] == [{"date": "2026-12-23", "text": "اجتماع أولياء الأمور الخميس"}]
+    assert rep["directives"][0]["text"] == "خفضوا المصروفات"
+    assert (rep["actions_done"], rep["actions_total"], rep["achievement"]) == (1, 2, 50)
+    assert [d["status"] for d in rep["days"]][:4] == ["off", "off", "off", "off"]  # before the branch was enabled
+    assert rep["counts"]["working_days"] == 2 and rep["meetings_rate"] == 100
+    assert not rep["can_edit"] and not rep["can_submit"]
+    # The manager: notes, then submits (Thursday = the week's last working day).
+    mine = api_client.get(week, **h["bm_mgr"]).json()
+    assert mine["can_edit"] and mine["can_submit"]
+    rid = mine["id"]
+    assert api_client.put(f"{API}weekly/{rid}/", {"notes": "x"}, format="json", **h["bm_fin"]).status_code == 403
+    api_client.put(f"{API}weekly/{rid}/", {"notes": "أسبوع جيد والتحصيل تحسن"}, format="json", **h["bm_mgr"])
+    assert "التحصيل".encode() not in bytes(WeeklyReport.objects.get(id=rid).notes_enc)
+    r = api_client.post(f"{API}weekly/{rid}/submit/", {}, format="json", **h["bm_mgr"])
+    assert r.status_code == 200 and r.json()["submitted_at"] and not r.json()["late"] and r.json()["notes"].startswith("أسبوع")
+    assert api_client.post(f"{API}weekly/{rid}/submit/", {}, format="json", **h["bm_mgr"]).status_code == 409
+    told = set(Notification.objects.filter(kind="branch_weekly_submitted").values_list("user__username", flat=True))
+    assert told == {"bm_exec", "bm_rm"}
+    # Frozen: settling a follow-up afterwards does not move the submitted rate.
+    api_client.post(f"{API}actions/{general['id']}/", {"status": "done"}, format="json", **h["bm_mgr"])
+    assert api_client.get(f"{API}weekly/{rid}/", **h["bm_rm"]).json()["achievement"] == 50
+    rows = api_client.get(f"{API}weekly/overview/?week=2026-12-23", **h["bm_rm"]).json()["rows"]
+    assert len(rows) == 1 and rows[0]["achievement"] == 50 and rows[0]["submitted_at"] and rows[0]["report_id"] == rid
+    assert api_client.get(f"{API}weekly/overview/?week=2026-12-23", **h["bm_fin"]).status_code == 403
+    meta = str(list(AuditLog.objects.filter(action__startswith="branch_").values_list("metadata", flat=True)))
+    assert "متأخرات" not in meta and "التحصيل تحسن" not in meta
+
+
+def test_weekly_reminder_on_saturday_and_late(api_client, org, clock):
+    services.sweep(now=at(10, 1))  # Wednesday missed
+    from apps.branch_meetings import weekly
+    sat = date(2026, 12, 26)
+    assert weekly.sweep(now=at(8, 0, sat)) == 0  # before the window
+    assert weekly.sweep(now=at(9, 1, sat)) == 1
+    assert weekly.sweep(now=at(9, 2, sat)) == 0  # once
+    assert list(Notification.objects.filter(kind="branch_weekly_due").values_list("user__username", flat=True)) == ["bm_mgr"]
+    clock["now"] = at(9, 0, sat + timedelta(days=1))
+    rep = api_client.get(f"{API}weekly/?branch={org['branch'].id}&week=2026-12-19", **org["h"]["bm_mgr"]).json()
+    assert rep["late"] and rep["counts"]["missed"] == 1 and rep["achievement"] is None
+    r = api_client.post(f"{API}weekly/{rep['id']}/submit/", {}, format="json", **org["h"]["bm_mgr"])
+    assert r.status_code == 200 and r.json()["late"]

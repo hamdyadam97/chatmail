@@ -7,7 +7,7 @@ import { CheckInPanel, MeetingStatusChip } from '@/components/branchMeetings';
 import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, Header, Loading, T, success } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type ItemField, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
+import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type Department, type ItemField, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 
 function time(iso: string | null): string {
@@ -190,6 +190,84 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
   );
 }
 
+const ACTION_STATE: Record<'open' | 'done' | 'dropped', [string, string]> = {
+  open: ['مفتوحة', colors.goldText],
+  done: ['تمت', colors.successText],
+  dropped: ['أُلغيت', colors.textMuted],
+};
+
+/** «التوصيات والمتابعات»: يكتبها المدير، وتفضل مفتوحة في المحاضر اللي بعدها لحد ما تتم. */
+function ActionsCard({ meeting, reload, onSaved }: { meeting: Meeting; reload: () => void; onSaved: (m: Meeting) => void }) {
+  const [text, setText] = useState('');
+  const [dept, setDept] = useState<Department | ''>('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  if (!meeting.actions.length && !meeting.can_add_action) return null;
+  const run = async (key: string, fn: () => Promise<unknown>, after: (r: unknown) => void) => {
+    setBusy(key);
+    try {
+      after(await fn());
+      setError(null);
+      success();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <View style={styles.card}>
+      <T style={{ fontWeight: '800' }}>التوصيات والمتابعات</T>
+      {meeting.actions.map((a) => (
+        <View key={a.id} style={{ gap: 4, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 }}>
+          <T style={a.status === 'dropped' ? { textDecorationLine: 'line-through', color: colors.textMuted } : undefined}>{a.text}</T>
+          <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+            <T style={[styles.meta, { flex: 1 }]}>
+              {a.department ? DEPT_LABEL[a.department] : 'عامة'}
+              {a.carried ? ` · من ${a.date}` : ''}
+            </T>
+            <Text style={{ color: ACTION_STATE[a.status][1], fontSize: font.tiny, fontWeight: '700' }}>{ACTION_STATE[a.status][0]}</Text>
+          </View>
+          {a.can_done && (
+            <Button
+              title="تمت"
+              variant="secondary"
+              icon="checkmark-outline"
+              loading={busy === a.id}
+              onPress={() => void run(a.id, () => branchMeetingsApi.settleAction(a.id, 'done'), () => reload())}
+            />
+          )}
+        </View>
+      ))}
+      {meeting.can_add_action && (
+        <>
+          <T style={styles.meta}>توصية جديدة</T>
+          <TextInput value={text} onChangeText={setText} multiline maxLength={1000} style={styles.input} />
+          <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 6 }}>
+            {([''] as Array<Department | ''>).concat(Object.keys(DEPT_LABEL) as Department[]).map((d) => (
+              <Pressable key={d || 'all'} onPress={() => setDept(d)} style={[styles.chip, { paddingHorizontal: 10, paddingVertical: 6 }, dept === d && styles.chipOn]}>
+                <Text style={{ color: dept === d ? '#fff' : colors.text, fontSize: font.tiny, fontWeight: '700' }}>{d ? DEPT_LABEL[d] : 'عامة'}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Button
+            title="إضافة التوصية"
+            disabled={!text.trim()}
+            loading={busy === 'add'}
+            onPress={() =>
+              void run('add', () => branchMeetingsApi.addAction(meeting.id, { text, department: dept }), (m) => {
+                onSaved(m as Meeting);
+                setText('');
+              })
+            }
+          />
+        </>
+      )}
+      <ErrorBox message={error} />
+    </View>
+  );
+}
+
 export default function MeetingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [m, setM] = useState<Meeting | null>(null);
@@ -337,6 +415,8 @@ export default function MeetingScreen() {
                 <T style={m.decisions ? undefined : styles.meta}>{m.decisions || 'لا قرارات.'}</T>
               )}
             </View>
+
+            <ActionsCard meeting={m} reload={() => void load()} onSaved={setM} />
 
             {m.can_confirm &&
               (m.my_attendance?.confirmed_at ? (

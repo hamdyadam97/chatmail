@@ -333,3 +333,50 @@ class MeetingWarning(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["branch", "user", "kind", "month", "level"], name="uq_branch_meeting_warning"),
         ]
+
+
+class MeetingAction(models.Model):
+    """«توصية / متابعة» written in a day's minutes (sealed). It stays open — and is
+    carried into the branch's next minutes — until done or dropped; the weekly
+    report's «نسبة الإنجاز» counts them."""
+
+    STATES = [("open", "مفتوحة"), ("done", "تمت"), ("dropped", "أُلغيت")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    meeting = models.ForeignKey(BranchMeeting, on_delete=models.CASCADE, related_name="actions")
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    department = models.CharField(max_length=12, choices=DEPARTMENTS, blank=True, default="")
+    body_enc = models.BinaryField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=8, choices=STATES, default="open")
+    done_at = models.DateTimeField(null=True, blank=True)
+    done_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                related_name="+")
+
+    class Meta:
+        db_table = "branch_meeting_actions"
+        indexes = [models.Index(fields=["branch", "status"], name="idx_meeting_action_open")]
+
+
+class WeeklyReport(models.Model):
+    """«التقرير الشامل الأسبوعي» of a branch for the week starting `week_start` (a
+    Saturday). The totals are computed from the week's minutes; the manager adds
+    their notes (sealed) and submits it by the next Saturday. On submission the
+    achievement counts are frozen."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    week_start = models.DateField()
+    notes_enc = models.BinaryField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="+")
+    late = models.BooleanField(default=False)
+    actions_total = models.PositiveSmallIntegerField(null=True, blank=True)
+    actions_done = models.PositiveSmallIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_weekly"
+        constraints = [models.UniqueConstraint(fields=["branch", "week_start"], name="uq_branch_weekly")]

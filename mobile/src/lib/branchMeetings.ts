@@ -62,6 +62,20 @@ export interface MeetingItem {
   can_approve: boolean;
 }
 
+export interface MeetingAction {
+  id: string;
+  date: string;
+  department: Department | '';
+  text: string;
+  status: 'open' | 'done' | 'dropped';
+  created_by: MeetingUserRef;
+  done_at: string | null;
+  done_by: MeetingUserRef | null;
+  carried: boolean;
+  can_done: boolean;
+  can_manage: boolean;
+}
+
 export interface Attendance {
   user: MeetingUserRef;
   role: 'head' | 'witness';
@@ -97,6 +111,8 @@ export interface Meeting {
   attendance: Attendance[];
   items: MeetingItem[];
   decisions: string;
+  actions: MeetingAction[];
+  can_add_action: boolean;
   is_manager: boolean;
   my_departments: Department[];
   my_attendance: { kind: 'in_branch' | 'remote'; confirmed_at: string | null } | null;
@@ -155,4 +171,8 @@ export const branchMeetingsApi = {
   decisions: (id: string, text: string) => api<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
   confirm: (id: string, objection: string) => api<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),
   close: (id: string) => api<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),
+  addAction: (id: string, body: { text: string; department: Department | '' }) =>
+    api<Meeting>(`/branch-meetings/${id}/add-action/`, { method: 'POST', body }),
+  settleAction: (actionId: string, status: MeetingAction['status']) =>
+    api<{ id: string; status: string }>(`/branch-meetings/actions/${actionId}/`, { method: 'POST', body: { status } }),
 };

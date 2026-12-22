@@ -58,6 +58,8 @@ const INVALIDATES: Record<string, string[][]> = {
   branch_meeting_missed: [['branch-meetings']],
   branch_meeting_warning: [['branch-meetings']],
   branch_meeting_head_warning: [['branch-meetings']],
+  branch_weekly_due: [['branch-meetings']],
+  branch_weekly_submitted: [['branch-meetings']],
   reminder_meeting: [['reminders']],
   reminder_task: [['reminders']],
   reminder_task_overdue: [['reminders']],

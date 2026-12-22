@@ -73,6 +73,68 @@ export interface MeetingItem {
   can_add_field: boolean;
 }
 
+export interface MeetingAction {
+  id: string;
+  date: string;
+  department: Department | '';
+  text: string;
+  status: 'open' | 'done' | 'dropped';
+  created_by: UserRef;
+  done_at: string | null;
+  done_by: UserRef | null;
+  carried: boolean;
+  can_done: boolean;
+  can_manage: boolean;
+}
+
+export interface WeeklyField {
+  label: string;
+  kind: FieldKind;
+  count: number;
+  sum: number | null;
+  yes: number;
+  no: number;
+  entries: Array<{ date: string; value: string }>;
+}
+
+export interface WeeklyReport {
+  id: string;
+  branch: BranchRef;
+  week_start: string;
+  week_end: string;
+  deadline: string;
+  submit_from: string;
+  days: Array<{ date: string; working: boolean; status: MeetingStatus | 'none' | 'off' | 'upcoming'; meeting_id: string | null; mode: string; absent: number; proofs: number }>;
+  counts: { held: number; partial: number; weak: number; missed: number; exempt: number; working_days: number };
+  meetings_rate: number | null;
+  departments: Array<{ department: Department; label: string; days: number; approved: number; fields: WeeklyField[] }>;
+  decisions: Array<{ date: string; text: string }>;
+  directives: Array<{ date: string; department: Department; label: string; text: string }>;
+  actions: Array<{ id: string; date: string; department: Department | ''; text: string; status: MeetingAction['status']; done_at: string | null; carried: boolean }>;
+  actions_done: number;
+  actions_total: number;
+  achievement: number | null;
+  notes: string;
+  submitted_at: string | null;
+  submitted_by: UserRef | null;
+  late: boolean;
+  can_edit: boolean;
+  can_submit: boolean;
+}
+
+export interface WeeklyRow {
+  branch: BranchRef;
+  report_id: string | null;
+  held: number;
+  working_days: number;
+  meetings_rate: number | null;
+  actions_done: number;
+  actions_total: number;
+  achievement: number | null;
+  submitted_at: string | null;
+  late: boolean;
+}
+
 export interface Attendance {
   user: UserRef;
   role: 'head' | 'witness';
@@ -115,6 +177,8 @@ export interface Meeting {
   attendance: Attendance[];
   items: MeetingItem[];
   decisions: string;
+  actions: MeetingAction[];
+  can_add_action: boolean;
   is_manager: boolean;
   my_departments: Department[];
   my_attendance: { kind: 'in_branch' | 'remote'; confirmed_at: string | null } | null;
@@ -247,6 +311,15 @@ export const branchMeetingsApi = {
   decisions: (id: string, text: string) => apiFetch<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
   confirm: (id: string, objection: string) => apiFetch<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),
   close: (id: string) => apiFetch<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),
+  addAction: (id: string, body: { text: string; department: Department | '' }) =>
+    apiFetch<Meeting>(`/branch-meetings/${id}/add-action/`, { method: 'POST', body }),
+  settleAction: (actionId: string, status: MeetingAction['status']) =>
+    apiFetch<{ id: string; status: string }>(`/branch-meetings/actions/${actionId}/`, { method: 'POST', body: { status } }),
+  weeklyOverview: (week: string) =>
+    apiFetch<{ week_start: string; week_end: string; rows: WeeklyRow[] }>(`/branch-meetings/weekly/overview/?week=${week}`),
+  weekly: (id: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/`),
+  weeklyNotes: (id: string, notes: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/`, { method: 'PUT', body: { notes } }),
+  weeklySubmit: (id: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/submit/`, { method: 'POST', body: {} }),
   history: (month: string) => apiFetch<HistoryRow[]>(`/branch-meetings/history/?month=${month}`),
   report: (month: string) => apiFetch<{ month: string; rows: ReportRow[] }>(`/branch-meetings/report/?month=${month}`),
   settings: () => apiFetch<MeetingSettings>('/branch-meetings/settings/'),

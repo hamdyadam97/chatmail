@@ -77,6 +77,7 @@ export const router = createBrowserRouter([
       { path: 'task-orders', element: <TaskOrdersPages.List /> },
       { path: 'task-orders/:id', element: <TaskOrdersPages.Detail /> },
       { path: 'branch-meetings', element: <BranchMeetingsPages.List /> },
+      { path: 'branch-meetings/weekly/:id', element: <BranchMeetingsPages.Weekly /> },
       { path: 'branch-meetings/:id', element: <BranchMeetingsPages.Detail /> },
       { path: 'announcements', element: <AnnouncementsPages.Announcements /> },
       { path: 'announcements/new', element: <AnnouncementsPages.Compose /> },

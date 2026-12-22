@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services
+from .. import services, weekly
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -39,6 +39,23 @@ DEPT_LABEL = dict(DEPARTMENTS)
 def _field_ref(f) -> dict:
     return {"id": str(f.id), "department": f.department, "label": f.label, "kind": f.kind, "required": f.required,
             "scope": "branch" if f.branch_id else "shared"}
+
+
+def action_dict(a, m, viewer) -> dict:
+    manager = str(a.branch_id) in services.managed_branch_ids(viewer)
+    return {
+        "id": str(a.id),
+        "date": a.meeting.date.isoformat(),
+        "department": a.department,
+        "text": weekly.action_text(a),
+        "status": a.status,
+        "created_by": _user_ref(a.created_by),
+        "done_at": _iso(a.done_at),
+        "done_by": _user_ref(a.done_by) if a.done_by_id else None,
+        "carried": a.meeting_id != m.id,
+        "can_done": a.status == "open" and weekly.can_settle_action(viewer, a),
+        "can_manage": manager,
+    }
 
 
 def item_dict(m, key, item, fields, *, viewer, open_, is_manager, head) -> dict:
@@ -158,6 +175,8 @@ def meeting_dict(m, viewer) -> dict:
                             is_manager=is_manager, head=head_of.get(key))
                   for key in services.shown_departments(m.branch, items)],
         "decisions": services.decisions_text(m),
+        "actions": [action_dict(a, m, viewer) for a in weekly.meeting_actions(m, now)],
+        "can_add_action": weekly.can_add_action(viewer, m, now),
         "is_manager": is_manager,
         "my_departments": mine,
         "my_attendance": None if me is None else {"kind": me.kind, "confirmed_at": _iso(me.confirmed_at)},
@@ -257,7 +276,8 @@ class _ApproveSerializer(serializers.Serializer):
 
 class ActionView(APIView):
     """POST check-in {code, mode, reason?, location?} | decisions {text} | confirm {objection?} | close
-    | item {department, values: {field_id: value}} | approve {department, note?}"""
+    | item {department, values: {field_id: value}} | approve {department, note?}
+    | add-action {text, department?}"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, meeting_id, action):
@@ -278,6 +298,9 @@ class ActionView(APIView):
             services.approve_item(user, m, s.validated_data["department"], note=s.validated_data["note"])
         elif action == "decisions":
             services.write_decisions(user, m, str(request.data.get("text", "")))
+        elif action == "add-action":
+            weekly.add_action(user, m, text=str(request.data.get("text", ""))[:weekly.MAX_ACTION + 10],
+                              department=str(request.data.get("department", "") or ""))
         elif action == "confirm":
             services.confirm(user, m, objection=str(request.data.get("objection", "")))
         elif action == "close":
@@ -414,6 +437,66 @@ class SettingsView(APIView):
             witnesses={b: [str(u) for u in ids] for b, ids in (witnesses or {}).items()},
         )
         return Response(settings_payload())
+
+
+class MeetingActionView(APIView):
+    """POST {status: done | open | dropped}: a follow-up item — «تمت» by the branch
+    manager or the head of its department; reopen / drop by the manager."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, action_id):
+        a = weekly.settle_action(request.user, action_id, status=str(request.data.get("status", "")))
+        return Response({"id": str(a.id), "status": a.status})
+
+
+def _week(request) -> date:
+    raw = request.query_params.get("week") or services.local_today().isoformat()
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValidationError({"week": "الأسبوع بصيغة YYYY-MM-DD."})
+
+
+class WeeklyOverviewView(APIView):
+    """GET ?week=YYYY-MM-DD: per branch, counts only (who may see the monthly report)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        start = weekly.week_of(_week(request))
+        return Response({"week_start": start.isoformat(), "week_end": (start + timedelta(days=6)).isoformat(),
+                         "rows": weekly.overview(request.user, week=start)})
+
+
+class WeeklyView(APIView):
+    """GET ?branch=<id>&week=YYYY-MM-DD: the branch's weekly report (members of the week's meetings)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        r = weekly.get_report(request.user, branch_id=request.query_params.get("branch"), week=_week(request))
+        return Response(weekly.report_payload(r, request.user))
+
+
+class WeeklyDetailView(APIView):
+    """GET the report; PUT {notes}: the manager's notes before submitting."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, report_id):
+        r = weekly.get_report(request.user, report_id=report_id)
+        return Response(weekly.report_payload(r, request.user))
+
+    def put(self, request, report_id):
+        r = weekly.get_report(request.user, report_id=report_id)
+        weekly.save_notes(request.user, r, str(request.data.get("notes", ""))[:weekly.MAX_NOTES + 10])
+        return Response(weekly.report_payload(weekly.get_report(request.user, report_id=report_id), request.user))
+
+
+class WeeklySubmitView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, report_id):
+        r = weekly.get_report(request.user, report_id=report_id)
+        weekly.submit(request.user, r)
+        return Response(weekly.report_payload(weekly.get_report(request.user, report_id=report_id), request.user))
 
 
 class _FieldSerializer(serializers.Serializer):
