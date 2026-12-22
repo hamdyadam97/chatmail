@@ -544,8 +544,21 @@ class CommentView(APIView):
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 
 
+def _receipt_files(request) -> list[tuple[bytes, str]]:
+    """The execution receipt's files — `file` (repeatable) and/or `files`;
+    several are joined into one PDF (approvals/receipts.py)."""
+    from .. import receipts
+
+    uploads = [*request.FILES.getlist("file"), *request.FILES.getlist("files")]
+    if len(uploads) > receipts.MAX_FILES:
+        raise ValidationError({"file": f"حتى {receipts.MAX_FILES} ملفات للإيصال."})
+    if sum(u.size for u in uploads) > receipts.MAX_TOTAL_BYTES:
+        raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
+    return [(u.read(), u.name or "") for u in uploads]
+
+
 class ExecuteView(APIView):
-    """POST multipart|json {note?, file?}: «تم التنفيذ» — the executor carried out the approved request."""
+    """POST multipart|json {note?, file?[]}: «تم التنفيذ» — the executor carried out the approved request."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DecisionThrottle]
@@ -555,13 +568,7 @@ class ExecuteView(APIView):
         note = str(request.data.get("note") or "")
         if len(note) > services.MAX_NOTE:
             raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
-        upload = request.FILES.get("file")
-        if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        req = services.execute(
-            request.user, req, note=note,
-            data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
-        )
+        req = services.execute(request.user, req, note=note, files=_receipt_files(request))
         return Response(request_dict(req, request.user, detail=True))
 
 
@@ -594,13 +601,7 @@ class ResendAuditView(APIView):
         note = str(request.data.get("note") or "")
         if len(note) > services.MAX_NOTE:
             raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
-        upload = request.FILES.get("file")
-        if upload is not None and upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        req = services.resend_audit(
-            request.user, req, note=note,
-            data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
-        )
+        req = services.resend_audit(request.user, req, note=note, files=_receipt_files(request))
         return Response(request_dict(req, request.user, detail=True))
 
 
@@ -613,12 +614,7 @@ class ExecutionReceiptReplaceView(APIView):
 
     def post(self, request, request_id):
         req = services.get_viewable(request.user, request_id)
-        upload = request.FILES.get("file")
-        if upload is None:
-            raise ValidationError({"file": "أرفق ملف الإيصال الجديد."})
-        if upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        req = services.replace_execution_receipt(request.user, req, data=upload.read(), filename=upload.name or "")
+        req = services.replace_execution_receipt(request.user, req, files=_receipt_files(request))
         return Response(request_dict(req, request.user, detail=True))
 
 
@@ -646,15 +642,7 @@ class ReceiptCorrectionCreateView(APIView):
         reason = str(request.data.get("reason") or "")
         if len(reason) > services.MAX_NOTE:
             raise ValidationError({"reason": f"السبب حتى {services.MAX_NOTE} حرف."})
-        upload = request.FILES.get("file")
-        if upload is None:
-            raise ValidationError({"file": "أرفق الإيصال الجديد."})
-        if upload.size > services.MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        services.request_receipt_correction(
-            request.user, req, reason=reason,
-            data=upload.read(), filename=upload.name or "",
-        )
+        services.request_receipt_correction(request.user, req, reason=reason, files=_receipt_files(request))
         req.refresh_from_db()
         return Response(request_dict(req, request.user, detail=True), status=status.HTTP_201_CREATED)
 

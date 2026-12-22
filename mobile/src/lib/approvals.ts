@@ -277,14 +277,20 @@ export function resubmitRequest(
   });
 }
 
-/** «تم التنفيذ» (المنفّذ): ملاحظة وإيصال اختياريان. */
-export function executeRequest(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
-  return postNoteAndFile(`/approvals/${id}/execute/`, note, file);
+function appendReceipt(files: LocalFile[]) {
+  return (form: FormData) => {
+    for (const f of files) form.append('file', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
+  };
 }
 
-/** بعد ملاحظة التدقيق (المنفّذ): رد و/أو إيصال جديد، ويعود للمدقق. */
-export function resendAudit(id: string, note: string, file?: { uri: string; name: string; mime: string } | null): Promise<ApprovalRequest> {
-  return postNoteAndFile(`/approvals/${id}/audit-resend/`, note, file);
+/** «تم التنفيذ» (المنفّذ): ملاحظة وإيصال اختياريان — ملف أو أكتر يتجمعوا على الخادم في PDF واحد. */
+export function executeRequest(id: string, note: string, files: LocalFile[] = []): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/execute/`, note, null, appendReceipt(files));
+}
+
+/** بعد ملاحظة التدقيق (المنفّذ): رد و/أو إيصال جديد (ملف أو أكتر)، ويعود للمدقق. */
+export function resendAudit(id: string, note: string, files: LocalFile[] = []): Promise<ApprovalRequest> {
+  return postNoteAndFile(`/approvals/${id}/audit-resend/`, note, null, appendReceipt(files));
 }
 
 async function postNoteAndFile(

@@ -475,20 +475,56 @@ function PresignedBox({ request, onDone }: { request: ApprovalRequest; onDone: (
   );
 }
 
+const MAX_RECEIPT_FILES = 10;
+
+/** إيصال التنفيذ: ملف أو أكتر (فواتير، تحويل…) — كل ضغطة تزود ملف، ويتجمعوا على الخادم في PDF واحد. */
+function ReceiptPicker({ files, onChange, title, hint }: { files: LocalFile[]; onChange: (f: LocalFile[]) => void; title: string; hint: string }) {
+  return (
+    <View style={{ gap: 6 }}>
+      {files.map((f, i) => (
+        <View key={`${f.uri}-${i}`} style={[styles.file, { flexDirection: row }]}>
+          <Ionicons name="document-text" size={20} color={colors.navy} />
+          <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+            {f.name}
+          </T>
+          <Pressable hitSlop={8} onPress={() => onChange(files.filter((_, j) => j !== i))} accessibilityLabel={`إزالة ${f.name}`}>
+            <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      ))}
+      {files.length < MAX_RECEIPT_FILES && (
+        <Pressable
+          onPress={() => {
+            tap();
+            pickFile((f) => onChange([...files, f]));
+          }}
+          style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+        >
+          <Ionicons name={files.length ? 'add-circle-outline' : 'camera-outline'} size={22} color={colors.navy} />
+          <View style={{ flex: 1 }}>
+            <T style={{ fontWeight: '700', fontSize: font.small }}>{files.length ? 'إضافة ملف آخر' : title}</T>
+            <T style={styles.meta}>{files.length > 1 ? `${files.length} ملفات — هيتجمعوا في ملف PDF واحد` : hint}</T>
+          </View>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [mode, setMode] = useState<'done' | 'blocked'>('done');
   const [note, setNote] = useState('');
-  const [file, setFile] = useState<LocalFile | null>(null);
+  const [files, setFiles] = useState<LocalFile[]>([]);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true);
     try {
       const r = mode === 'done'
-        ? await executeRequest(request.id, note.trim(), file)
+        ? await executeRequest(request.id, note.trim(), files)
         : await approvalsApi.notExecuted(request.id, note.trim());
       success();
       setNote('');
-      setFile(null);
+      setFiles([]);
       onDone(r);
     } catch (err) {
       Alert.alert('تعذر الحفظ', errorText(err));
@@ -526,24 +562,7 @@ function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (
         style={[styles.noteInput, textRight]}
       />
       {mode === 'done' && (
-        <Pressable
-          onPress={() => {
-            tap();
-            pickFile((f) => setFile(f));
-          }}
-          style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
-        >
-          <Ionicons name={file ? 'document-text' : 'camera-outline'} size={22} color={colors.navy} />
-          <View style={{ flex: 1 }}>
-            <T style={{ fontWeight: '700', fontSize: font.small }}>{file ? file.name : 'إيصال التنفيذ (اختياري)'}</T>
-            <T style={styles.meta}>صورة أو PDF — يراه مقدّم الطلب والمعتمدون</T>
-          </View>
-          {file && (
-            <Pressable hitSlop={8} onPress={() => setFile(null)}>
-              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
-            </Pressable>
-          )}
-        </Pressable>
+        <ReceiptPicker files={files} onChange={setFiles} title="إيصال التنفيذ (اختياري)" hint="صورة أو PDF، وتقدر تزود أكتر من ملف — يراه مقدّم الطلب والمعتمدون" />
       )}
       <Button
         title={mode === 'done' ? 'تم التنفيذ' : 'تعذّر التنفيذ'}
@@ -629,16 +648,16 @@ function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r:
 /** المنفّذ بعد ملاحظة التدقيق: يرد و/أو يرفق إيصالًا جديدًا، فيعود للمدقق. */
 function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [note, setNote] = useState('');
-  const [file, setFile] = useState<LocalFile | null>(null);
+  const [files, setFiles] = useState<LocalFile[]>([]);
   const [busy, setBusy] = useState(false);
   const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await resendAudit(request.id, note.trim(), file);
+      const r = await resendAudit(request.id, note.trim(), files);
       success();
       setNote('');
-      setFile(null);
+      setFiles([]);
       onDone(r);
     } catch (err) {
       Alert.alert('تعذر الإرسال', errorText(err));
@@ -659,25 +678,8 @@ function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDon
         maxLength={1000}
         style={[styles.noteInput, textRight]}
       />
-      <Pressable
-        onPress={() => {
-          tap();
-          pickFile((f) => setFile(f));
-        }}
-        style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
-      >
-        <Ionicons name={file ? 'document-text' : 'camera-outline'} size={22} color={colors.navy} />
-        <View style={{ flex: 1 }}>
-          <T style={{ fontWeight: '700', fontSize: font.small }}>{file ? file.name : 'إيصال جديد (اختياري)'}</T>
-          <T style={styles.meta}>يحل محل الإيصال السابق</T>
-        </View>
-        {file && (
-          <Pressable hitSlop={8} onPress={() => setFile(null)}>
-            <Ionicons name="close-circle" size={20} color={colors.textMuted} />
-          </Pressable>
-        )}
-      </Pressable>
-      <Button title="أُعيد للتدقيق" icon="send-outline" loading={busy} disabled={!note.trim() && !file} onPress={submit} />
+      <ReceiptPicker files={files} onChange={setFiles} title="إيصال جديد (اختياري)" hint="يحل محل الإيصال السابق — تقدر تزود أكتر من ملف" />
+      <Button title="أُعيد للتدقيق" icon="send-outline" loading={busy} disabled={!note.trim() && !files.length} onPress={submit} />
     </View>
   );
 }

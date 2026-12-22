@@ -297,11 +297,11 @@ export const approvalsApi = {
   /** «تم التنفيذ» لعدة طلبات معتمدة مرة واحدة (بلا إيصال). */
   executeBulk: (ids: string[], note: string) =>
     apiFetch<{ done: string[]; failed: string[] }>('/approvals/execute-bulk/', { method: 'POST', body: { ids, note } }),
-  /** «تم التنفيذ» بملاحظة وإيصال اختياريين (المنفّذ فقط). */
-  execute: (id: string, body: { note: string; file?: File | null }) => {
+  /** «تم التنفيذ» بملاحظة وإيصال اختياريين (المنفّذ فقط) — ملف أو أكتر يتجمعوا في PDF واحد. */
+  execute: (id: string, body: { note: string; files?: File[] }) => {
     const form = new FormData();
     form.append('note', body.note);
-    if (body.file) form.append('file', body.file, body.file.name);
+    for (const f of body.files ?? []) form.append('file', f, f.name);
     return rawFetch(`/approvals/${id}/execute/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);
@@ -319,10 +319,10 @@ export const approvalsApi = {
   audit: (id: string, result: 'passed' | 'flagged', note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/audit/`, { method: 'POST', body: { result, note } }),
   /** المنفّذ بعد ملاحظة التدقيق: رد و/أو إيصال جديد، ويعود للمدقق. */
-  resendAudit: (id: string, body: { note: string; file?: File | null }) => {
+  resendAudit: (id: string, body: { note: string; files?: File[] }) => {
     const form = new FormData();
     form.append('note', body.note);
-    if (body.file) form.append('file', body.file, body.file.name);
+    for (const f of body.files ?? []) form.append('file', f, f.name);
     return rawFetch(`/approvals/${id}/audit-resend/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);
@@ -334,9 +334,9 @@ export const approvalsApi = {
   notExecuted: (id: string, note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),
   /** رافع الإيصال قبل الاطلاع: استبداله بملف جديد. */
-  replaceReceipt: (id: string, file: File) => {
+  replaceReceipt: (id: string, files: File[]) => {
     const form = new FormData();
-    form.append('file', file, file.name);
+    for (const f of files) form.append('file', f, f.name);
     return rawFetch(`/approvals/${id}/execution-receipt/replace/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);
@@ -348,10 +348,10 @@ export const approvalsApi = {
   /** رافع الإيصال قبل الاطلاع: حذفه (يُحفظ في السجل دون فقدانه). */
   deleteReceipt: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/execution-receipt/delete/`, { method: 'POST' }),
   /** رافع الإيصال المقفل: طلب تصحيح (سبب + الإيصال الجديد). */
-  requestReceiptCorrection: (id: string, body: { reason: string; file: File }) => {
+  requestReceiptCorrection: (id: string, body: { reason: string; files: File[] }) => {
     const form = new FormData();
     form.append('reason', body.reason);
-    form.append('file', body.file, body.file.name);
+    for (const f of body.files) form.append('file', f, f.name);
     return rawFetch(`/approvals/${id}/receipt-corrections/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);

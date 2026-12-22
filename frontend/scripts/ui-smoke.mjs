@@ -1940,7 +1940,11 @@ async function main() {
     await mohamed2.page.locator(`a[href="/approvals/${followId}"]`).click({ timeout: 15000 }).catch(() => undefined);
     const execPanel = await mohamed2.page.locator('[data-testid="execute-panel"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await mohamed2.page.fill('#execute-note', 'حُوّل المبلغ اليوم').catch(() => undefined);
-    await mohamed2.page.setInputFiles('#execute-file', reqPdf).catch(() => undefined);
+    // فاتورتان في التنفيذ (PDF + صورة): يتجمعوا على الخادم في إيصال PDF واحد بصفحتين.
+    const invoicePhoto = path.join(work, 'invoice-2.jpg');
+    await runPython(`from PIL import Image; Image.new("RGB", (900, 1400), "gray").save(${JSON.stringify(invoicePhoto)}, "JPEG")`).catch(() => undefined);
+    await mohamed2.page.setInputFiles('#execute-file', [reqPdf, invoicePhoto]).catch(() => undefined);
+    const twoPicked = (await mohamed2.page.locator('[data-testid="execute-file-list"] li').count().catch(() => 0)) === 2;
     await mohamed2.page.getByTestId('execute-submit').click({ timeout: 10000 }).catch(() => undefined);
     const doneBadge = await mohamed2.page.locator('[data-testid="execution-badge"]:has-text("منفَّذ")').first()
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -1951,12 +1955,15 @@ async function main() {
     const executedDb = await runPython(
       'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
         `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.status == "completed" and r.execution_file_id; ` +
-        'assert N.objects.filter(user=r.requested_by, ref_id=r.id, kind="approval_executed").exists()',
-    ).then(() => true).catch(() => false);
+        'assert N.objects.filter(user=r.requested_by, ref_id=r.id, kind="approval_executed").exists(); ' +
+        'import io; from pypdf import PdfReader; from apps.correspondence.services import read_blob, file_meta; ' +
+        'assert file_meta(r.execution_file)["name"] == "إيصالات التنفيذ (2 ملفات).pdf"; ' +
+        'assert len(PdfReader(io.BytesIO(read_blob(r.execution_file))).pages) == 2',
+    ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
     if (!(execPanel && doneBadge)) console.log(`    لقطة: ${await shot(mohamed2, 'execute')}`);
-    check('التنفيذ: المحاسب يجد الطلب في «بانتظار التنفيذ» ويعلّمه «تم التنفيذ» بإيصال، وأحمد يراه «منفَّذ»',
-      executorSaved && tabShown && stages2 && execPanel && doneBadge && ahmedSees && receipt && executedDb,
-      `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
+    check('التنفيذ: المحاسب يجد الطلب في «بانتظار التنفيذ» ويعلّمه «تم التنفيذ» بفاتورتين (PDF وصورة) تتجمعان في إيصال واحد، وأحمد يراه «منفَّذ»',
+      executorSaved && tabShown && stages2 && execPanel && twoPicked && doneBadge && ahmedSees && receipt && executedDb,
+      `type=${executorSaved} tab=${tabShown} stages=${stages} panel=${execPanel} two=${twoPicked} done=${doneBadge} ahmed=${ahmedSees} receipt=${receipt} db=${executedDb}`);
 
     // «بعد التنفيذ يدققه»: المسؤول يجعل خالد الدوسري مدققًا لطلب الصرف.
     await admin.page.goto(`${UI}/request-types`);

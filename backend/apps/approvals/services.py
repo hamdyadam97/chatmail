@@ -1322,25 +1322,21 @@ def _execution_audience(req, user) -> list:
     return sorted(to, key=str)
 
 
-def execute(user, req, *, note: str = "", data: bytes | None = None, filename: str = "") -> ApprovalRequest:
-    """«تم التنفيذ»: the executor carried out the approved request, with an
-    optional note and receipt (e.g. the transfer slip)."""
-    from apps.correspondence.services import store_blob
+def _files(data, filename, files) -> list:
+    """The receipt's files: `files` [(data, filename)], or the single `data`."""
+    if files is not None:
+        return list(files)
+    return [(data, filename)] if data else []
 
+
+def execute(user, req, *, note: str = "", data: bytes | None = None, filename: str = "", files=None) -> ApprovalRequest:
+    """«تم التنفيذ»: the executor carried out the approved request, with an
+    optional note and receipt (e.g. the transfer slip) — one file or several
+    joined into one PDF."""
     if not can_execute(user, req):
         raise PermissionDenied("Only the request's executor, once it is approved.")
     note = clean_note(note)
-    stored = None
-    if data:
-        if len(data) > MAX_REQUEST_FILE_BYTES:
-            raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-        name = (filename or "إيصال")[:200]
-        mime = "application/pdf" if data[:4] == b"%PDF" else (
-            "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else None
-        )
-        if mime is None:
-            raise ValidationError({"file": "الإيصال PDF أو صورة (JPG/PNG)."})
-        stored = store_blob(user, data, name=name, mime=mime)
+    stored, count = _receipt(user, _files(data, filename, files))
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
         if not can_execute(user, req):
@@ -1364,7 +1360,7 @@ def execute(user, req, *, note: str = "", data: bytes | None = None, filename: s
             _add_cc_reader(req, req.auditor)
             notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_executed", target_type="approval_request", target_id=req.id,
-        metadata={"note": bool(note), "file": stored is not None, "audit": req.audit_state == "pending"})
+        metadata={"note": bool(note), "file": stored is not None, "files": count, "audit": req.audit_state == "pending"})
     return req
 
 
@@ -1395,17 +1391,17 @@ def can_resend_audit(user, req) -> bool:
     return req.status == "completed" and req.audit_state == "flagged" and req.executor_id == user.id
 
 
-def _receipt(user, data, filename):
+def _receipt(user, files) -> tuple:
+    """[(data, filename)] → (the sealed StoredFile or None, how many files)."""
     from apps.correspondence.services import store_blob
 
-    if len(data) > MAX_REQUEST_FILE_BYTES:
-        raise ValidationError({"file": "الملف أكبر من 25 م.ب."})
-    mime = "application/pdf" if data[:4] == b"%PDF" else (
-        "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else None
-    )
-    if mime is None:
-        raise ValidationError({"file": "الإيصال PDF أو صورة (JPG/PNG)."})
-    return store_blob(user, data, name=(filename or "إيصال")[:200], mime=mime)
+    from . import receipts
+
+    built = receipts.build(files)
+    if built is None:
+        return None, 0
+    data, name, mime, count = built
+    return store_blob(user, data, name=name, mime=mime), count
 
 
 def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
@@ -1435,15 +1431,16 @@ def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
     return req
 
 
-def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "") -> ApprovalRequest:
+def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "", files=None) -> ApprovalRequest:
     """The executor answered the auditor's note (a reply, a new receipt, or
     both) and sends it back: the auditor is told again."""
     note = clean_note(note)
-    if not note and not data:
+    files = _files(data, filename, files)
+    if not note and not any(d for d, _ in files):
         raise ValidationError({"note": "اكتب ردك أو أرفق الإيصال الجديد."})
     if not can_resend_audit(user, req):
         raise PermissionDenied("Only the executor, after an audit note.")
-    stored = _receipt(user, data, filename) if data else None
+    stored, count = _receipt(user, files)
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
         if not can_resend_audit(user, req):
@@ -1461,7 +1458,7 @@ def resend_audit(user, req, *, note: str = "", data: bytes | None = None, filena
         if req.auditor_id:
             notify([req.auditor_id], "approval_to_audit", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_audit_resent", target_type="approval_request", target_id=req.id,
-        metadata={"note": bool(note), "file": stored is not None})
+        metadata={"note": bool(note), "file": stored is not None, "files": count})
     return req
 
 
@@ -1609,10 +1606,10 @@ def delete_execution_receipt(user, req) -> ApprovalRequest:
     return locked
 
 
-def replace_execution_receipt(user, req, *, data: bytes | None, filename: str = "") -> ApprovalRequest:
-    if not data:
+def replace_execution_receipt(user, req, *, data: bytes | None = None, filename: str = "", files=None) -> ApprovalRequest:
+    stored, _ = _receipt(user, _files(data, filename, files))
+    if stored is None:
         raise ValidationError({"file": "أرفق ملف الإيصال الجديد."})
-    stored = _receipt(user, data, filename)
     with transaction.atomic():
         locked = _lock_request_for_receipt(user, req)
         _ensure_direct_edit_allowed(user, locked)
@@ -1641,15 +1638,17 @@ def _receipt_reviewers(req, *, exclude=None) -> list:
     ]
 
 
-def request_receipt_correction(user, req, *, reason: str, data: bytes | None, filename: str = "") -> ExecutionReceiptCorrection:
+def request_receipt_correction(user, req, *, reason: str, data: bytes | None = None, filename: str = "",
+                               files=None) -> ExecutionReceiptCorrection:
     from apps import vault
 
     reason = clean_note(reason)
     if not reason:
         raise ValidationError({"reason": "اكتب سبب طلب التصحيح."})
-    if not data:
+    files = _files(data, filename, files)
+    if not any(d for d, _ in files):
         raise ValidationError({"file": "أرفق الإيصال الجديد."})
-    stored = _receipt(user, data, filename)
+    stored, _ = _receipt(user, files)
     cid = _new_uuid()
     with transaction.atomic():
         locked = _lock_request_for_receipt(user, req)

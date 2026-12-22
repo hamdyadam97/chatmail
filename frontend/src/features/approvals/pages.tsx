@@ -1653,16 +1653,53 @@ function PresignedBox({ request, onDone }: { request: ApprovalRequest; onDone: (
   );
 }
 
+/** إيصال التنفيذ: ملف أو أكتر (فواتير، تحويل…) — يتجمعوا على الخادم في PDF واحد بالترتيب ده. */
+function ReceiptFilesInput({ id, label, files, onChange }: { id: string; label: string; files: File[]; onChange: (f: File[]) => void }) {
+  return (
+    <div>
+      <Label htmlFor={id}>{label}</Label>
+      <input
+        id={id}
+        type="file"
+        multiple
+        accept="application/pdf,image/png,image/jpeg"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (picked.length) onChange([...files, ...picked].slice(0, 10));
+        }}
+        className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
+        data-testid={`${id}-input`}
+      />
+      {files.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5" data-testid={`${id}-list`}>
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-800">
+              {f.name}
+              <button type="button" aria-label={`إزالة ${f.name}`} className="text-gray-500 hover:text-red-600" onClick={() => onChange(files.filter((_, j) => j !== i))}>
+                <X className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-1 text-xs text-gray-500">
+        {files.length > 1 ? `${files.length} ملفات — هيتجمعوا في ملف PDF واحد بالترتيب ده.` : 'تقدر تختار أكتر من ملف (حتى 10، مجموعهم 25 م.ب).'}
+      </p>
+    </div>
+  );
+}
+
 function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<'done' | 'blocked'>('done');
   const [error, setError] = useState<string | null>(null);
   const act = useMutation({
-    mutationFn: () => (mode === 'done' ? approvalsApi.execute(request.id, { note, file }) : approvalsApi.notExecuted(request.id, note)),
+    mutationFn: () => (mode === 'done' ? approvalsApi.execute(request.id, { note, files }) : approvalsApi.notExecuted(request.id, note)),
     onSuccess: () => {
       setNote('');
-      setFile(null);
+      setFiles([]);
       setError(null);
       onDone();
     },
@@ -1701,18 +1738,7 @@ function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (
           className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
         />
       </div>
-      {mode === 'done' && (
-        <div>
-          <Label htmlFor="execute-file">إيصال التنفيذ (اختياري — PDF أو صورة)</Label>
-          <input
-            id="execute-file"
-            type="file"
-            accept="application/pdf,image/png,image/jpeg"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
-          />
-        </div>
-      )}
+      {mode === 'done' && <ReceiptFilesInput id="execute-file" label="إيصال التنفيذ (اختياري — PDF أو صور)" files={files} onChange={setFiles} />}
       <p className="text-xs text-gray-600">
         {mode === 'done'
           ? 'يصير الطلب «منفَّذ» ويُبلَّغ مقدّمه والمعتمدون.'
@@ -1852,14 +1878,14 @@ function ReopenAuditBox({ request, onDone }: { request: ApprovalRequest; onDone:
 /** المنفّذ بعد ملاحظة التدقيق: يرد و/أو يرفق إيصالًا جديدًا، فيعود الطلب للمدقق. */
 function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
   const send = useMutation({
-    mutationFn: () => approvalsApi.resendAudit(request.id, { note, file }),
+    mutationFn: () => approvalsApi.resendAudit(request.id, { note, files }),
     onSuccess: () => {
       setNote('');
-      setFile(null);
+      setFiles([]);
       setError(null);
       onDone();
     },
@@ -1882,19 +1908,10 @@ function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDon
           className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
         />
       </div>
-      <div>
-        <Label htmlFor="resend-audit-file">إيصال جديد (اختياري — يحل محل السابق)</Label>
-        <input
-          id="resend-audit-file"
-          type="file"
-          accept="application/pdf,image/png,image/jpeg"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
-        />
-      </div>
+      <ReceiptFilesInput id="resend-audit-file" label="إيصال جديد (اختياري — يحل محل السابق)" files={files} onChange={setFiles} />
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="flex justify-end">
-        <Button size="sm" disabled={!note.trim() && !file} loading={send.isPending} onClick={() => send.mutate()} data-testid="resend-audit-submit">
+        <Button size="sm" disabled={!note.trim() && !files.length} loading={send.isPending} onClick={() => send.mutate()} data-testid="resend-audit-submit">
           أُعيد للتدقيق
         </Button>
       </div>
@@ -1905,16 +1922,16 @@ function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDon
 /** رافع الإيصال قبل الاطلاع عليه أو على رسالة من المدقق: استبداله أو حذفه مباشرة. */
 function ReceiptEditBox({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [mode, setMode] = useState<'replace' | 'delete' | ''>('');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const reset = () => {
     setMode('');
-    setFile(null);
+    setFiles([]);
     setError(null);
   };
   const act = useMutation({
     mutationFn: () =>
-      mode === 'replace' ? approvalsApi.replaceReceipt(request.id, file!) : approvalsApi.deleteReceipt(request.id),
+      mode === 'replace' ? approvalsApi.replaceReceipt(request.id, files) : approvalsApi.deleteReceipt(request.id),
     onSuccess: () => {
       reset();
       onDone();
@@ -1938,18 +1955,11 @@ function ReceiptEditBox({ request, onDone }: { request: ApprovalRequest; onDone:
         </div>
       ) : mode === 'replace' ? (
         <div className="space-y-2">
-          <Label htmlFor="receipt-replace-file">الإيصال الجديد (PDF أو صورة)</Label>
-          <input
-            id="receipt-replace-file"
-            type="file"
-            accept="application/pdf,image/png,image/jpeg"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
-          />
+          <ReceiptFilesInput id="receipt-replace-file" label="الإيصال الجديد (PDF أو صور)" files={files} onChange={setFiles} />
           <p className="text-xs text-gray-600">يُحفظ الإيصال القديم في سجل الإيصالات ولا يُفقد.</p>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-2">
-            <Button size="sm" disabled={!file} loading={act.isPending} onClick={() => act.mutate()} data-testid="receipt-replace-submit">
+            <Button size="sm" disabled={!files.length} loading={act.isPending} onClick={() => act.mutate()} data-testid="receipt-replace-submit">
               تأكيد الاستبدال
             </Button>
             <Button size="sm" variant="ghost" onClick={reset}>
@@ -1982,13 +1992,13 @@ function ReceiptCorrectionRequestBox({ request, onDone }: { request: ApprovalReq
   const pending = request.pending_receipt_correction;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const send = useMutation({
-    mutationFn: () => approvalsApi.requestReceiptCorrection(request.id, { reason, file: file! }),
+    mutationFn: () => approvalsApi.requestReceiptCorrection(request.id, { reason, files }),
     onSuccess: () => {
       setReason('');
-      setFile(null);
+      setFiles([]);
       setOpen(false);
       setError(null);
       onDone();
@@ -2033,19 +2043,10 @@ function ReceiptCorrectionRequestBox({ request, onDone }: { request: ApprovalReq
               className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
             />
           </div>
-          <div>
-            <Label htmlFor="receipt-correction-file">الإيصال الجديد (PDF أو صورة)</Label>
-            <input
-              id="receipt-correction-file"
-              type="file"
-              accept="application/pdf,image/png,image/jpeg"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
-            />
-          </div>
+          <ReceiptFilesInput id="receipt-correction-file" label="الإيصال الجديد (PDF أو صور)" files={files} onChange={setFiles} />
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-2">
-            <Button size="sm" disabled={!reason.trim() || !file} loading={send.isPending} onClick={() => send.mutate()} data-testid="receipt-correction-submit">
+            <Button size="sm" disabled={!reason.trim() || !files.length} loading={send.isPending} onClick={() => send.mutate()} data-testid="receipt-correction-submit">
               إرسال طلب التصحيح
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
