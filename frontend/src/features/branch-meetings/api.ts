@@ -161,6 +161,7 @@ export interface SettingsBranch extends BranchRef {
   managers: UserRef[];
   heads: Partial<Record<Department, UserRef>>;
   quality: UserRef[];
+  witnesses: UserRef[];
 }
 
 export interface MeetingSettings {
@@ -211,7 +212,7 @@ export const ROLE_LABEL: Record<CardRole, string> = {
   regional: 'المدير الإقليمي',
   quality: 'متابعة الجودة',
   executive: 'متابعة',
-  witness: 'موظف بالفرع',
+  witness: 'يحضر الاجتماع',
 };
 
 /** أيام الأسبوع بترقيم الخادم (الاثنين = 0). */

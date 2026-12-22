@@ -136,7 +136,7 @@ export const ROLE_LABEL: Record<CardRole, string> = {
   regional: 'المدير الإقليمي',
   quality: 'متابعة الجودة',
   executive: 'متابعة',
-  witness: 'موظف بالفرع',
+  witness: 'يحضر الاجتماع',
 };
 
 export const branchMeetingsApi = {

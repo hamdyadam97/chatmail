@@ -10,8 +10,9 @@ happened:
   reason (at most N days a month).
 * A code on the manager's screen changes every minute; each head types it from
   their own phone, inside the branch (GPS; a mocked location is refused) or
-  remote with a reason. Any branch employee may confirm as a «شاهد» when too few
-  heads are in.
+  remote with a reason. An employee the administrators named for the branch
+  («موظفون يحضرون الاجتماع») may confirm as a «شاهد» when too few heads are in.
+  Nobody else of the branch sees any of it (user decision 2026-12-22).
 * Each head writes their department's item, the manager writes the decisions
   and closes the minutes by 10:30; attendees confirm «حضرت والمحضر صحيح» or
   object with a note.
@@ -262,6 +263,21 @@ class QualityFollower(models.Model):
     class Meta:
         db_table = "branch_meeting_quality"
         constraints = [models.UniqueConstraint(fields=["branch", "user"], name="uq_meeting_quality")]
+
+
+class MeetingWitness(models.Model):
+    """An employee named for the branch's meeting (besides its manager, heads
+    and quality follow-up): may see it and check in as a «شاهد». Being employed
+    in the branch alone shows nothing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_witnesses"
+        constraints = [models.UniqueConstraint(fields=["branch", "user"], name="uq_meeting_witness")]
 
 
 class MeetingItem(models.Model):

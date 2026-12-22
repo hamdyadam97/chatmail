@@ -28,6 +28,7 @@ from ..models import (
     MeetingAttendance,
     MeetingHoliday,
     MeetingLeave,
+    MeetingWitness,
     QualityFollower,
     ReportField,
 )
@@ -162,7 +163,7 @@ def meeting_dict(m, viewer) -> dict:
         "my_attendance": None if me is None else {"kind": me.kind, "confirmed_at": _iso(me.confirmed_at)},
         "can_close": open_ and is_manager,
         "can_check_in": open_ and not is_manager and me is None
-                        and (bool(mine) or services.is_branch_employee(viewer, m.branch)),
+                        and (bool(mine) or services.is_witness(viewer, m.branch)),
         "can_confirm": open_ and me is not None,
     }
 
@@ -346,6 +347,7 @@ class _SettingsSerializer(serializers.Serializer):
     sites = serializers.DictField(child=_SiteSerializer(), required=False)
     heads = serializers.DictField(child=serializers.DictField(child=serializers.UUIDField(allow_null=True)), required=False)
     quality = serializers.DictField(child=serializers.ListField(child=serializers.UUIDField(), max_length=10), required=False)
+    witnesses = serializers.DictField(child=serializers.ListField(child=serializers.UUIDField(), max_length=30), required=False)
 
 
 def settings_payload() -> dict:
@@ -357,6 +359,9 @@ def settings_payload() -> dict:
     quality: dict[str, list] = {}
     for q in QualityFollower.objects.select_related("user").order_by("created_at"):
         quality.setdefault(str(q.branch_id), []).append(_user_ref(q.user))
+    witnesses: dict[str, list] = {}
+    for w in MeetingWitness.objects.select_related("user").order_by("created_at"):
+        witnesses.setdefault(str(w.branch_id), []).append(_user_ref(w.user))
     branches = []
     for b in Branch.objects.filter(is_active=True).select_related("institute").order_by("institute__name", "name"):
         s = sites.get(str(b.id))
@@ -369,6 +374,7 @@ def settings_payload() -> dict:
             "managers": _people(branch_manager_ids(b)),
             "heads": heads.get(str(b.id), {}),
             "quality": quality.get(str(b.id), []),
+            "witnesses": witnesses.get(str(b.id), []),
         })
     since = services.local_today() - timedelta(days=30)
     return {
@@ -400,10 +406,12 @@ class SettingsView(APIView):
         sites = d.pop("sites", None)
         heads = d.pop("heads", None)
         quality = d.pop("quality", None)
+        witnesses = d.pop("witnesses", None)
         services.save_settings(
             request.user, values=d, sites=sites,
             heads={b: {k: (str(v) if v else None) for k, v in depts.items()} for b, depts in (heads or {}).items()},
             quality={b: [str(u) for u in ids] for b, ids in (quality or {}).items()},
+            witnesses={b: [str(u) for u in ids] for b, ids in (witnesses or {}).items()},
         )
         return Response(settings_payload())
 

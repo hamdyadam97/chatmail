@@ -305,14 +305,16 @@ function parseCoords(text: string): [number, number] | null {
 
 type SiteDraft = { enabled: boolean; coords: string; radius: string };
 
-function BranchSettingsRow({ b, draft, heads, quality, onDraft, onHead, onQuality }: {
+function BranchSettingsRow({ b, draft, heads, quality, witnesses, onDraft, onHead, onQuality, onWitnesses }: {
   b: MeetingSettings['branches'][number];
   draft: SiteDraft;
   heads: Partial<Record<Department, string | null>>;
   quality: string[] | undefined;
+  witnesses: string[] | undefined;
   onDraft: (d: SiteDraft) => void;
   onHead: (dept: Department, id: string | null) => void;
   onQuality: (ids: string[]) => void;
+  onWitnesses: (ids: string[]) => void;
 }) {
   const coordsOk = !draft.coords.trim() || parseCoords(draft.coords) !== null;
   return (
@@ -358,6 +360,12 @@ function BranchSettingsRow({ b, draft, heads, quality, onDraft, onHead, onQualit
           label="متابعة الجودة (يقرأ محاضر الفرع)"
           value={quality ?? b.quality.map((q) => q.id)}
           onChange={(v) => onQuality(v.slice(0, 10))}
+        />
+        <RecipientPicker
+          id={`bm-witnesses-${b.id}`}
+          label="موظفون آخرون يحضرون الاجتماع (شهود)"
+          value={witnesses ?? b.witnesses.map((w) => w.id)}
+          onChange={(v) => onWitnesses(v.slice(0, 30))}
         />
       </div>
     </div>
@@ -452,6 +460,7 @@ function SettingsPanel() {
   const [sites, setSites] = useState<Record<string, SiteDraft>>({});
   const [heads, setHeads] = useState<Record<string, Partial<Record<Department, string | null>>>>({});
   const [quality, setQuality] = useState<Record<string, string[]>>({});
+  const [witnesses, setWitnesses] = useState<Record<string, string[]>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [leaveUser, setLeaveUser] = useState<string[]>([]);
@@ -472,7 +481,7 @@ function SettingsPanel() {
         const c = parseCoords(d.coords);
         sitesOut[id] = { enabled: d.enabled, latitude: c ? c[0] : null, longitude: c ? c[1] : null, radius_m: d.radius ? Number(d.radius) : null };
       }
-      return branchMeetingsApi.saveSettings({ ...values, sites: sitesOut, heads, quality });
+      return branchMeetingsApi.saveSettings({ ...values, sites: sitesOut, heads, quality, witnesses });
     },
     onSuccess: (out) => {
       apply(out);
@@ -480,6 +489,7 @@ function SettingsPanel() {
       setSites({});
       setHeads({});
       setQuality({});
+      setWitnesses({});
       setError(null);
       setMessage('تم الحفظ');
     },
@@ -515,7 +525,7 @@ function SettingsPanel() {
     setMessage(null);
   };
   const offDays = val('off_days');
-  const dirty = Object.keys(values).length + Object.keys(sites).length + Object.keys(heads).length + Object.keys(quality).length > 0;
+  const dirty = Object.keys(values).length + Object.keys(sites).length + Object.keys(heads).length + Object.keys(quality).length + Object.keys(witnesses).length > 0;
   const draftOf = (b: MeetingSettings['branches'][number]): SiteDraft =>
     sites[b.id] ?? { enabled: b.enabled, coords: b.latitude !== null && b.longitude !== null ? `${b.latitude}, ${b.longitude}` : '', radius: b.radius_m ? String(b.radius_m) : '' };
   return (
@@ -573,7 +583,7 @@ function SettingsPanel() {
         <div className="border-b border-gray-100 p-4">
           <h3 className="font-semibold text-gray-900">الفروع ورؤساء الأقسام</h3>
           <p className="mt-1 text-xs text-gray-500">
-            فعّل الاجتماع للفرع بعد تحديد موقعه. رئيس كل قسم يسجّل حضوره من موبايله؛ ممكن شخص واحد يمسك أكثر من قسم. الموارد البشرية تظهر في محضر الفرع لما يتحدد لها رئيس. متابعة الجودة تقرأ محاضر الفرع وتقريره الشهري ولا تكتب فيها.
+            فعّل الاجتماع للفرع بعد تحديد موقعه. رئيس كل قسم يسجّل حضوره من موبايله؛ ممكن شخص واحد يمسك أكثر من قسم. الموارد البشرية تظهر في محضر الفرع لما يتحدد لها رئيس. متابعة الجودة تقرأ محاضر الفرع وتقريره الشهري ولا تكتب فيها. باقي موظفي الفرع لا يرون شيئًا إلا من تضيفه في «يحضرون الاجتماع» (يسجّل حضوره شاهدًا)؛ مدير الفرع والإقليمي والتنفيذي يرونه بحكم دورهم.
           </p>
         </div>
         <div className="divide-y divide-gray-100">
@@ -584,6 +594,7 @@ function SettingsPanel() {
               draft={draftOf(b)}
               heads={heads[b.id] ?? {}}
               quality={quality[b.id]}
+              witnesses={witnesses[b.id]}
               onDraft={(d) => {
                 setSites((p) => ({ ...p, [b.id]: d }));
                 setMessage(null);
@@ -594,6 +605,10 @@ function SettingsPanel() {
               }}
               onQuality={(ids) => {
                 setQuality((p) => ({ ...p, [b.id]: ids }));
+                setMessage(null);
+              }}
+              onWitnesses={(ids) => {
+                setWitnesses((p) => ({ ...p, [b.id]: ids }));
                 setMessage(null);
               }}
             />

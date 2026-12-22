@@ -24,7 +24,7 @@ from apps.audit.services import log
 from apps.authorization.services import has_permission
 from apps.branch_audits.services import _active_roles, branch_manager_ids, executive_ids
 from apps.notifications.services import notify
-from apps.org.models import Branch, EmployeeMembership
+from apps.org.models import Branch
 
 from .models import (
     CORE_DEPARTMENTS,
@@ -42,6 +42,7 @@ from .models import (
     MeetingMember,
     MeetingNotice,
     MeetingWarning,
+    MeetingWitness,
     QualityFollower,
     ReportField,
 )
@@ -126,8 +127,14 @@ def quality_branch_ids(user) -> set[str]:
     return {str(b) for b in QualityFollower.objects.filter(user=user).values_list("branch_id", flat=True)}
 
 
-def is_branch_employee(user, branch) -> bool:
-    return EmployeeMembership.objects.filter(user=user, branch=branch, ended_on__isnull=True).exists()
+def is_witness(user, branch) -> bool:
+    """Named for the branch's meeting by the administrators — employment in the
+    branch alone gives nothing."""
+    return MeetingWitness.objects.filter(user=user, branch=branch, user__is_active=True).exists()
+
+
+def witness_branch_ids(user) -> set[str]:
+    return {str(b) for b in MeetingWitness.objects.filter(user=user).values_list("branch_id", flat=True)}
 
 
 def enabled_sites():
@@ -253,9 +260,9 @@ def get_viewable(user, meeting_id) -> BranchMeeting:
 
 def get_for_check_in(user, meeting_id) -> BranchMeeting:
     """Check-in is how a witness becomes a member: a member, a head of the
-    branch or one of its employees may reach it (nothing of it is shown)."""
+    branch or a witness named for it may reach it (nothing of it is shown)."""
     m = BranchMeeting.objects.select_related("branch", "branch__institute", "manager").filter(id=meeting_id).first()
-    if m is None or not (is_member(user, m) or headed_departments(user, m.branch) or is_branch_employee(user, m.branch)):
+    if m is None or not (is_member(user, m) or headed_departments(user, m.branch) or is_witness(user, m.branch)):
         raise PermissionDenied("لست من المشاركين في هذا الاجتماع.")
     return m
 
@@ -423,9 +430,9 @@ def check_in(user, meeting, *, code, mode: str, reason: str = "", location=None,
     if MeetingAttendance.objects.filter(meeting=meeting, user=user).exists():
         raise Conflict("سجّلت حضورك بالفعل.")
     branch = meeting.branch
-    role = "head" if headed_departments(user, branch) else ("witness" if is_branch_employee(user, branch) else "")
+    role = "head" if headed_departments(user, branch) else ("witness" if is_witness(user, branch) else "")
     if not role:
-        raise PermissionDenied("الحضور لرؤساء أقسام الفرع وموظفيه فقط.")
+        raise PermissionDenied("الحضور لرؤساء أقسام الفرع ومن حددته الإدارة لاجتماعه فقط.")
     if not from_app:
         raise ValidationError({"location": "سجّل حضورك من تطبيق المراسلات على الموبايل."})
     if mode not in ("in_branch", "remote"):
@@ -813,10 +820,11 @@ CONFIG_LIMITS = {
 }
 
 
-def save_settings(actor, *, values=None, sites=None, heads=None, quality=None) -> MeetingConfig:
+def save_settings(actor, *, values=None, sites=None, heads=None, quality=None, witnesses=None) -> MeetingConfig:
     """`values`: config fields; `sites`: {branch_id: {enabled, latitude, longitude, radius_m}};
     `heads`: {branch_id: {department: user_id or None}}; `quality`: {branch_id: [user_id]}
-    — the branch's «متابعة الجودة», replacing the list."""
+    — the branch's «متابعة الجودة»; `witnesses`: {branch_id: [user_id]} — the employees
+    who attend its meeting; each list replaces the branch's."""
     if not can_manage(actor):
         raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
     cfg = config()
@@ -838,7 +846,7 @@ def save_settings(actor, *, values=None, sites=None, heads=None, quality=None) -
     if cfg.window_end <= cfg.window_start or cfg.remind_before > cfg.window_end - cfg.window_start \
             or cfg.window_end + cfg.close_grace >= 24 * 60:
         raise ValidationError({"window_end": "مواعيد الاجتماع غير متسقة."})
-    changed_sites = changed_heads = changed_quality = 0
+    changed_sites = changed_heads = changed_quality = changed_witnesses = 0
     with transaction.atomic():
         if fields:
             cfg.save(update_fields=[*fields, "updated_at"])
@@ -897,8 +905,22 @@ def save_settings(actor, *, values=None, sites=None, heads=None, quality=None) -
             for meeting in BranchMeeting.objects.filter(branch=branch, date=local_today()):
                 for uid in wanted:
                     _add_member(meeting, uid, "quality")
+        for branch_id, user_ids in (witnesses or {}).items():
+            branch = Branch.objects.filter(id=branch_id).first()
+            if branch is None:
+                raise ValidationError({"witnesses": "فرع غير موجود."})
+            wanted = {str(u) for u in user_ids or []}
+            users = {str(u.id): u for u in User.objects.filter(id__in=list(wanted), is_active=True)}
+            if set(users) != wanted:
+                raise ValidationError({"witnesses": "موظف غير موجود أو غير نشط."})
+            # Removal takes the meeting away from now on; minutes they attended keep them.
+            MeetingWitness.objects.filter(branch=branch).exclude(user_id__in=list(wanted)).delete()
+            for uid in wanted:
+                _, created = MeetingWitness.objects.get_or_create(branch=branch, user=users[uid])
+                changed_witnesses += int(created)
     log(actor=actor, action="branch_meeting_settings", target_type="branch_meeting_config", target_id=None,
-        metadata={"fields": fields, "sites": changed_sites, "heads": changed_heads, "quality": changed_quality})
+        metadata={"fields": fields, "sites": changed_sites, "heads": changed_heads, "quality": changed_quality,
+                  "witnesses": changed_witnesses})
     return cfg
 
 
@@ -1015,8 +1037,8 @@ def report(user, *, month: date, now=None) -> list[dict]:
 
 
 def today_cards(user, now=None) -> list[dict]:
-    """The viewer's branches for today: their own (manager / head / employee
-    who may witness) and those they follow (regional, executive). Status only —
+    """The viewer's branches for today: their own (manager / head / a witness
+    named for it) and those they follow (regional, executive). Status only —
     the minutes open from the meeting page, for its members."""
     now = now or _now()
     cfg = config()
@@ -1031,8 +1053,7 @@ def today_cards(user, now=None) -> list[dict]:
     regional = regional_branch_ids(user) & set(sites)
     quality = quality_branch_ids(user) & set(sites)
     watcher = is_executive(user) or can_manage(user)
-    employee = {str(b) for b in EmployeeMembership.objects.filter(
-        user=user, ended_on__isnull=True, branch_id__in=list(sites)).values_list("branch_id", flat=True)}
+    employee = witness_branch_ids(user) & set(sites)
     ids = managed | set(headed) | regional | quality | employee | (set(sites) if watcher else set())
     meetings = {str(m.branch_id): m for m in BranchMeeting.objects.filter(date=day, branch_id__in=list(ids))}
     member_of = set(MeetingMember.objects.filter(user=user, meeting__in=list(meetings.values()))

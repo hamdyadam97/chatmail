@@ -2819,6 +2819,19 @@ async function main() {
       check('متابعة الفروع: المدير يبدأ الاجتماع عن بُعد (زيارة) ويظهر له كود الحضور المتغير',
         railShown && /^[0-9a-f-]{36}$/.test(bmId) && codeShown, `rail=${railShown} id=${bmId.slice(0, 8)} code=${codeShown}`);
 
+      // موظفو الفرع غير المحددين لا يرون شيئًا (قرار المستخدم 2026-12-22): لا بطاقة ولا محضر ولا تسجيل حضور.
+      const plainHidden = await runPython(
+        'from apps.org.models import EmployeeMembership; from apps.branch_meetings import services; ' +
+          'from apps.branch_meetings.models import BranchMeeting, DepartmentHead; ' +
+          'heads = set(DepartmentHead.objects.filter(branch__code="RYD").values_list("user_id", flat=True)); ' +
+          'us = [e.user for e in EmployeeMembership.objects.filter(branch__code="RYD", ended_on__isnull=True, user__is_active=True).select_related("user") if e.user_id not in heads]; ' +
+          'plain = [u for u in us if not (services.managed_branch_ids(u) or services.regional_branch_ids(u) or services.can_manage(u) or services.is_executive(u) or services.quality_branch_ids(u) or services.witness_branch_ids(u))]; ' +
+          'assert plain, "no plain employee"; assert all(services.today_cards(u) == [] for u in plain); ' +
+          `m = BranchMeeting.objects.get(id=${JSON.stringify(bmId)}); ` +
+          'assert not any(services.is_member(u, m) or services.headed_departments(u, m.branch) or services.is_witness(u, m.branch) for u in plain)',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      check('متابعة الفروع: موظف الفرع غير المحدد في إعداداته لا يرى الاجتماع (لا بطاقة ولا محضر ولا حضور)', plainHidden, `hidden=${plainHidden}`);
+
       // أحمد ومحمد يسجّلان من موبايلاتهما داخل الفرع (كأنه التطبيق: الكود + الموقع)، وسارة غائبة.
       const checkedIn = await runPython(
         'from apps.accounts.models import User; from apps.branch_meetings import services; ' +

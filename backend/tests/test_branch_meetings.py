@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.audit.models import AuditLog
 from apps.branch_meetings import services
 from apps.branch_meetings.models import (
@@ -60,13 +61,14 @@ def org(api_client, user_factory, branch_a, branch_a2, clock):
     fin = make_employee(user_factory, "bm_fin", branch_a2)      # finance + training
     mkt = make_employee(user_factory, "bm_mkt", branch_a2)      # marketing
     adm = make_employee(user_factory, "bm_adm", branch_a2)      # administration
-    clerk = make_employee(user_factory, "bm_clerk", branch_a2)  # a branch employee (witness)
+    clerk = make_employee(user_factory, "bm_clerk", branch_a2)  # named to attend (a witness)
+    make_employee(user_factory, "bm_plain", branch_a2)          # a branch employee, not named
     outsider = make_employee(user_factory, "bm_out", branch_a)
     ex = make_employee(user_factory, "bm_exec", branch_a)
     assign_role(ex, "executive")
     rm = make_employee(user_factory, "bm_rm", branch_a)
     assign_role(rm, "regional_manager", institute=branch_a2.institute, branch=branch_a2)
-    names = ("bm_admin", "bm_mgr", "bm_fin", "bm_mkt", "bm_adm", "bm_clerk", "bm_out", "bm_exec", "bm_rm")
+    names = ("bm_admin", "bm_mgr", "bm_fin", "bm_mkt", "bm_adm", "bm_clerk", "bm_plain", "bm_out", "bm_exec", "bm_rm")
     h = {n: auth(api_client, n) for n in names}
     o = {"admin": admin, "mgr": mgr, "fin": fin, "mkt": mkt, "adm": adm, "clerk": clerk, "out": outsider,
          "ex": ex, "rm": rm, "h": h, "branch": branch_a2}
@@ -74,6 +76,7 @@ def org(api_client, user_factory, branch_a, branch_a2, clock):
         "sites": {str(branch_a2.id): {"enabled": True, "latitude": SITE[0], "longitude": SITE[1]}},
         "heads": {str(branch_a2.id): {"finance": str(fin.id), "training": str(fin.id), "marketing": str(mkt.id),
                                       "admin": str(adm.id)}},
+        "witnesses": {str(branch_a2.id): [str(clerk.id)]},
     }, format="json", **h["bm_admin"])
     assert r.status_code == 200, r.content
     return o
@@ -446,3 +449,31 @@ def test_hr_department_and_quality_follower(api_client, org, clock):
     # Removed from the follow-up: next meetings no longer include them.
     api_client.put(f"{API}settings/", {"quality": {str(branch.id): []}}, format="json", **h["bm_admin"])
     assert not QualityFollower.objects.exists()
+
+
+def test_only_named_people_of_the_branch_see_it(api_client, org, clock):
+    """User decision 2026-12-22: working in the branch shows nothing — only its
+    manager, heads, quality follow-up and the employees named for its meeting
+    (plus the executive and regional managers by role)."""
+    h, branch = org["h"], org["branch"]
+    mid = _start(api_client, org).json()["id"]
+    plain = api_client.get(f"{API}meta/", **h["bm_plain"]).json()
+    assert plain["has_any"] is False
+    assert api_client.get(f"{API}today/", **h["bm_plain"]).json()["cards"] == []
+    assert api_client.get(f"{API}{mid}/", **h["bm_plain"]).status_code == 403
+    assert _check_in(api_client, org, "bm_plain", mid).status_code == 403
+    assert api_client.get(f"{API}meta/", **h["bm_clerk"]).json()["has_any"] is True
+    row = next(b for b in api_client.get(f"{API}settings/", **h["bm_admin"]).json()["branches"] if b["id"] == str(branch.id))
+    assert [w["id"] for w in row["witnesses"]] == [str(org["clerk"].id)]
+    # Named later: sees today's meeting card and may check in as a witness.
+    plain_user = User.objects.get(username="bm_plain")
+    r = api_client.put(f"{API}settings/", {"witnesses": {str(branch.id): [str(org["clerk"].id), str(plain_user.id)]}},
+                       format="json", **h["bm_admin"])
+    assert r.status_code == 200
+    card = api_client.get(f"{API}today/", **h["bm_plain"]).json()["cards"][0]
+    assert card["role"] == "witness" and card["can_check_in"] and card["meeting_id"] is None
+    assert _check_in(api_client, org, "bm_plain", mid).status_code == 200
+    assert api_client.get(f"{API}{mid}/", **h["bm_plain"]).status_code == 200  # a member once attended
+    # Taken off the list: no card any more.
+    api_client.put(f"{API}settings/", {"witnesses": {str(branch.id): []}}, format="json", **h["bm_admin"])
+    assert api_client.get(f"{API}today/", **h["bm_clerk"]).json()["cards"] == []
