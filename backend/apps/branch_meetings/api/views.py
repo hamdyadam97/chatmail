@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services, weekly
+from .. import services, weekly, wka, wka_spec
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -209,6 +209,8 @@ class MetaView(APIView):
             "has_any": bool(cards) or services.can_manage(user),
             "can_manage": services.can_manage(user),
             "can_report": services.can_report(user),
+            "can_wka": wka.can_open_any(user),
+            "can_wka_config": wka.can_configure(user),
             "window": {"start": cfg.window_start, "end": cfg.window_end, "remind_before": cfg.remind_before,
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
@@ -606,3 +608,117 @@ class HolidayDetailView(APIView):
     def delete(self, request, holiday_id):
         services.remove_holiday(request.user, holiday_id)
         return Response(settings_payload())
+
+
+# --- «معيار WKA» --------------------------------------------------------------------------
+
+def _month(request) -> date:
+    raw = request.query_params.get("month") or services.local_today().strftime("%Y-%m")
+    try:
+        return date.fromisoformat(f"{raw}-01")
+    except ValueError:
+        raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
+
+
+class WkaOverviewView(APIView):
+    """GET ?month=YYYY-MM: the branches the viewer may open — scores only."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        month = _month(request)
+        return Response({"month": month.strftime("%Y-%m"), "trial": wka.config().trial,
+                         "rows": wka.overview(request.user, month=month)})
+
+
+class WkaView(APIView):
+    """GET ?branch=<id>&month=YYYY-MM: the branch's WKA of the month (opened —
+    and joined — by its managers, regional managers and the executives)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        w = wka.get_month(request.user, branch_id=request.query_params.get("branch"), month=_month(request))
+        return Response(wka.payload(w, request.user))
+
+
+class WkaDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, wka_id):
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user))
+
+
+class WkaEditView(APIView):
+    """PUT values {values: {key: number|null}} (the manager) | targets {targets:
+    {key: number|null}} | off {off: [keys]} (the executive)."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, wka_id, action):
+        w = wka.get_month(request.user, wka_id=wka_id)
+        data = request.data.get(action)
+        if action in ("values", "targets"):
+            if not isinstance(data, dict) or len(data) > 500:
+                raise ValidationError({action: "قيم غير صالحة."})
+            (wka.save_values if action == "values" else wka.save_targets)(request.user, w, data)
+        elif action == "off":
+            if not isinstance(data, list) or len(data) > 200:
+                raise ValidationError({"off": "قائمة غير صالحة."})
+            wka.save_off(request.user, w, data)
+        else:
+            return Response({"detail": "إجراء غير معروف."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user))
+
+
+class WkaProofsView(APIView):
+    """POST multipart {section, files[]}: «كشف إثبات» for a section (the manager)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, wka_id):
+        from django.conf import settings as dj
+
+        w = wka.get_month(request.user, wka_id=wka_id)
+        uploads = request.FILES.getlist("files")
+        if len(uploads) > wka.MAX_PROOFS:
+            raise ValidationError({"files": f"حتى {wka.MAX_PROOFS} ملفات."})
+        if sum(u.size for u in uploads) > dj.ENCRYPTED_ATTACHMENT_MAX_BYTES:
+            raise ValidationError({"files": "مجموع الملفات أكبر من الحد المسموح."})
+        files = [(u.read(), u.name or "ملف", u.content_type or "application/octet-stream") for u in uploads]
+        wka.add_proofs(request.user, w, str(request.data.get("section", "")), files)
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user),
+                        status=status.HTTP_201_CREATED)
+
+
+class WkaProofDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, wka_id, proof_id):
+        w = wka.get_month(request.user, wka_id=wka_id)
+        wka.remove_proof(request.user, w, proof_id)
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user))
+
+
+def wka_config_payload() -> dict:
+    cfg = wka.config()
+    return {"trial": cfg.trial, "programs": wka.programs(cfg), "tunable": wka_spec.tunable(*wka.model(cfg)),
+            "defaults": {t["key"]: t["value"] for t in wka_spec.tunable(*wka_spec.tree(wka.programs(cfg)))}}
+
+
+class WkaConfigView(APIView):
+    """GET/PUT {overrides?: {key: number}, programs?: [{key?, label}], trial?}:
+    the model's standards and weights (the executive and the administrators)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not wka.can_configure(request.user):
+            return Response({"detail": "للمدير التنفيذي والمسؤول فقط."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(wka_config_payload())
+
+    def put(self, request):
+        overrides, programs = request.data.get("overrides"), request.data.get("programs")
+        if overrides is not None and not isinstance(overrides, dict):
+            raise ValidationError({"overrides": "قيم غير صالحة."})
+        if programs is not None and not isinstance(programs, list):
+            raise ValidationError({"programs": "قائمة غير صالحة."})
+        trial = request.data.get("trial")
+        wka.save_config(request.user, overrides=overrides, programs_=programs,
+                        trial=None if trial is None else bool(trial))
+        return Response(wka_config_payload())

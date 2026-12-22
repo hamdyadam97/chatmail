@@ -3000,6 +3000,66 @@ async function main() {
       const execNotes = await xp.getByTestId('bm-weekly-notes-text').innerText({ timeout: 15000 }).catch(() => '');
       check('متابعة الفروع: المدير التنفيذي يقرأ التقرير الأسبوعي المسلَّم وملاحظات المدير', execNotes.includes('انتقل للقاعة الثانية'), `notes=${execNotes.slice(0, 30)}`);
       await runPython('from apps.branch_meetings.models import MeetingConfig; MeetingConfig.objects.filter(pk=1).update(off_days=[])').catch(() => undefined);
+
+      // معيار WKA: التنفيذي يفتح تقييم الشهر لفرع الرياض ويحدد المتوقع (بأرقام عربية).
+      await xp.goto(`${UI}/branch-meetings?tab=wka`);
+      const wkaRow = xp.locator('[data-testid="wka-row"][data-branch*="الرياض"]').first();
+      await wkaRow.getByTestId('wka-open').click({ timeout: 15000 }).catch(() => undefined);
+      await xp.waitForURL(/\/branch-meetings\/wka\/[0-9a-f-]{36}$/, { timeout: 15000 }).catch(() => undefined);
+      const wkaId = xp.url().split('/').pop() ?? '';
+      await xp.getByTestId('wka-target-rev_total').fill('١٠٠٬٠٠٠', { timeout: 15000 }).catch(() => undefined);
+      await xp.getByTestId('wka-target-expenses').fill('50000').catch(() => undefined);
+      await xp.getByTestId('wka-save').click({ timeout: 10000 }).catch(() => undefined);
+      const targetSet = await xp.locator('[data-testid="wka-line"][data-key="rev_total"][data-status="blank"] [data-testid="wka-formula"]:has-text("المتوقع 100,000")')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noValueInputs = (await xp.locator('[data-testid^="wka-value-"]').count().catch(() => 1)) === 0;
+      await xp.getByTestId('wka-off-adm_proj').click({ timeout: 10000 }).catch(() => undefined);
+      const projOff = await xp.locator('[data-testid="wka-node"][data-key="adm_proj"][data-status="off"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!targetSet || !projOff) console.log(`    لقطة: ${await shot(archivist, 'wka-exec')}`);
+      check('معيار WKA: المدير التنفيذي يحدد المتوقع (بأرقام عربية) ويعلّم «المشاريع الخارجية» لا ينطبق، ومن غير خانات أرقام الفرع',
+        /^[0-9a-f-]{36}$/.test(wkaId) && targetSet && noValueInputs && projOff, `id=${wkaId.slice(0, 8)} target=${targetSet} noInputs=${noValueInputs} off=${projOff}`);
+
+      // مدير الفرع يُدخل الأرقام ويرفق كشف إثبات للمالية؛ الاجتماعات والتوصيات يحسبها النظام.
+      await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      await mp.getByTestId('wka-value-rev_total').fill('80000', { timeout: 15000 }).catch(() => undefined);
+      await mp.getByTestId('wka-value-expenses').fill('60000').catch(() => undefined);
+      await mp.getByTestId('wka-value-vis_school').fill('30').catch(() => undefined);
+      await mp.getByTestId('wka-value-trn_comments').fill('12').catch(() => undefined);
+      await mp.getByTestId('wka-save').click({ timeout: 10000 }).catch(() => undefined);
+      await mp.getByTestId('wka-savebar').waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+      const linePct = async (key) => (await mp.locator(`[data-testid="wka-line"][data-key="${key}"] [data-testid="wka-pct"]`).innerText({ timeout: 10000 }).catch(() => '')).trim();
+      const pcts = { rev: await linePct('rev_total'), exp: await linePct('expenses'), vis: await linePct('vis_school'), trn: await linePct('trn_comments'),
+        meet: await linePct('mgr_meetings'), mins: await linePct('mgr_minutes') };
+      await mp.getByTestId('wka-proof-input-fin').setInputFiles({ name: 'كشف الإيرادات.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 wka') }).catch(() => undefined);
+      const proofShown = await mp.locator('[data-testid="wka-proofs"][data-section="fin"] [data-testid="wka-proof"]:has-text("كشف الإيرادات")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noTargetInputs = (await mp.locator('[data-testid^="wka-target-"]').count().catch(() => 1)) === 0;
+      const wkaDb = await runPython(
+        'from apps.accounts.models import User; from apps.branch_meetings import wka; from apps.branch_meetings.models import WkaMonth, WkaProof; ' +
+          'from rest_framework.exceptions import PermissionDenied; from apps.audit.models import AuditLog; ' +
+          `w = WkaMonth.objects.get(id=${JSON.stringify(wkaId)}); ` +
+          'assert w.branch.code == "RYD" and b"80000" not in bytes(w.values_enc) and b"100000" not in bytes(w.targets_enc); ' +
+          'assert wka.values_of(w)["rev_total"] == 80000 and wka.targets_of(w)["rev_total"] == 100000 and w.off == ["adm_proj"]; ' +
+          'assert set(w.members.values_list("user__username", flat=True)) >= {"archivist"}; ' +
+          'assert WkaProof.objects.get(wka=w, section="fin").uploaded_by == w.values_by; ' +
+          'assert not any("80000" in str(m) for m in AuditLog.objects.filter(target_id=w.id).values_list("metadata", flat=True)); ' +
+          'ok = False\ntry:\n    wka.get_month(User.objects.get(username="ahmed"), wka_id=w.id)\nexcept PermissionDenied:\n    ok = True\nassert ok',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!proofShown || pcts.rev !== '80%') console.log(`    لقطة: ${await shot(manager, 'wka-manager')}`);
+      check('معيار WKA: مدير الفرع يُدخل الأرقام فتظهر النسب بمعادلاتها (المتوقع ÷ الفعلي، المصاريف الأقل أفضل، المعيار بسقف 100%) ويرفق كشف إثبات، والاجتماعات والتوصيات من النظام',
+        pcts.rev === '80%' && pcts.exp === '83.3%' && pcts.vis === '100%' && pcts.trn === '80%' && pcts.meet === '100%' && pcts.mins === '50%'
+          && proofShown && noTargetInputs && wkaDb,
+        `pcts=${JSON.stringify(pcts)} proof=${proofShown} noTargets=${noTargetInputs} db=${wkaDb}`);
+
+      // التنفيذي يشوف الدرجة في المقارنة ومعها «بدون زيارة إشرافية»، ويشوف كشف الإثبات.
+      await xp.goto(`${UI}/branch-meetings?tab=wka`);
+      const wkaRowText = await xp.locator('[data-testid="wka-row"][data-branch*="الرياض"]').first().innerText({ timeout: 15000 }).catch(() => '');
+      await xp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      const execProof = await xp.locator('[data-testid="wka-proofs"][data-section="fin"] [data-testid="wka-proof"]:has-text("كشف الإيرادات")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const finalText = await xp.getByTestId('wka-final').innerText({ timeout: 10000 }).catch(() => '');
+      const deptText = await xp.getByTestId('wka-departments').innerText({ timeout: 10000 }).catch(() => '');
+      check('معيار WKA: المقارنة عند التنفيذي فيها درجة الفرع و«بدون زيارة إشرافية»، والنهائي = الأقسام، وكشف الإثبات ظاهر له',
+        wkaRowText.includes('بدون زيارة إشرافية') && /\d+%/.test(wkaRowText) && execProof && finalText !== '' && finalText === deptText,
+        `row=${wkaRowText.replace(/\s+/g, ' ').slice(0, 80)} proof=${execProof} final=${finalText} depts=${deptText}`);
     }
 
     section('9) أخطاء الـConsole');

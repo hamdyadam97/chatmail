@@ -380,3 +380,82 @@ class WeeklyReport(models.Model):
     class Meta:
         db_table = "branch_meeting_weekly"
         constraints = [models.UniqueConstraint(fields=["branch", "week_start"], name="uq_branch_weekly")]
+
+
+# --- «معيار WKA» (user decision 2026-12-22: the model of «(WKA)–Evaluation For
+# Institute», monthly per branch). The items and their formulas are in wka_spec.py;
+# the standards and weights the executive may change are in `WkaConfig`.
+
+class WkaConfig(models.Model):
+    """One row (pk=1): the executive's changes to the model's standards and
+    weights ({key: {"std": n, "weight": n}}), the programmes of «التنوع في
+    التسجيل», and whether the score is still a trial."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    overrides = models.JSONField(default=dict, blank=True)
+    programs = models.JSONField(default=list, blank=True)  # [{"key", "label"}]
+    trial = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_wka_config"
+
+
+class WkaMonth(models.Model):
+    """A branch's WKA for one month. The manager's figures (`values_enc`) and the
+    executive's targets (`targets_enc`) are sealed; `off` lists the items the
+    executive marked «لا ينطبق» for this branch and month (keys only)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    month = models.DateField()  # the first of the month
+    values_enc = models.BinaryField(null=True, blank=True)
+    targets_enc = models.BinaryField(null=True, blank=True)
+    off = models.JSONField(default=list, blank=True)
+    values_at = models.DateTimeField(null=True, blank=True)
+    values_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                  related_name="+")
+    targets_at = models.DateTimeField(null=True, blank=True)
+    targets_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_wka_months"
+        constraints = [models.UniqueConstraint(fields=["branch", "month"], name="uq_branch_wka_month")]
+
+
+class WkaMember(models.Model):
+    """Who reads a branch's WKA of a month — added when it is opened: the branch's
+    managers, its regional managers and the executives."""
+
+    ROLES = [
+        ("manager", "مدير الفرع"),
+        ("regional", "المدير الإقليمي"),
+        ("executive", "المدير التنفيذي"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    wka = models.ForeignKey(WkaMonth, on_delete=models.CASCADE, related_name="members")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    role = models.CharField(max_length=10, choices=ROLES)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_wka_members"
+        constraints = [models.UniqueConstraint(fields=["wka", "user"], name="uq_branch_wka_member")]
+
+
+class WkaProof(models.Model):
+    """«كشف إثبات» the manager attaches to a section of the month (sealed file)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    wka = models.ForeignKey(WkaMonth, on_delete=models.CASCADE, related_name="proofs")
+    section = models.CharField(max_length=16)
+    file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_wka_proofs"
+        indexes = [models.Index(fields=["wka", "section"], name="idx_branch_wka_proof")]

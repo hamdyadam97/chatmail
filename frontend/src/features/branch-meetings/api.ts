@@ -1,6 +1,7 @@
 /** `/api/v1/branch-meetings/*` — «اجتماعات الفروع»: الاجتماع اليومي 9–10 بين مدير الفرع ورؤساء الأقسام، يثبته النظام بكود متغير وموقع الموبايل. */
-import { apiFetch } from '../../shared/api';
+import { ApiError, apiFetch, rawFetch } from '../../shared/api';
 import type { UserRef } from '../approvals/api';
+import type { AttachmentMeta } from '../correspondence/api';
 
 export type Department = 'finance' | 'training' | 'marketing' | 'admin' | 'hr';
 export type FieldKind = 'number' | 'text' | 'yesno';
@@ -19,6 +20,8 @@ export interface MeetingMeta {
   has_any: boolean;
   can_manage: boolean;
   can_report: boolean;
+  can_wka: boolean;
+  can_wka_config: boolean;
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
@@ -295,6 +298,110 @@ export const WEEKDAYS: Array<[number, string]> = [
 export function clock(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
+
+// --- «معيار WKA» ----------------------------------------------------------------------
+
+export type WkaLineKind = 'target' | 'low' | 'std' | 'share' | 'score' | 'late' | 'auto' | 'count' | 'info';
+/** ok محسوب · blank لم يُدخل (= صفر) · no_target لا مستهدف · none لا يوجد · off لا ينطبق · info للمعلومة. */
+export type WkaStatus = 'ok' | 'blank' | 'no_target' | 'none' | 'off' | 'info';
+export type WkaSection = 'info' | 'fin' | 'trn' | 'mkt' | 'adm';
+
+export interface WkaLine {
+  key: string;
+  label: string;
+  kind: WkaLineKind;
+  weight: number;
+  unit: string;
+  value: number | null;
+  target: number | null;
+  std: number | null;
+  of: string | null;
+  pct: number | null;
+  status: WkaStatus;
+  formula: string;
+}
+
+export interface WkaNode {
+  key: string;
+  label: string;
+  weight: number;
+  note: string;
+  children: Array<WkaNode | WkaLine>;
+  pct: number | null;
+  status: WkaStatus;
+  formula: string;
+}
+
+export function isWkaNode(x: WkaNode | WkaLine): x is WkaNode {
+  return 'children' in x;
+}
+
+export type WkaProof = AttachmentMeta & { proof_id: string };
+
+export interface WkaScores {
+  final: number | null;
+  departments: number | null;
+  visit: number | null;
+  sections: Record<'fin' | 'trn' | 'mkt' | 'adm', number | null>;
+}
+
+export interface WkaMonth extends WkaScores {
+  id: string;
+  branch: BranchRef;
+  month: string;
+  trial: boolean;
+  no_visit: boolean;
+  info: WkaNode;
+  tree: WkaNode;
+  proofs: Record<WkaSection, WkaProof[]>;
+  filled: number;
+  expected: number;
+  editable_until: string;
+  can_edit: boolean;
+  can_target: boolean;
+  values_at: string | null;
+  targets_at: string | null;
+}
+
+export interface WkaRow extends WkaScores {
+  branch: BranchRef;
+  wka_id: string;
+  filled: number;
+  expected: number;
+}
+
+export interface WkaConfig {
+  trial: boolean;
+  programs: Array<{ key: string; label: string }>;
+  tunable: Array<{ key: string; label: string; what: 'std' | 'weight'; value: number }>;
+  defaults: Record<string, number>;
+}
+
+async function postWkaForm(path: string, form: FormData): Promise<WkaMonth> {
+  const res = await rawFetch(path, { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as WkaMonth;
+}
+
+export const wkaApi = {
+  overview: (month: string) => apiFetch<{ month: string; trial: boolean; rows: WkaRow[] }>(`/branch-meetings/wka/overview/?month=${month}`),
+  get: (id: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/`),
+  open: (branchId: string, month: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/?branch=${branchId}&month=${month}`),
+  save: (id: string, action: 'values' | 'targets', data: Record<string, number | string | null>) =>
+    apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/${action}/`, { method: 'PUT', body: { [action]: data } }),
+  setOff: (id: string, off: string[]) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/off/`, { method: 'PUT', body: { off } }),
+  addProofs: (id: string, section: WkaSection, files: File[]) => {
+    const form = new FormData();
+    form.append('section', section);
+    for (const f of files) form.append('files', f, f.name);
+    return postWkaForm(`/branch-meetings/wka/${id}/proofs/`, form);
+  },
+  removeProof: (id: string, proofId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/proofs/${proofId}/`, { method: 'DELETE' }),
+  config: () => apiFetch<WkaConfig>('/branch-meetings/wka/config/'),
+  saveConfig: (body: { overrides?: Record<string, number>; programs?: Array<{ key?: string; label: string }>; trial?: boolean }) =>
+    apiFetch<WkaConfig>('/branch-meetings/wka/config/', { method: 'PUT', body }),
+};
 
 export const branchMeetingsApi = {
   meta: () => apiFetch<MeetingMeta>('/branch-meetings/meta/'),

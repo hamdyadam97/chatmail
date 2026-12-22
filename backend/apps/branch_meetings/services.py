@@ -986,6 +986,35 @@ def can_report(user) -> bool:
     return can_manage(user) or bool(managed_branch_ids(user) | regional_branch_ids(user) | quality_branch_ids(user))
 
 
+def month_meetings(site, month: date, now=None, cfg=None) -> dict:
+    """The branch's meetings of the month so far: working days (since it was
+    enabled; today once its window ended or its meeting closed), the count per
+    status, and the rate held ÷ working days (exempt days left out)."""
+    now = now or _now()
+    cfg = cfg or config()
+    first, nxt = month_start(month), next_month(month)
+    today = local_today(now)
+    last = min(nxt - timedelta(days=1), today if now >= window(today, cfg)["end"] else today - timedelta(days=1))
+    holidays = set(MeetingHoliday.objects.filter(date__gte=first, date__lt=nxt).values_list("date", flat=True))
+    working, d = 0, max(first, site.enabled_since or first)
+    while d <= last:
+        if d.weekday() not in set(cfg.off_days or []) and d not in holidays:
+            working += 1
+        d += timedelta(days=1)
+    meetings = list(BranchMeeting.objects.filter(branch_id=site.branch_id, date__gte=first, date__lt=nxt))
+    # Today counts before 10:00 too once its meeting is closed.
+    if last < today < nxt and any(m.date == today and m.status != "open" for m in meetings) \
+            and is_working_day(today, cfg):
+        working += 1
+    by = {k: 0 for k in ("held", "partial", "weak", "missed", "exempt", "open")}
+    for m in meetings:
+        by[m.status] += 1
+    counted = working - by["exempt"]
+    done = by["held"] + by["partial"] + by["weak"]
+    return {"working_days": working, "counted": max(0, counted), "done": done, "by": by, "meetings": meetings,
+            "rate": round(100 * done / counted) if counted > 0 else None}
+
+
 def report(user, *, month: date, now=None) -> list[dict]:
     """Per branch, for the month: working days so far and how each went —
     counts only, no content."""
@@ -994,44 +1023,23 @@ def report(user, *, month: date, now=None) -> list[dict]:
     now = now or _now()
     cfg = config()
     allowed = report_branch_ids(user)
-    first, nxt = month_start(month), next_month(month)
-    today = local_today(now)
-    last = min(nxt - timedelta(days=1), today if now >= window(today, cfg)["end"] else today - timedelta(days=1))
-    holidays = set(MeetingHoliday.objects.filter(date__gte=first, date__lt=nxt).values_list("date", flat=True))
-
-    def working_days(since: date) -> int:
-        n, d = 0, since
-        while d <= last:
-            if d.weekday() not in set(cfg.off_days or []) and d not in holidays:
-                n += 1
-            d += timedelta(days=1)
-        return n
-
+    first = month_start(month)
     rows = []
     for site in enabled_sites().order_by("branch__institute__name", "branch__name"):
         b = site.branch
         if allowed is not None and str(b.id) not in allowed:
             continue
-        working = working_days(max(first, site.enabled_since or first))
-        meetings = list(BranchMeeting.objects.filter(branch=b, date__gte=first, date__lt=nxt))
-        # Today counts before 10:00 too once its meeting is closed.
-        if last < today < nxt and any(m.date == today and m.status != "open" for m in meetings) \
-                and is_working_day(today, cfg):
-            working += 1
-        by = {k: 0 for k in ("held", "partial", "weak", "missed", "exempt", "open")}
-        for m in meetings:
-            by[m.status] += 1
-        counted = working - by["exempt"]
-        done = by["held"] + by["partial"] + by["weak"]
+        mm = month_meetings(site, first, now, cfg)
+        by, meetings = mm["by"], mm["meetings"]
         rows.append({
             "branch": {"id": str(b.id), "name": b.name, "institute": b.institute.name},
-            "working_days": working,
+            "working_days": mm["working_days"],
             **by,
             "remote": sum(1 for m in meetings if m.mode == "remote"),
             "over_remote_limit": sum(1 for m in meetings if m.over_remote_limit),
             "head_absences": sum(len(m.absent_ids or []) for m in meetings),
             "warnings": MeetingWarning.objects.filter(branch=b, month=first).count(),
-            "rate": round(100 * done / counted) if counted > 0 else None,
+            "rate": mm["rate"],
         })
     return rows
 

@@ -5,7 +5,7 @@
  * يحددها النظام: تم / ناقص / إثبات ضعيف / لم يُعقد / معفى.
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, BadgeCheck, CalendarCheck2, CheckCircle2, ChevronLeft, ChevronRight, MapPin, Plus, Printer, Smartphone, Users, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
@@ -34,6 +34,7 @@ import {
   type RemoteReason,
   type TodayCard,
 } from './api';
+import { BranchWkaPage, WkaOverview } from './wka';
 
 export function useBranchMeetingsMeta(enabled = true) {
   return useQuery({ queryKey: ['branch-meetings', 'meta'], queryFn: branchMeetingsApi.meta, staleTime: 5 * 60_000, enabled });
@@ -791,15 +792,20 @@ function WeeklyOverview() {
   );
 }
 
-type Tab = 'today' | 'history' | 'report' | 'weekly' | 'settings';
+type Tab = 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'settings';
+const TABS: Tab[] = ['today', 'history', 'report', 'weekly', 'wka', 'settings'];
 
 export function BranchMeetingsPage() {
   const { data: meta } = useBranchMeetingsMeta();
-  const [tab, setTab] = useState<Tab>('today');
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('tab') as Tab | null;
+  const tab: Tab = asked && TABS.includes(asked) ? asked : 'today';
+  const setTab = (k: Tab) => setParams(k === 'today' ? {} : { tab: k }, { replace: true });
   const tabs: Array<[Tab, string]> = [
     ['today', 'اليوم'],
     ['history', 'السجل'],
     ...(meta?.can_report ? ([['weekly', 'التقرير الأسبوعي'], ['report', 'تقرير الشهر']] as Array<[Tab, string]>) : []),
+    ...(meta?.can_wka ? ([['wka', 'معيار WKA']] as Array<[Tab, string]>) : []),
     ...(meta?.can_manage ? ([['settings', 'الإعدادات']] as Array<[Tab, string]>) : []),
   ];
   return (
@@ -822,6 +828,7 @@ export function BranchMeetingsPage() {
       {tab === 'history' && <History />}
       {tab === 'weekly' && <WeeklyOverview />}
       {tab === 'report' && <Report />}
+      {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );
@@ -1695,4 +1702,4 @@ export function BranchWeeklyPage() {
   return id ? <WeeklyPage key={id} id={id} /> : null;
 }
 
-export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage };
+export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage };

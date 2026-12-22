@@ -869,6 +869,11 @@ def can_download(user, stored_file) -> bool:
             for r in BranchAuditRequest.objects.filter(events__files=stored_file).distinct().select_related("correspondence")
         ):
             return True
+        # A «كشف إثبات» of a branch's WKA month: whoever reads that month.
+        from apps.branch_meetings.wka import can_download_proof
+
+        if can_download_proof(user, stored_file):
+            return True
         # A file of an announcement (bound to its message): whoever reads the announcement.
         from apps.announcements.services import can_download_file
 
