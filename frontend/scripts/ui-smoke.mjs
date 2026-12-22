@@ -3067,6 +3067,52 @@ async function main() {
       check('معيار WKA: المقارنة عند التنفيذي فيها درجة الفرع و«بدون زيارة إشرافية»، والنهائي = الأقسام، وكشف الإثبات ظاهر له',
         wkaRowText.includes('بدون زيارة إشرافية') && /\d+%/.test(wkaRowText) && execProof && finalText !== '' && finalText === deptText,
         `row=${wkaRowText.replace(/\s+/g, ' ').slice(0, 80)} proof=${execProof} final=${finalText} depts=${deptText}`);
+
+      // الزيارة الإشرافية: التنفيذي يحددها عن بُعد برابط، ويكتب المحضر والتقييم؛ النهائي = (الأقسام + الزيارة) ÷ 2.
+      const now = new Date();
+      const visitDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      await xp.getByTestId('wka-visit-new').click({ timeout: 10000 }).catch(() => undefined);
+      await xp.getByTestId('wka-visit-at').fill(`${visitDay}T00:05`, { timeout: 10000 }).catch(() => undefined);
+      await xp.getByTestId('wka-visit-mode').selectOption('remote').catch(() => undefined);
+      await xp.getByTestId('wka-visit-link').fill('https://meet.example.test/wka-visit').catch(() => undefined);
+      await xp.getByTestId('wka-visit-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const visitRow = xp.locator('[data-testid="wka-visit-row"]').first();
+      const scheduled = await xp.locator('[data-testid="wka-visit-row"][data-status="scheduled"] [data-testid="wka-visit-open-link"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await visitRow.getByTestId('wka-visit-record').click({ timeout: 10000 }).catch(() => undefined);
+      await visitRow.getByTestId('wka-visit-minutes').fill('محضر الزيارة الإشرافية: الفرع ملتزم بالخطة').catch(() => undefined);
+      await visitRow.getByTestId('wka-visit-score').fill('٩٠').catch(() => undefined);
+      await visitRow.getByTestId('wka-visit-record-save').click({ timeout: 10000 }).catch(() => undefined);
+      const recorded = await xp.locator('[data-testid="wka-visit-row"][data-status="recorded"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const visitPct = (await xp.getByTestId('wka-visit-pct').innerText({ timeout: 10000 }).catch(() => '')).trim();
+      const finalAfter = parseFloat(await xp.getByTestId('wka-final').innerText().catch(() => ''));
+      const deptsAfter = parseFloat(await xp.getByTestId('wka-departments').innerText().catch(() => ''));
+      const halfHalf = Math.abs(finalAfter - (deptsAfter + 90) / 2) <= 0.1;
+      if (!scheduled || !recorded) console.log(`    لقطة: ${await shot(archivist, 'wka-visit-exec')}`);
+      check('معيار WKA: المدير التنفيذي يحدد زيارة إشرافية عن بُعد برابط، ويسجّل محضرها وتقييمها (بأرقام عربية)، والنهائي = (الأقسام + الزيارة) ÷ 2',
+        scheduled && recorded && visitPct === '90%' && halfHalf, `scheduled=${scheduled} recorded=${recorded} visit=${visitPct} final=${finalAfter} depts=${deptsAfter}`);
+
+      // مدير الفرع يقرأ المحضر ويعلّق عليه؛ بعدها المحضر مقفول، والتنفيذي يوصله إشعار.
+      await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      const mgrMinutes = await mp.getByTestId('wka-visit-minutes-text').first().innerText({ timeout: 15000 }).catch(() => '');
+      await mp.getByTestId('wka-visit-comment').click({ timeout: 10000 }).catch(() => undefined);
+      await mp.getByTestId('wka-visit-comment-text').fill('تم التنفيذ، ومحتاجين دعم في التسويق').catch(() => undefined);
+      await mp.getByTestId('wka-visit-comment-save').click({ timeout: 10000 }).catch(() => undefined);
+      const commented = await mp.locator('[data-testid="wka-visit-row"][data-response="commented"] [data-testid="wka-visit-response-text"]:has-text("دعم في التسويق")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const lockedForMgr = (await mp.getByTestId('wka-visit-confirm').count().catch(() => 1)) === 0;
+      const visitDb = await runPython(
+        'from apps.branch_meetings.models import SupervisoryVisit as V; from apps.notifications.models import Notification as N; from apps.audit.models import AuditLog; ' +
+          `v = V.objects.get(wka_id=${JSON.stringify(wkaId)}, status="recorded"); ` +
+          'assert v.mode == "remote" and b"meet.example" not in bytes(v.link_enc) and "محضر".encode() not in bytes(v.report_enc); ' +
+          'assert v.response == "commented" and "التسويق".encode() not in bytes(v.response_enc); ' +
+          'assert N.objects.filter(kind="branch_visit_scheduled", ref_id=v.wka_id, user__username="manager").exists(); ' +
+          'assert N.objects.filter(kind="branch_visit_recorded", ref_id=v.wka_id, user__username="manager").exists(); ' +
+          'assert N.objects.filter(kind="branch_visit_answered", ref_id=v.wka_id, user__username="archivist").exists(); ' +
+          'assert not any("90" in str(m) or "محضر" in str(m) for m in AuditLog.objects.filter(action__startswith="branch_visit_").values_list("metadata", flat=True))',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!commented) console.log(`    لقطة: ${await shot(manager, 'wka-visit-manager')}`);
+      check('معيار WKA: مدير الفرع يقرأ محضر الزيارة ويعلّق عليه مرة واحدة، والرابط والمحضر والتقييم والتعليق مختومين، والإشعارات بعناوين ثابتة',
+        mgrMinutes.includes('ملتزم بالخطة') && commented && lockedForMgr && visitDb,
+        `minutes=${mgrMinutes.slice(0, 20)} commented=${commented} locked=${lockedForMgr} db=${visitDb}`);
     }
 
     section('9) أخطاء الـConsole');

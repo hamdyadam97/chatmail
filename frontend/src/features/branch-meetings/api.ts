@@ -345,12 +345,34 @@ export interface WkaScores {
   sections: Record<'fin' | 'trn' | 'mkt' | 'adm', number | null>;
 }
 
+export interface WkaVisit {
+  id: string;
+  scheduled_at: string;
+  mode: 'in_person' | 'remote';
+  link: string;
+  status: 'scheduled' | 'recorded';
+  created_by: UserRef | null;
+  minutes: string;
+  score: number | null;
+  recorded_at: string | null;
+  recorded_by: UserRef | null;
+  response: '' | 'confirmed' | 'commented';
+  response_text: string;
+  responded_at: string | null;
+  responded_by: UserRef | null;
+  can_record: boolean;
+  can_respond: boolean;
+  can_cancel: boolean;
+}
+
 export interface WkaMonth extends WkaScores {
   id: string;
   branch: BranchRef;
   month: string;
   trial: boolean;
   no_visit: boolean;
+  visits: WkaVisit[];
+  can_schedule: boolean;
   info: WkaNode;
   tree: WkaNode;
   proofs: Record<WkaSection, WkaProof[]>;
@@ -398,6 +420,13 @@ export const wkaApi = {
     return postWkaForm(`/branch-meetings/wka/${id}/proofs/`, form);
   },
   removeProof: (id: string, proofId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/proofs/${proofId}/`, { method: 'DELETE' }),
+  scheduleVisit: (id: string, body: { at: string; mode: WkaVisit['mode']; link: string }) =>
+    apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/visits/`, { method: 'POST', body }),
+  recordVisit: (visitId: string, body: { minutes: string; score: string }) =>
+    apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/record/`, { method: 'POST', body }),
+  respondVisit: (visitId: string, comment: string) =>
+    apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/respond/`, { method: 'POST', body: { comment } }),
+  cancelVisit: (visitId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/cancel/`, { method: 'POST', body: {} }),
   config: () => apiFetch<WkaConfig>('/branch-meetings/wka/config/'),
   saveConfig: (body: { overrides?: Record<string, number>; programs?: Array<{ key?: string; label: string }>; trial?: boolean }) =>
     apiFetch<WkaConfig>('/branch-meetings/wka/config/', { method: 'PUT', body }),

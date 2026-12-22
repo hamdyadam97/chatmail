@@ -7,12 +7,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, BarChart3, ChevronLeft, ChevronRight, Download, Paperclip, Plus, Printer, X } from 'lucide-react';
+import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Paperclip, Plus, Printer, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { downloadAttachment } from '../correspondence/content';
-import { isWkaNode, wkaApi, type WkaConfig, type WkaLine, type WkaMonth, type WkaNode, type WkaProof, type WkaSection } from './api';
+import { isWkaNode, wkaApi, type WkaConfig, type WkaLine, type WkaMonth, type WkaNode, type WkaProof, type WkaSection, type WkaVisit } from './api';
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
@@ -501,6 +501,250 @@ function SectionCard({ node, section, ctx }: { node: WkaNode; section: WkaSectio
   );
 }
 
+const FIELD = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm';
+const WHEN = new Intl.DateTimeFormat('ar', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+
+function monthBounds(ym: string): { min: string; max: string } {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return { min: `${ym}-01T00:00`, max: `${ym}-${String(last).padStart(2, '0')}T23:59` };
+}
+
+function ScheduleVisitForm({ w, onDone }: { w: WkaMonth; onDone: (next: WkaMonth) => void }) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState('');
+  const [mode, setMode] = useState<WkaVisit['mode']>('in_person');
+  const [link, setLink] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const bounds = monthBounds(w.month);
+  const submit = useMutation({
+    mutationFn: () => wkaApi.scheduleVisit(w.id, { at: new Date(at).toISOString(), mode, link: mode === 'remote' ? link.trim() : '' }),
+    onSuccess: (next) => {
+      onDone(next);
+      setOpen(false);
+      setAt('');
+      setLink('');
+      setMode('in_person');
+      setError(null);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر تحديد الزيارة')),
+  });
+  if (!open) {
+    return (
+      <Button size="sm" variant="outline" className="print:hidden" onClick={() => setOpen(true)} data-testid="wka-visit-new">
+        <CalendarPlus className="h-4 w-4" />
+        تحديد زيارة
+      </Button>
+    );
+  }
+  return (
+    <form
+      className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 print:hidden"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!at) return setError('حدد موعد الزيارة.');
+        submit.mutate();
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label htmlFor="wka-visit-at">موعد الزيارة</Label>
+          <input id="wka-visit-at" type="datetime-local" min={bounds.min} max={bounds.max} value={at} onChange={(e) => setAt(e.target.value)} className={FIELD} data-testid="wka-visit-at" />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="wka-visit-mode">نوع الزيارة</Label>
+          <select id="wka-visit-mode" value={mode} onChange={(e) => setMode(e.target.value as WkaVisit['mode'])} className={FIELD} data-testid="wka-visit-mode">
+            <option value="in_person">حضوري في الفرع</option>
+            <option value="remote">عن بُعد (رابط اجتماع)</option>
+          </select>
+        </div>
+      </div>
+      {mode === 'remote' && (
+        <div className="space-y-1">
+          <Label htmlFor="wka-visit-link">رابط الاجتماع (اختياري)</Label>
+          <Input id="wka-visit-link" dir="ltr" placeholder="https://" value={link} maxLength={500} onChange={(e) => setLink(e.target.value)} data-testid="wka-visit-link" />
+          <p className="text-xs text-gray-500">Zoom أو Teams أو Google Meet — الرابط بيظهر لمدير الفرع والمدير الإقليمي بس.</p>
+        </div>
+      )}
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" loading={submit.isPending} data-testid="wka-visit-submit">
+          حفظ وإبلاغ الفرع
+        </Button>
+        <Button size="sm" type="button" variant="ghost" onClick={() => setOpen(false)}>
+          إلغاء
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void }) {
+  const [panel, setPanel] = useState<'' | 'record' | 'comment' | 'cancel'>('');
+  const [minutes, setMinutes] = useState(v.minutes);
+  const [score, setScore] = useState(v.score === null ? '' : String(v.score));
+  const [comment, setComment] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const done = (next: WkaMonth) => {
+    onDone(next);
+    setPanel('');
+    setError(null);
+  };
+  const fail = (fallback: string) => (err: unknown) => setError(toUserMessage(err, fallback));
+  const record = useMutation({ mutationFn: () => wkaApi.recordVisit(v.id, { minutes, score }), onSuccess: done, onError: fail('تعذر حفظ المحضر') });
+  const respond = useMutation({ mutationFn: (text: string) => wkaApi.respondVisit(v.id, text), onSuccess: done, onError: fail('تعذر إرسال الرد') });
+  const cancel = useMutation({ mutationFn: () => wkaApi.cancelVisit(v.id), onSuccess: done, onError: fail('تعذر الإلغاء') });
+  const recorded = v.status === 'recorded';
+  return (
+    <li className="space-y-2 rounded-lg border border-gray-200 p-3" data-testid="wka-visit-row" data-status={v.status} data-response={v.response}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium text-gray-900">{WHEN.format(new Date(v.scheduled_at))}</p>
+          <p className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+            <span>{v.mode === 'remote' ? 'عن بُعد' : 'حضوري'}</span>
+            {v.link.startsWith('https://') && (
+              <a href={v.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary-700 hover:underline print:hidden" data-testid="wka-visit-open-link">
+                <ExternalLink className="h-3.5 w-3.5" />
+                فتح رابط الاجتماع
+              </a>
+            )}
+            <span>{recorded ? `سجّل المحضر ${v.recorded_by?.full_name ?? ''}` : 'مجدولة — لسه محضرها متكتبش'}</span>
+          </p>
+        </div>
+        {recorded && (
+          <span className={cn('text-xl font-semibold', tone(v.score))} dir="ltr" data-testid="wka-visit-score-value">
+            {v.score}/100
+          </span>
+        )}
+      </div>
+      {recorded && <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-2 text-sm text-gray-800" data-testid="wka-visit-minutes-text">{v.minutes}</p>}
+      {v.response === 'confirmed' && <p className="text-xs text-emerald-700">أكّد مدير الفرع المحضر{v.responded_by ? ` — ${v.responded_by.full_name}` : ''}.</p>}
+      {v.response === 'commented' && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
+          <p className="text-xs font-medium">تعليق مدير الفرع{v.responded_by ? ` — ${v.responded_by.full_name}` : ''}</p>
+          <p className="whitespace-pre-wrap" data-testid="wka-visit-response-text">{v.response_text}</p>
+        </div>
+      )}
+      {recorded && v.response === '' && !v.can_respond && <p className="text-xs text-gray-500">في انتظار رد مدير الفرع.</p>}
+
+      {panel === '' && (v.can_record || v.can_respond || v.can_cancel) && (
+        <div className="flex flex-wrap gap-2 print:hidden">
+          {v.can_record && (
+            <Button size="sm" variant={recorded ? 'outline' : 'primary'} onClick={() => setPanel('record')} data-testid="wka-visit-record">
+              {recorded ? 'تعديل المحضر' : 'تسجيل المحضر والتقييم'}
+            </Button>
+          )}
+          {v.can_respond && (
+            <>
+              <Button size="sm" loading={respond.isPending} onClick={() => respond.mutate('')} data-testid="wka-visit-confirm">
+                تأكيد المحضر
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setPanel('comment')} data-testid="wka-visit-comment">
+                تعليق على المحضر
+              </Button>
+            </>
+          )}
+          {v.can_cancel && (
+            <Button size="sm" variant="ghost" onClick={() => setPanel('cancel')} data-testid="wka-visit-cancel">
+              إلغاء الزيارة
+            </Button>
+          )}
+        </div>
+      )}
+      {panel === 'record' && (
+        <form
+          className="space-y-2 print:hidden"
+          onSubmit={(e) => {
+            e.preventDefault();
+            record.mutate();
+          }}
+        >
+          <Label htmlFor={`wka-visit-minutes-${v.id}`}>محضر الزيارة</Label>
+          <textarea id={`wka-visit-minutes-${v.id}`} rows={5} maxLength={6000} value={minutes} onChange={(e) => setMinutes(e.target.value)} className={FIELD} data-testid="wka-visit-minutes" />
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-32 space-y-1">
+              <Label htmlFor={`wka-visit-score-${v.id}`}>التقييم من 100</Label>
+              <Input id={`wka-visit-score-${v.id}`} inputMode="decimal" dir="ltr" value={score} onChange={(e) => setScore(e.target.value)} data-testid="wka-visit-score" />
+            </div>
+            <Button size="sm" type="submit" loading={record.isPending} data-testid="wka-visit-record-save">
+              حفظ المحضر
+            </Button>
+            <Button size="sm" type="button" variant="ghost" onClick={() => setPanel('')}>
+              رجوع
+            </Button>
+          </div>
+          <p className="text-xs text-gray-500">مدير الفرع بيوصله إشعار يراجع المحضر ويأكده أو يعلّق. بعد رده المحضر بيتقفل.</p>
+        </form>
+      )}
+      {panel === 'comment' && (
+        <form
+          className="space-y-2 print:hidden"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!comment.trim()) return setError('اكتب تعليقك، أو ارجع واضغط «تأكيد المحضر».');
+            respond.mutate(comment);
+          }}
+        >
+          <Label htmlFor={`wka-visit-comment-${v.id}`}>تعليقك على المحضر</Label>
+          <textarea id={`wka-visit-comment-${v.id}`} rows={3} maxLength={6000} value={comment} onChange={(e) => setComment(e.target.value)} className={FIELD} data-testid="wka-visit-comment-text" />
+          <div className="flex gap-2">
+            <Button size="sm" type="submit" loading={respond.isPending} data-testid="wka-visit-comment-save">
+              إرسال التعليق
+            </Button>
+            <Button size="sm" type="button" variant="ghost" onClick={() => setPanel('')}>
+              رجوع
+            </Button>
+          </div>
+          <p className="text-xs text-gray-500">الرد مرة واحدة، وبعده المحضر بيتقفل.</p>
+        </form>
+      )}
+      {panel === 'cancel' && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-800 print:hidden">
+          <span className="flex-1">إلغاء الزيارة؟ مدير الفرع والمدير الإقليمي هيوصلهم إشعار بالإلغاء.</span>
+          <Button size="sm" variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()} data-testid="wka-visit-cancel-yes">
+            نعم، إلغاء الزيارة
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setPanel('')}>
+            رجوع
+          </Button>
+        </div>
+      )}
+      {error && <p className="text-xs text-red-600">{error}</p>}
+    </li>
+  );
+}
+
+function VisitsCard({ w, onDone }: { w: WkaMonth; onDone: (next: WkaMonth) => void }) {
+  const visitNode = w.tree.children.find((c) => c.key === 'visit');
+  const line = visitNode && isWkaNode(visitNode) ? visitNode.children[0] : undefined;
+  return (
+    <Card className="space-y-3 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-visit">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="font-semibold text-gray-900">الزيارة الإشرافية من المدير التنفيذي</h3>
+          <p className="text-xs text-gray-500">
+            نصف الدرجة النهائية. حضوريًا أو عن بُعد، بمحضر وتقييم من 100. أكتر من زيارة في الشهر = متوسطهم. لو مفيش زيارة مسجلة، النهائي = تقييم الأقسام.
+          </p>
+          {!w.no_visit && line?.formula && <p className="text-xs text-gray-600" data-testid="wka-visit-formula">{line.formula}</p>}
+        </div>
+        <span className={cn('text-2xl font-semibold', tone(w.visit))} dir="ltr" data-testid="wka-visit-pct">
+          {pctText(w.visit)}
+        </span>
+      </div>
+      {w.visits.length ? (
+        <ul className="space-y-2">
+          {w.visits.map((v) => (
+            <VisitRow key={`${v.id}-${v.status}-${v.response}`} v={v} onDone={onDone} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-gray-500">{w.can_schedule ? 'مفيش زيارة محددة الشهر ده.' : 'مفيش زيارة إشرافية محددة الشهر ده.'}</p>
+      )}
+      {w.can_schedule && <ScheduleVisitForm w={w} onDone={onDone} />}
+    </Card>
+  );
+}
+
 function cleanDraft(d: Record<string, string>): Record<string, string | null> {
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.trim() === '' ? null : v.trim()]));
 }
@@ -614,17 +858,7 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
       {depts.children.filter(isWkaNode).map((sec) => (
         <SectionCard key={sec.key} node={sec} section={sec.key as WkaSection} ctx={ctx} />
       ))}
-      <Card className="p-4" data-testid="wka-visit">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h3 className="font-semibold text-gray-900">الزيارة الإشرافية من المدير التنفيذي</h3>
-            <p className="text-xs text-gray-500">نصف الدرجة النهائية. حضوريًا أو عن بُعد، بمحضر وتقييم من 100. لو مفيش زيارة في الشهر، النهائي = تقييم الأقسام.</p>
-          </div>
-          <span className={cn('text-2xl font-semibold', tone(w.visit))} dir="ltr">
-            {pctText(w.visit)}
-          </span>
-        </div>
-      </Card>
+      <VisitsCard w={w} onDone={apply} />
 
       {(dirty || error) && (
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-lg print:hidden" data-testid="wka-savebar">

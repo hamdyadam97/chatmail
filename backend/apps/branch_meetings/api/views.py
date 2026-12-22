@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services, weekly, wka, wka_spec
+from .. import services, visits, weekly, wka, wka_spec
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -694,6 +694,50 @@ class WkaProofDetailView(APIView):
         w = wka.get_month(request.user, wka_id=wka_id)
         wka.remove_proof(request.user, w, proof_id)
         return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user))
+
+
+def _visit_at(raw):
+    from django.utils.dateparse import parse_datetime
+
+    try:
+        at = parse_datetime(str(raw or "").strip())
+    except ValueError:
+        at = None
+    if at is None:
+        raise ValidationError({"at": "حدد موعد الزيارة (تاريخ ووقت)."})
+    return at if timezone.is_aware(at) else timezone.make_aware(at)
+
+
+class WkaVisitsView(APIView):
+    """POST {at, mode: in_person|remote, link?}: the executive schedules a
+    supervisory visit in the month."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, wka_id):
+        w = wka.get_month(request.user, wka_id=wka_id)
+        visits.schedule(request.user, w, at=_visit_at(request.data.get("at")),
+                        mode=str(request.data.get("mode", "")), link=str(request.data.get("link") or ""))
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user),
+                        status=status.HTTP_201_CREATED)
+
+
+class WkaVisitActionView(APIView):
+    """POST record {minutes, score} (the executive) | respond {comment?} (the
+    branch manager) | cancel (the executive)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, visit_id, action):
+        v = visits.get_visit(request.user, visit_id)
+        if action == "record":
+            visits.record(request.user, v, minutes=str(request.data.get("minutes") or ""),
+                          score=request.data.get("score"))
+        elif action == "respond":
+            visits.respond(request.user, v, comment=str(request.data.get("comment") or ""))
+        elif action == "cancel":
+            visits.cancel(request.user, v)
+        else:
+            return Response({"detail": "إجراء غير معروف."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(wka.payload(wka.get_month(request.user, wka_id=v.wka_id), request.user))
 
 
 def wka_config_payload() -> dict:

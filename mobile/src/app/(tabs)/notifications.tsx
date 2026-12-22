@@ -57,6 +57,12 @@ const ICONS: Record<string, IconName> = {
   branch_meeting_head_warning: 'warning-outline',
   branch_weekly_due: 'document-text-outline',
   branch_weekly_submitted: 'document-text',
+  branch_visit_scheduled: 'calendar-outline',
+  branch_visit_cancelled: 'close-circle-outline',
+  branch_visit_recorded: 'clipboard',
+  branch_visit_answered: 'chatbox-ellipses-outline',
+  branch_visit_record_due: 'timer-outline',
+  branch_visit_overdue: 'alarm-outline',
   reminder_meeting: 'people-outline',
   reminder_task: 'clipboard-outline',
   reminder_task_overdue: 'alarm',
@@ -112,7 +118,7 @@ export default function NotificationsScreen() {
     else if (n.ref_type === 'branch_audit' && n.ref_id) router.push(`/branch-audits/${n.ref_id}`);
     else if (n.ref_type === 'task_order' && n.ref_id) router.push(`/task-orders/${n.ref_id}`);
     else if (n.ref_type === 'branch_meeting') router.push(n.ref_id ? `/branch-meetings/${n.ref_id}` : '/branch-meetings');
-    else if (n.ref_type === 'branch_weekly') router.push('/branch-meetings');
+    else if (n.ref_type === 'branch_weekly' || n.ref_type === 'branch_wka') router.push('/branch-meetings');
     else if (n.ref_type === 'announcement' && n.ref_id) router.push(`/announcements/${n.ref_id}`);
     else if (n.ref_type === 'external_message' && n.ref_id) router.push(`/external/${n.ref_id}`);
     else if (n.ref_type === 'reminder' && n.ref_id) router.push(`/reminders/${n.ref_id}`);

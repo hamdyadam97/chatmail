@@ -66,7 +66,13 @@ export type NotificationKind =
   | 'branch_meeting_warning'
   | 'branch_meeting_head_warning'
   | 'branch_weekly_due'
-  | 'branch_weekly_submitted';
+  | 'branch_weekly_submitted'
+  | 'branch_visit_scheduled'
+  | 'branch_visit_cancelled'
+  | 'branch_visit_recorded'
+  | 'branch_visit_answered'
+  | 'branch_visit_record_due'
+  | 'branch_visit_overdue';
 
 export interface AppNotification {
   id: string;
@@ -102,6 +108,7 @@ export function notificationTarget(n: AppNotification): string {
   if (n.ref_type === 'task_order' && n.ref_id) return `/task-orders/${n.ref_id}`;
   if (n.ref_type === 'branch_meeting') return n.ref_id ? `/branch-meetings/${n.ref_id}` : '/branch-meetings';
   if (n.ref_type === 'branch_weekly' && n.ref_id) return `/branch-meetings/weekly/${n.ref_id}`;
+  if (n.ref_type === 'branch_wka' && n.ref_id) return `/branch-meetings/wka/${n.ref_id}`;
   if (n.ref_type === 'announcement' && n.ref_id) return `/announcements/${n.ref_id}`;
   if (n.ref_type === 'external_message' && n.ref_id) return `/mail/external/${n.ref_id}`;
   if (n.ref_type === 'reminder' && n.ref_id) return `/reminders/${n.ref_id}`;

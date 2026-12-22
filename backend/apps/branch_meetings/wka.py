@@ -299,7 +299,7 @@ def save_off(user, wka, keys, now=None) -> WkaMonth:
     """Items that do not apply to this branch this month («لا ينطبق»)."""
     _check_window(user, wka, now, "executive")
     info, final = model()
-    allowed = {n.key for n in spec.walk(final)} - {"final", "depts", "visit"}
+    allowed = {n.key for n in spec.walk(final)} - {"final", "depts", "visit", "visit_score"}
     keys = list(dict.fromkeys(str(k) for k in (keys or [])))
     if any(k not in allowed for k in keys):
         raise ValidationError({"off": "بند غير معروف."})
@@ -487,7 +487,10 @@ def _node(n, values, targets, off, auto) -> dict:
 def evaluate(wka, now=None) -> dict:
     info, final = model()
     values, targets, off = values_of(wka), targets_of(wka), set(wka.off or [])
+    from .visits import month_score
+
     auto = autos(wka.branch, wka.month, now)
+    auto["visit"] = month_score(wka)
     return {"info": _node(info, values, targets, off, auto), "final": _node(final, values, targets, off, auto)}
 
 
@@ -520,6 +523,8 @@ def _filled(result) -> tuple[int, int]:
 def payload(wka, viewer, now=None) -> dict:
     from apps.correspondence.services import file_meta
 
+    from . import visits
+
     cfg = config()
     result = evaluate(wka, now)
     managers = set(branch_manager_ids(wka.branch))
@@ -534,7 +539,9 @@ def payload(wka, viewer, now=None) -> dict:
         "month": wka.month.strftime("%Y-%m"),
         "trial": cfg.trial,
         **scores(result),
-        "no_visit": True,
+        "no_visit": next(c for c in result["final"]["children"] if c["key"] == "visit")["pct"] is None,
+        "visits": visits.month_visits(wka, viewer, now),
+        "can_schedule": visits.can_schedule(viewer, wka, now),
         "info": result["info"],
         "tree": result["final"],
         "proofs": proofs,

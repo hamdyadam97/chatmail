@@ -89,6 +89,12 @@ class Notification(models.Model):
         ("branch_meeting_head_warning", "إنذار — غياب رئيس قسم"),
         ("branch_weekly_due", "موعد تسليم التقرير الشامل الأسبوعي"),
         ("branch_weekly_submitted", "سُلّم التقرير الشامل الأسبوعي لفرع"),
+        ("branch_visit_scheduled", "زيارة إشرافية مجدولة لفرع"),
+        ("branch_visit_cancelled", "إلغاء زيارة إشرافية"),
+        ("branch_visit_recorded", "محضر وتقييم زيارة إشرافية"),
+        ("branch_visit_answered", "رد مدير الفرع على محضر زيارة"),
+        ("branch_visit_record_due", "زيارة إشرافية بلا محضر"),
+        ("branch_visit_overdue", "فرع بدون زيارة إشرافية منذ شهرين"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

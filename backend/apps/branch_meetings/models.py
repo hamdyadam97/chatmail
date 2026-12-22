@@ -459,3 +459,44 @@ class WkaProof(models.Model):
     class Meta:
         db_table = "branch_wka_proofs"
         indexes = [models.Index(fields=["wka", "section"], name="idx_branch_wka_proof")]
+
+
+class SupervisoryVisit(models.Model):
+    """«الزيارة الإشرافية» of the executive director to a branch — half of the
+    WKA final score (user decisions 2026-12-22): in person or remote (an outside
+    meeting link — no Zoom in the system). The executive schedules it, then
+    writes the minutes and a score out of 100; the branch manager confirms or
+    comments. It counts only with minutes and a score; several in a month are
+    averaged. It belongs to the WKA month of its date, and its readers are that
+    month's members. Link, minutes, score and the manager's comment are sealed."""
+
+    MODES = [("in_person", "حضوري"), ("remote", "عن بُعد")]
+    STATUSES = [("scheduled", "مجدولة"), ("recorded", "مسجلة"), ("cancelled", "ملغاة")]
+    RESPONSES = [("", "لم يرد"), ("confirmed", "أكّد المحضر"), ("commented", "علّق على المحضر")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    wka = models.ForeignKey(WkaMonth, on_delete=models.PROTECT, related_name="visits")
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    scheduled_at = models.DateTimeField()
+    mode = models.CharField(max_length=10, choices=MODES)
+    link_enc = models.BinaryField(null=True, blank=True)
+    status = models.CharField(max_length=10, choices=STATUSES, default="scheduled")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    report_enc = models.BinaryField(null=True, blank=True)  # {"minutes", "score"}
+    recorded_at = models.DateTimeField(null=True, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    response = models.CharField(max_length=10, choices=RESPONSES, default="", blank=True)
+    response_enc = models.BinaryField(null=True, blank=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+    responded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="+")
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="+")
+    reminded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "branch_wka_visits"
+        indexes = [models.Index(fields=["branch", "status", "scheduled_at"], name="idx_branch_visit")]

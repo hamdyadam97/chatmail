@@ -222,7 +222,8 @@ ADMIN = N(
 )
 
 DEPARTMENTS = N("depts", "تقييم الأقسام", FINANCE, TRAINING, MARKETING, ADMIN, note="مجموع الأقسام الأربعة ÷ 4.")
-VISIT = N("visit", "الزيارة الإشرافية من المدير التنفيذي")
+VISIT = N("visit", "الزيارة الإشرافية من المدير التنفيذي",
+          L("visit_score", "متوسط تقييم الزيارات المسجلة هذا الشهر", "auto", auto="visit"))
 SECTIONS = ("info", "fin", "trn", "mkt", "adm")
 
 DEFAULT_PROGRAMS = [
