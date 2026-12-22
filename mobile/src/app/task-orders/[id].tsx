@@ -143,7 +143,13 @@ export default function TaskOrderDetail() {
       </View>
     );
   }
-  const source = o.approval_id ? `/approvals/${o.approval_id}` : o.source_id ? `/mail/${o.source_id}` : null;
+  const source = o.approval_id
+    ? `/approvals/${o.approval_id}`
+    : o.source_id
+      ? `/mail/${o.source_id}`
+      : o.meeting_id
+        ? `/branch-meetings/${o.meeting_id}`
+        : null;
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Header title="" back />
@@ -161,7 +167,7 @@ export default function TaskOrderDetail() {
           {!!o.note && <T style={styles.body}>{o.note}</T>}
           {source && (
             <Button
-              title={o.approval_id ? 'فتح الطلب' : 'فتح المحادثة'}
+              title={o.approval_id ? 'فتح الطلب' : o.meeting_id ? 'فتح محضر الاجتماع' : 'فتح المحادثة'}
               icon="open-outline"
               variant="secondary"
               onPress={() => router.push(source as never)}

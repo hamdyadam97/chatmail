@@ -123,7 +123,7 @@ def meeting_actions(meeting, now=None) -> list[MeetingAction]:
     q = Q(meeting=meeting)
     if s.is_open(meeting, now):
         q |= Q(branch_id=meeting.branch_id, status="open", meeting__date__lt=meeting.date)
-    return list(MeetingAction.objects.filter(q).select_related("meeting", "created_by", "done_by")
+    return list(MeetingAction.objects.filter(q).select_related("meeting", "branch", "created_by", "done_by")
                 .order_by("meeting__date", "created_at"))
 
 

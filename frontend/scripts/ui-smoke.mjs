@@ -2908,6 +2908,27 @@ async function main() {
       if (!actDone) console.log(`    لقطة: ${await shot(manager, 'bm-actions')}`);
       check('متابعة الفروع: المدير يكتب توصيتين في المحضر ويعلّم واحدة «تمت» (مختومة)', actDone && actOpen === 1 && actsDb,
         `done=${actDone} open=${actOpen} db=${actsDb}`);
+
+      // «إنشاء مهمة» من التوصية المفتوحة: تكليف عادي لأحمد، يظهر حاله على التوصية، وأحمد يفتح منه المحضر.
+      const openAct = acts.locator('[data-testid="bm-action"]:has-text("مراجعة عقود")');
+      await openAct.getByTestId('bm-action-order-open').click({ timeout: 10000 }).catch(() => undefined);
+      await openAct.locator('input[id^="bm-order-"]:not([id^="bm-order-note-"])').fill('أحمد').catch(() => undefined);
+      await mp.locator('[role="option"]:has-text("أحمد العتيبي")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await openAct.locator('input[id^="bm-order-note-"]').fill('قبل نهاية الأسبوع').catch(() => undefined);
+      await openAct.getByTestId('bm-action-order-send').click({ timeout: 10000 }).catch(() => undefined);
+      const orderShown = await openAct.locator('[data-testid="bm-action-order"][data-status="open"]:has-text("أحمد")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const orderHref = await openAct.locator('[data-testid="bm-action-order"] a').getAttribute('href', { timeout: 10000 }).catch(() => '');
+      const orderId = (orderHref ?? '').split('/').pop() ?? '';
+      const orderDb = await runPython(
+        'from apps.task_orders.models import TaskOrder; ' +
+          `o = TaskOrder.objects.get(id=${JSON.stringify(orderId)}); ` +
+          `assert o.assignee.username == "ahmed" and o.source_id is None and str(o.meeting_action.meeting_id) == ${JSON.stringify(bmId)}`,
+      ).then(() => true).catch(() => false);
+      await ahmed.page.goto(`${UI}/task-orders/${orderId}`);
+      const toMeeting = await ahmed.page.getByTestId('to-source').getAttribute('href', { timeout: 15000 }).catch(() => '');
+      if (!orderShown) console.log(`    لقطة: ${await shot(manager, 'bm-order')}`);
+      check('متابعة الفروع: المدير ينشئ مهمة من التوصية لأحمد (تكليف «إنشاء مهمة» عادي)، وأحمد يفتح منه محضر الاجتماع',
+        orderShown && orderDb && toMeeting === `/branch-meetings/${bmId}`, `shown=${orderShown} db=${orderDb} order=${orderId.slice(0, 8)} link=${toMeeting}`);
       await mp.fill('#bm-decisions', 'نقل التدريب للقاعة الثانية لحين الصيانة').catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').click({ timeout: 10000 }).catch(() => undefined);
       await mp.getByTestId('bm-decisions-save').waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);

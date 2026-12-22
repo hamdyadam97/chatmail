@@ -1125,6 +1125,56 @@ function Decisions({ meeting }: { meeting: Meeting }) {
   );
 }
 
+/** «إنشاء مهمة» على توصية: تكليف عادي من «إنشاء مهمة» (رئيس القسم المعني افتراضيًا). */
+function ActionOrder({ meeting, action, onDone }: { meeting: Meeting; action: MeetingAction; onDone: () => void }) {
+  const head = action.department ? meeting.items.find((i) => i.department === action.department)?.head : null;
+  const [open, setOpen] = useState(false);
+  const [assignee, setAssignee] = useState<string[]>(head ? [head.id] : []);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const give = useMutation({
+    mutationFn: () => branchMeetingsApi.orderTask(action.id, { assignee_id: assignee[0], note }),
+    onSuccess: () => {
+      setOpen(false);
+      setNote('');
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر التكليف')),
+  });
+  if (!open) {
+    return (
+      <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => setOpen(true)} data-testid="bm-action-order-open">
+        إنشاء مهمة
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 w-full space-y-2 rounded-lg bg-gray-50 p-2">
+      <RecipientPicker id={`bm-order-${action.id}`} label="مين ينشئ المهمة على برنامج المهام" value={assignee} onChange={(v) => setAssignee(v.length ? [v[v.length - 1]] : [])} />
+      <div>
+        <Label htmlFor={`bm-order-note-${action.id}`}>ملاحظات (اختياري)</Label>
+        <Input id={`bm-order-note-${action.id}`} value={note} maxLength={4000} onChange={(e) => setNote(e.target.value)} />
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end gap-1">
+        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+          إلغاء
+        </Button>
+        <Button size="sm" disabled={!assignee.length} loading={give.isPending} onClick={() => give.mutate()} data-testid="bm-action-order-send">
+          إرسال التكليف
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const ORDER_STATE: Record<'open' | 'created' | 'replaced', string> = {
+  open: 'بانتظار إنشاء المهمة',
+  created: 'أُنشئت المهمة',
+  replaced: 'نُقل',
+};
+
 const ACTION_STATE: Record<MeetingAction['status'], [string, string]> = {
   open: ['مفتوحة', 'text-amber-700'],
   done: ['تمت', 'text-emerald-700'],
@@ -1172,6 +1222,17 @@ function ActionsCard({ meeting }: { meeting: Meeting }) {
                     {a.carried && ` · من ${shortDay(a.date)}`}
                     {a.done_by && a.status === 'done' && ` · علّمها ${a.done_by.full_name}`}
                   </p>
+                  {a.orders.map((o) => (
+                    <p key={o.id} className="text-xs text-sky-800" data-testid="bm-action-order" data-status={o.status}>
+                      مهمة: {o.assignee.full_name} — {ORDER_STATE[o.status]}
+                      {o.mine && (
+                        <Link to={`/task-orders/${o.id}`} className="ms-1 text-primary-700 hover:underline">
+                          التكليف
+                        </Link>
+                      )}
+                    </p>
+                  ))}
+                  {a.can_order && <ActionOrder meeting={meeting} action={a} onDone={refresh} />}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className={cn('text-xs font-medium', tone)}>{label}</span>

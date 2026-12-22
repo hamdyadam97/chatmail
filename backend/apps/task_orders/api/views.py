@@ -40,11 +40,22 @@ def order_dict(order, viewer, *, full: bool = False) -> dict:
     }
     if not out["is_party"]:
         return out
-    readable = can_read(viewer, order.source)  # the title follows the right to read the conversation
+    action = order.meeting_action
+    if action is not None:
+        # A meeting's follow-up: its two sides read the item's text in the order's mail anyway.
+        from apps.branch_meetings.services import is_member
+        title = f"توصية {action.branch.name}: {services.action_text(action)}"[:200]
+        readable = False
+        meeting_id = str(action.meeting_id) if is_member(viewer, action.meeting) else None
+    else:
+        readable = can_read(viewer, order.source)  # the title follows the right to read the conversation
+        title = (correspondence_content(order.source) or {}).get("subject", "") if readable else ""
+        meeting_id = None
     out.update({
-        "title": (correspondence_content(order.source) or {}).get("subject", "") if readable else "",
+        "title": title,
         "source_id": str(order.source_id) if readable else None,
         "approval_id": str(order.approval_id) if readable and order.approval_id else None,
+        "meeting_id": meeting_id,
         "late": order.status == "open" and order.escalated_at is not None,
         "due_at": _iso(order.escalate_at),
         "can_confirm": services.can_confirm(viewer, order),

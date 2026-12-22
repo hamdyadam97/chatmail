@@ -85,6 +85,8 @@ export interface MeetingAction {
   carried: boolean;
   can_done: boolean;
   can_manage: boolean;
+  orders: Array<{ id: string; assignee: UserRef; status: 'open' | 'created' | 'replaced'; mine: boolean }>;
+  can_order: boolean;
 }
 
 export interface WeeklyField {
@@ -313,6 +315,8 @@ export const branchMeetingsApi = {
   close: (id: string) => apiFetch<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),
   addAction: (id: string, body: { text: string; department: Department | '' }) =>
     apiFetch<Meeting>(`/branch-meetings/${id}/add-action/`, { method: 'POST', body }),
+  orderTask: (actionId: string, body: { assignee_id: string; note: string }) =>
+    apiFetch<{ id: string; status: string }>(`/branch-meetings/actions/${actionId}/task-order/`, { method: 'POST', body }),
   settleAction: (actionId: string, status: MeetingAction['status']) =>
     apiFetch<{ id: string; status: string }>(`/branch-meetings/actions/${actionId}/`, { method: 'POST', body: { status } }),
   weeklyOverview: (week: string) =>

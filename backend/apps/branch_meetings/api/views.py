@@ -55,6 +55,11 @@ def action_dict(a, m, viewer) -> dict:
         "carried": a.meeting_id != m.id,
         "can_done": a.status == "open" and weekly.can_settle_action(viewer, a),
         "can_manage": manager,
+        # «إنشاء مهمة» on it: who was asked and whether the task was created — no notes.
+        "orders": [{"id": str(o.id), "assignee": _user_ref(o.assignee), "status": o.status,
+                    "mine": viewer.id in (o.ordered_by_id, o.assignee_id)}
+                   for o in a.task_orders.exclude(status="replaced").select_related("assignee").order_by("created_at")],
+        "can_order": manager and a.status == "open",
     }
 
 
@@ -447,6 +452,30 @@ class MeetingActionView(APIView):
     def post(self, request, action_id):
         a = weekly.settle_action(request.user, action_id, status=str(request.data.get("status", "")))
         return Response({"id": str(a.id), "status": a.status})
+
+
+class _ActionOrderSerializer(serializers.Serializer):
+    assignee_id = serializers.UUIDField()
+    performer_id = serializers.UUIDField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=4000)
+
+
+class MeetingActionOrderView(APIView):
+    """POST {assignee_id, performer_id?, note?}: «إنشاء مهمة» on a follow-up item —
+    the branch manager; it is a regular order of «إنشاء مهمة» (deadlines, «تم إنشاء المهمة»)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, action_id):
+        from apps.task_orders import services as task_orders
+
+        s = _ActionOrderSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        order = task_orders.give_action_order(
+            request.user, action_id=action_id, assignee_id=str(d["assignee_id"]),
+            performer_id=str(d["performer_id"]) if d.get("performer_id") else None, note=d.get("note", ""),
+        )
+        return Response({"id": str(order.id), "status": order.status}, status=status.HTTP_201_CREATED)
 
 
 def _week(request) -> date:

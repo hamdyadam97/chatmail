@@ -15,6 +15,7 @@ urlpatterns = [
     path("settings/holidays/", views.HolidaysView.as_view(), name="branch-meeting-holidays"),
     path("settings/holidays/<uuid:holiday_id>/", views.HolidayDetailView.as_view(), name="branch-meeting-holiday"),
     path("actions/<uuid:action_id>/", views.MeetingActionView.as_view(), name="branch-meeting-action-item"),
+    path("actions/<uuid:action_id>/task-order/", views.MeetingActionOrderView.as_view(), name="branch-meeting-action-order"),
     path("weekly/", views.WeeklyView.as_view(), name="branch-weekly"),
     path("weekly/overview/", views.WeeklyOverviewView.as_view(), name="branch-weekly-overview"),
     path("weekly/<uuid:report_id>/", views.WeeklyDetailView.as_view(), name="branch-weekly-detail"),

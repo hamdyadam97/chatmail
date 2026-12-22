@@ -1,7 +1,8 @@
 """«إنشاء مهمة» — business rules (see models.py for the flow).
 
 Who may order: the executive, regional and branch managers and the system
-administrator, and only on a conversation they read themselves. The order is
+administrator, and only on a conversation they read themselves — or the branch
+manager on a follow-up item («توصية») of their branch's daily meeting. The order is
 read by its two sides only; the others in the conversation see that it exists
 and whether the task was created, never the notes or the decisions.
 """
@@ -93,7 +94,8 @@ def can_order(user) -> bool:
     ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).exists()
 
 
-_RELATED = ("correspondence", "source", "ordered_by", "assignee", "performer")
+_RELATED = ("correspondence", "source", "meeting_action", "meeting_action__meeting", "meeting_action__branch",
+            "ordered_by", "assignee", "performer")
 
 
 def is_party(user, order) -> bool:
@@ -170,9 +172,18 @@ def _employee(user_id, field: str) -> User:
     return user
 
 
-def order_text(assignee, performer, note: str) -> str:
+def action_text(action) -> str:
+    from apps.branch_meetings.weekly import action_text as text_of
+    return text_of(action)
+
+
+def order_text(assignee, performer, note: str, action=None) -> str:
     """The order as the employee reads it in the mail."""
-    text = f"{assignee.shown_name}،\n\nبرجاء إنشاء مهمة على برنامج المهام بخصوص هذه المحادثة، "
+    if action is not None:
+        text = (f"{assignee.shown_name}،\n\nبرجاء إنشاء مهمة على برنامج المهام لتنفيذ توصية الاجتماع اليومي "
+                f"لـ{action.branch.name} ({action.meeting.date:%Y-%m-%d}):\n«{action_text(action)}»\n\n")
+    else:
+        text = f"{assignee.shown_name}،\n\nبرجاء إنشاء مهمة على برنامج المهام بخصوص هذه المحادثة، "
     if performer is None:
         text += "وتكليف المسؤول المناسب عندك بإنجازها."
     elif performer.id == assignee.id:
@@ -193,36 +204,60 @@ def _share_conversation(source, assignee, actor) -> int:
     return sum(add_cc_reader(item, assignee, added_by_id=actor.id) for item in items)
 
 
-def _open_order(*, actor, source, approval, assignee, performer, note) -> TaskOrder:
+def _open_order(*, actor, source, approval, assignee, performer, note, action=None) -> TaskOrder:
     """One order: shares the conversation, mails the employee, starts the clock."""
     if assignee.id == actor.id:
         raise ValidationError({"assignee_id": "اختر موظفًا غيرك."})
-    if TaskOrder.objects.filter(
-        source__thread_id=source.thread_id, assignee=assignee, ordered_by=actor, status="open",
-    ).exists():
-        raise Conflict("كلّفت هذا الموظف بالفعل بإنشاء مهمة على هذه المحادثة.")
-    subject = (correspondence_content(source) or {}).get("subject", "")
+    same = Q(meeting_action=action) if action is not None else Q(source__thread_id=source.thread_id)
+    if TaskOrder.objects.filter(same, assignee=assignee, ordered_by=actor, status="open").exists():
+        raise Conflict("كلّفت هذا الموظف بالفعل بإنشاء مهمة على هذه "
+                       + ("التوصية." if action is not None else "المحادثة."))
+    if action is not None:
+        subject = f"توصية الاجتماع اليومي — {action.branch.name}"
+        shared, classification = 0, "normal"
+    else:
+        subject = (correspondence_content(source) or {}).get("subject", "")
+        shared = _share_conversation(source, assignee, actor)
+        classification = "confidential" if source.classification == "confidential" else "normal"
     cfg, now = config(), timezone.now()
-    shared = _share_conversation(source, assignee, actor)
     mail = create_correspondence(
         requester=actor, to_ids=[str(assignee.id)], cc_ids=[], bcc_ids=[], priority="normal",
-        classification="confidential" if source.classification == "confidential" else "normal",
+        classification=classification,
         due_date=None, membership_id=resolve_sender_membership(actor).id, client_ref=uuid.uuid4(),
-        subject=f"تكليف بإنشاء مهمة: {subject}"[:500], body=order_text(assignee, performer, note),
+        subject=f"تكليف بإنشاء مهمة: {subject}"[:500], body=order_text(assignee, performer, note, action),
         attachment_ids=[], send=True, notify_recipients=False,
     ).correspondence
     order_id = uuid.uuid4()
     order = TaskOrder.objects.create(
-        id=order_id, correspondence=mail, source=source, approval=approval, ordered_by=actor, assignee=assignee,
-        performer=performer, note_enc=_seal(note, order_id),
+        id=order_id, correspondence=mail, source=source, meeting_action=action, approval=approval, ordered_by=actor,
+        assignee=assignee, performer=performer, note_enc=_seal(note, order_id),
         remind_at=_after(now, cfg.remind_hours, cfg), escalate_at=_after(now, cfg.escalate_hours, cfg),
     )
     _record(order, "ordered", actor)
     notify([assignee.id], "task_order_new", ref_type=REF, ref_id=order.id, actor=actor)
     log(actor=actor, action="task_order_given", target_type=REF, target_id=order.id,
         metadata={"note": bool(note), "performer": performer is not None, "items_shared": shared,
-                  "from_request": approval is not None})
+                  "from_request": approval is not None, "from_meeting": action is not None})
     return order
+
+
+def give_action_order(user, *, action_id, assignee_id, performer_id=None, note="") -> TaskOrder:
+    """«إنشاء مهمة» on a follow-up of a branch's daily meeting: its branch
+    manager, while the item is open. The order's mail carries the item's text."""
+    from apps.branch_meetings.models import MeetingAction
+    from apps.branch_meetings.services import managed_branch_ids
+
+    action = MeetingAction.objects.select_related("branch", "meeting").filter(id=action_id).first()
+    if action is None or str(action.branch_id) not in managed_branch_ids(user):
+        raise PermissionDenied("مدير الفرع يكلّف بإنشاء مهمة على توصية فرعه.")
+    if action.status != "open":
+        raise ValidationError({"action_id": "التوصية ليست مفتوحة."})
+    assignee = _employee(assignee_id, "assignee_id")
+    performer = _employee(performer_id, "performer_id") if performer_id else None
+    with transaction.atomic():
+        MeetingAction.objects.select_for_update().get(pk=action.pk)  # a double click gives one order
+        return _open_order(actor=user, source=None, approval=None, assignee=assignee, performer=performer,
+                           note=clean_note(note), action=action)
 
 
 def give_order(user, *, source_id, assignee_id, performer_id=None, note="", approval_id=None) -> TaskOrder:
@@ -305,7 +340,7 @@ def reassign(user, order, *, assignee_id) -> TaskOrder:
     conversation with the same performer and note. Returns the new order."""
     if not can_reassign(user, order):
         raise PermissionDenied("Only whoever gave the order, while it is open.")
-    if not can_read(user, order.source):
+    if order.source_id and not can_read(user, order.source):
         raise PermissionDenied("You no longer read this conversation.")
     assignee = _employee(assignee_id, "assignee_id")
     if assignee.id == order.assignee_id:
@@ -315,7 +350,7 @@ def reassign(user, order, *, assignee_id) -> TaskOrder:
         _finish(order, "replaced")
         _record(order, "replaced", user)
         new = _open_order(actor=user, source=order.source, approval=order.approval, assignee=assignee,
-                          performer=order.performer, note=note_of(order))
+                          performer=order.performer, note=note_of(order), action=order.meeting_action)
         notify([order.assignee_id], "task_order_decision", ref_type=REF, ref_id=order.id, actor=user)
         log(actor=user, action="task_order_replaced", target_type=REF, target_id=order.id,
             metadata={"new_order_id": str(new.id)})

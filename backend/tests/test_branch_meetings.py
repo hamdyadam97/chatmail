@@ -572,3 +572,44 @@ def test_weekly_reminder_on_saturday_and_late(api_client, org, clock):
     assert rep["late"] and rep["counts"]["missed"] == 1 and rep["achievement"] is None
     r = api_client.post(f"{API}weekly/{rep['id']}/submit/", {}, format="json", **org["h"]["bm_mgr"])
     assert r.status_code == 200 and r.json()["late"]
+
+
+def test_task_order_from_a_follow_up(api_client, org, clock):
+    """«إنشاء مهمة» from a follow-up item (user decision 2026-12-22, the minutes'
+    «بعد الاعتماد يطلب المدير إنشاء مهمة للقسم المعني»): a regular order of
+    «إنشاء مهمة» to the department head, with the item's text in its mail."""
+    from apps.branch_meetings.models import MeetingAction
+    from apps.task_orders.models import TaskOrder
+    h = org["h"]
+    mid = _start(api_client, org).json()["id"]
+    api_client.post(f"{API}{mid}/add-action/", {"text": "تجهيز معمل الحاسب", "department": "training"},
+                    format="json", **h["bm_mgr"])
+    action = MeetingAction.objects.get()
+    url = f"{API}actions/{action.id}/task-order/"
+    body = {"assignee_id": str(org["fin"].id), "note": "قبل الخميس"}
+    assert api_client.post(url, body, format="json", **h["bm_fin"]).status_code == 403
+    assert api_client.post(url, body, format="json", **h["bm_exec"]).status_code == 403  # the branch manager only
+    r = api_client.post(url, body, format="json", **h["bm_mgr"])
+    assert r.status_code == 201, r.content
+    assert api_client.post(url, body, format="json", **h["bm_mgr"]).status_code == 409
+    order = TaskOrder.objects.get(id=r.json()["id"])
+    assert order.source_id is None and order.meeting_action_id == action.id and order.assignee == org["fin"]
+    assert Notification.objects.filter(user=org["fin"], kind="task_order_new", ref_id=order.id).exists()
+    # The assignee reads it (title from the item), confirms it from «إنشاء مهمة».
+    got = api_client.get(f"/api/v1/task-orders/{order.id}/", **h["bm_fin"]).json()
+    assert "تجهيز معمل الحاسب" in got["title"] and got["meeting_id"] == mid and got["source_id"] is None
+    assert api_client.get(f"/api/v1/task-orders/{order.id}/", **h["bm_mkt"]).status_code == 403
+    a = next(x for x in api_client.get(f"{API}{mid}/", **h["bm_mkt"]).json()["actions"] if x["id"] == str(action.id))
+    assert a["orders"][0]["assignee"]["id"] == str(org["fin"].id) and a["orders"][0]["status"] == "open"
+    assert not a["can_order"]
+    assert api_client.post(f"/api/v1/task-orders/{order.id}/created/", {}, format="json", **h["bm_fin"]).status_code == 200
+    # Reassigning keeps it on the item.
+    api_client.post(url, {"assignee_id": str(org["mkt"].id)}, format="json", **h["bm_mgr"])
+    second = TaskOrder.objects.get(assignee=org["mkt"])
+    r = api_client.post(f"/api/v1/task-orders/{second.id}/reassign/", {"assignee_id": str(org["adm"].id)},
+                        format="json", **h["bm_mgr"])
+    assert r.status_code in (200, 201), r.content
+    assert TaskOrder.objects.get(assignee=org["adm"]).meeting_action_id == action.id
+    # A settled item takes no new orders.
+    api_client.post(f"{API}actions/{action.id}/", {"status": "done"}, format="json", **h["bm_mgr"])
+    assert api_client.post(url, {"assignee_id": str(org["clerk"].id)}, format="json", **h["bm_mgr"]).status_code == 400

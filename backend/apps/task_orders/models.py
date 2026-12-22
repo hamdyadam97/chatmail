@@ -49,9 +49,13 @@ class TaskOrder(models.Model):
     correspondence = models.OneToOneField(
         "correspondence.Correspondence", on_delete=models.PROTECT, related_name="task_order"
     )
-    # What it is about; `approval` when ordered from a request's page.
+    # What it is about: a conversation (`approval` when ordered from a request's
+    # page) — or a follow-up item of a branch's daily meeting (`meeting_action`).
     source = models.ForeignKey(
-        "correspondence.Correspondence", on_delete=models.PROTECT, related_name="task_orders"
+        "correspondence.Correspondence", on_delete=models.PROTECT, null=True, blank=True, related_name="task_orders"
+    )
+    meeting_action = models.ForeignKey(
+        "branch_meetings.MeetingAction", on_delete=models.PROTECT, null=True, blank=True, related_name="task_orders"
     )
     approval = models.ForeignKey(
         "approvals.ApprovalRequest", on_delete=models.PROTECT, null=True, blank=True, related_name="+"

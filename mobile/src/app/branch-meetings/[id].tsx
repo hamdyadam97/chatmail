@@ -228,6 +228,11 @@ function ActionsCard({ meeting, reload, onSaved }: { meeting: Meeting; reload: (
             </T>
             <Text style={{ color: ACTION_STATE[a.status][1], fontSize: font.tiny, fontWeight: '700' }}>{ACTION_STATE[a.status][0]}</Text>
           </View>
+          {a.orders.map((o) => (
+            <T key={o.id} style={[styles.meta, { color: colors.info }]}>
+              مهمة: {o.assignee.full_name} — {o.status === 'created' ? 'أُنشئت المهمة' : 'بانتظار إنشاء المهمة'}
+            </T>
+          ))}
           {a.can_done && (
             <Button
               title="تمت"

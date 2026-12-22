@@ -37,6 +37,8 @@ export interface TaskOrder {
   title?: string;
   source_id?: string | null;
   approval_id?: string | null;
+  /** تكليف على توصية الاجتماع اليومي: المحضر لمن هو عضو فيه. */
+  meeting_id?: string | null;
   late?: boolean;
   due_at?: string;
   can_confirm?: boolean;

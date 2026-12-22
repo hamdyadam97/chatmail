@@ -74,6 +74,8 @@ export interface MeetingAction {
   carried: boolean;
   can_done: boolean;
   can_manage: boolean;
+  orders: Array<{ id: string; assignee: MeetingUserRef; status: 'open' | 'created' | 'replaced'; mine: boolean }>;
+  can_order: boolean;
 }
 
 export interface Attendance {

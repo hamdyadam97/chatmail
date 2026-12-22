@@ -191,7 +191,13 @@ function TaskOrderDetail({ id }: { id: string }) {
   };
   if (isLoading) return <Spinner />;
   if (error || !o) return <EmptyState icon={ListPlus} title="لا يمكن عرض هذا التكليف" />;
-  const source = o.approval_id ? `/approvals/${o.approval_id}` : o.source_id ? `/correspondence/${o.source_id}` : null;
+  const source = o.approval_id
+    ? `/approvals/${o.approval_id}`
+    : o.source_id
+      ? `/correspondence/${o.source_id}`
+      : o.meeting_id
+        ? `/branch-meetings/${o.meeting_id}`
+        : null;
   return (
     <div className="mx-auto max-w-3xl space-y-4" data-testid="to-detail">
       <Link to="/task-orders" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-800">
@@ -214,7 +220,7 @@ function TaskOrderDetail({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-3">
           {source && (
             <Link to={source} className="text-sm text-primary-700 hover:underline" data-testid="to-source">
-              {o.approval_id ? 'فتح الطلب' : 'فتح المحادثة'}
+              {o.approval_id ? 'فتح الطلب' : o.meeting_id ? 'فتح محضر الاجتماع' : 'فتح المحادثة'}
             </Link>
           )}
           {o.can_confirm && <ConfirmButton order={o} onDone={done} />}
