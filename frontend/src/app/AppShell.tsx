@@ -11,6 +11,7 @@ import { Avatar } from '../shared/ui';
 import { WhatsAppSupport } from '../shared/ui/WhatsAppSupport';
 import { InstituteLogo } from '../shared/brand';
 import { cn } from '../shared/lib/cn';
+import { useBranchMeetingsMeta } from '../features/branch-meetings/pages';
 
 /** أقسام تملأ الشاشة بلوحاتها (البريد بثلاث لوحات، المحادثات بأسلوب Slack). */
 const FULL_BLEED = ['/mail', '/correspondence', '/compose', '/inbox', '/sent', '/drafts', '/chat', '/direct-messages', '/group-chats'];
@@ -76,6 +77,8 @@ export function AppShell() {
   const fullBleed = FULL_BLEED.some((p) => pathname.startsWith(p));
   // قسم الإدارة لمدير النظام والمدير التنفيذي فقط — الرابط المباشر يعود للبريد.
   const blockedAdmin = !!user && !user.show_admin && ADMIN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const { data: meetingsMeta } = useBranchMeetingsMeta(!!user && !user.must_change_password);
+  const shown = (item: RailItem) => (!item.adminOnly || user?.show_admin) && (!item.branchMeetings || meetingsMeta?.has_any);
 
   // نقرة على إشعار سطح المكتب والتطبيق مفتوح: ننتقل داخليًا بلا إعادة تحميل.
   useEffect(() => {
@@ -109,7 +112,7 @@ export function AppShell() {
         <Link to="/home" className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white" aria-label="الرئيسية">
           <Lock className="h-5 w-5" />
         </Link>
-        {RAIL_ITEMS.filter((item) => !item.adminOnly || user?.show_admin).map((item) => (
+        {RAIL_ITEMS.filter(shown).map((item) => (
           <RailLink key={item.to} item={item} pathname={pathname} />
         ))}
         <div className="mt-auto w-full">

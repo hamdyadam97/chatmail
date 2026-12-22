@@ -1,0 +1,263 @@
+"""«اجتماعات الفروع» — the daily branch meeting (user decision 2026-12-22).
+
+Every working day, between 09:00 and 10:00 (Asia/Riyadh), the branch manager
+holds a meeting with the branch's department heads (finance, training,
+marketing, administration). The system — not the manager — decides whether it
+happened:
+
+* The manager starts it from inside the branch (the app checks the phone's
+  location against the branch's site) or, when out on work, «عن بُعد» with a
+  reason (at most N days a month).
+* A code on the manager's screen changes every minute; each head types it from
+  their own phone, inside the branch (GPS; a mocked location is refused) or
+  remote with a reason. Any branch employee may confirm as a «شاهد» when too few
+  heads are in.
+* Each head writes their department's item, the manager writes the decisions
+  and closes the minutes by 10:30; attendees confirm «حضرت والمحضر صحيح» or
+  object with a note.
+* Status: held (تم) — at least two confirmations from inside the branch besides
+  the manager and nobody missing; partial (ناقص) — someone absent without leave
+  or an unconfirmed attendee, or closed by the system at 10:30, or a remote day
+  beyond the monthly limit; weak (إثبات ضعيف) — fewer than two in-branch
+  proofs; missed (لم يُعقد) — not started by 10:00; exempt (معفى) — the manager
+  on registered leave.
+* Repeated misses raise a «إنذار» to the manager, the executives and the
+  branch's regional managers; repeated unexcused absences of a head raise one
+  for that head too.
+
+Read access is participation only: everyone who should read a meeting is a
+`MeetingMember` of it from the moment it exists (manager, heads, executives,
+regional managers; a witness on check-in). Items, decisions and objections are
+sealed; locations are never stored — only the distance in metres and whether
+it was inside the branch.
+"""
+import uuid
+
+from django.conf import settings
+from django.db import models
+
+DEPARTMENTS = [
+    ("finance", "القسم المالي"),
+    ("training", "قسم التدريب"),
+    ("marketing", "قسم التسويق"),
+    ("admin", "القسم الإداري"),
+]
+
+REMOTE_REASONS = [
+    ("visit", "زيارة"),
+    ("work_task", "مهمة عمل"),
+    ("outside_meeting", "اجتماع خارج الفرع"),
+    ("other_branch", "في فرع آخر"),
+]
+
+
+def default_off_days() -> list[int]:
+    return [4]  # Friday (Monday = 0), like «إنشاء مهمة»
+
+
+class MeetingConfig(models.Model):
+    """One row (pk=1). Times are minutes after local midnight."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    window_start = models.PositiveSmallIntegerField(default=9 * 60)   # 09:00 — «بدء الاجتماع» opens
+    window_end = models.PositiveSmallIntegerField(default=10 * 60)    # 10:00 — not started ⇒ «لم يُعقد»
+    remind_before = models.PositiveSmallIntegerField(default=15)      # 09:45 — «باقي ربع ساعة»
+    close_grace = models.PositiveSmallIntegerField(default=30)        # 10:30 — the minutes lock
+    off_days = models.JSONField(default=default_off_days, blank=True)
+    remote_days = models.PositiveSmallIntegerField(default=4)         # «عن بُعد» days a month, per person
+    absence_limit = models.PositiveSmallIntegerField(default=3)       # misses a month before a «إنذار»
+    radius_m = models.PositiveSmallIntegerField(default=150)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_meeting_config"
+
+
+class BranchSite(models.Model):
+    """Where the branch is, and whether its daily meeting is required."""
+
+    branch = models.OneToOneField("org.Branch", on_delete=models.CASCADE, primary_key=True, related_name="+")
+    enabled = models.BooleanField(default=False)
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    radius_m = models.PositiveSmallIntegerField(null=True, blank=True)  # None = the config's
+    # The day it was (last) switched on: the report counts working days from here.
+    enabled_since = models.DateField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_meeting_sites"
+
+
+class DepartmentHead(models.Model):
+    """«رئيس القسم» of one of the four departments in one branch. One person may
+    head several departments, in one branch or more; the manager may head one."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.CASCADE, related_name="+")
+    department = models.CharField(max_length=12, choices=DEPARTMENTS)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_meeting_heads"
+        constraints = [models.UniqueConstraint(fields=["branch", "department"], name="uq_meeting_head_dept")]
+
+
+class MeetingHoliday(models.Model):
+    """An official holiday: not a working day for any branch."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    date = models.DateField(unique=True)
+    label = models.CharField(max_length=120, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_holidays"
+
+
+class MeetingLeave(models.Model):
+    """A registered leave (inclusive dates): the manager's day is exempt, a
+    head's absence is excused."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    start = models.DateField()
+    end = models.DateField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_leaves"
+        indexes = [models.Index(fields=["user", "start", "end"], name="idx_meeting_leave")]
+
+
+class BranchMeeting(models.Model):
+    STATUSES = [
+        ("open", "جارٍ الآن"),
+        ("held", "تم"),
+        ("partial", "ناقص"),
+        ("weak", "إثبات ضعيف"),
+        ("missed", "لم يُعقد"),
+        ("exempt", "معفى — إجازة المدير"),
+    ]
+    MODES = [("in_branch", "داخل الفرع"), ("remote", "عن بُعد")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    date = models.DateField()
+    status = models.CharField(max_length=8, choices=STATUSES, default="open")
+    # Who started it (a branch manager); None for a «لم يُعقد» / «معفى» day.
+    manager = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    mode = models.CharField(max_length=10, choices=MODES, blank=True, default="")
+    remote_reason = models.CharField(max_length=16, choices=REMOTE_REASONS, blank=True, default="")
+    # A remote day past the monthly limit: «ناقص», and counts toward the «إنذار».
+    over_remote_limit = models.BooleanField(default=False)
+    start_distance_m = models.PositiveIntegerField(null=True, blank=True)
+    code_secret = models.CharField(max_length=64, blank=True, default="")
+    decisions_enc = models.BinaryField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by_system = models.BooleanField(default=False)
+    # Frozen at close: who was expected and missing (no content — user ids).
+    absent_ids = models.JSONField(default=list, blank=True)
+    excused_ids = models.JSONField(default=list, blank=True)
+    proofs = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meetings"
+        constraints = [models.UniqueConstraint(fields=["branch", "date"], name="uq_branch_meeting_day")]
+        indexes = [models.Index(fields=["date", "status"], name="idx_branch_meeting_day")]
+
+
+class MeetingMember(models.Model):
+    """Read access to one meeting — participation, never a role-wide view."""
+
+    ROLES = [
+        ("manager", "مدير الفرع"),
+        ("head", "رئيس قسم"),
+        ("witness", "شاهد"),
+        ("executive", "المدير التنفيذي"),
+        ("regional", "المدير الإقليمي"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    meeting = models.ForeignKey(BranchMeeting, on_delete=models.CASCADE, related_name="members")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    role = models.CharField(max_length=10, choices=ROLES)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_members"
+        constraints = [models.UniqueConstraint(fields=["meeting", "user"], name="uq_branch_meeting_member")]
+
+
+class MeetingAttendance(models.Model):
+    ROLES = [("head", "رئيس قسم"), ("witness", "شاهد")]
+    KINDS = [("in_branch", "داخل الفرع"), ("remote", "عن بُعد")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    meeting = models.ForeignKey(BranchMeeting, on_delete=models.CASCADE, related_name="attendance")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    role = models.CharField(max_length=8, choices=ROLES)
+    kind = models.CharField(max_length=10, choices=KINDS)
+    remote_reason = models.CharField(max_length=16, choices=REMOTE_REASONS, blank=True, default="")
+    over_remote_limit = models.BooleanField(default=False)
+    distance_m = models.PositiveIntegerField(null=True, blank=True)
+    checked_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    objection_enc = models.BinaryField(null=True, blank=True)
+
+    class Meta:
+        db_table = "branch_meeting_attendance"
+        constraints = [models.UniqueConstraint(fields=["meeting", "user"], name="uq_branch_meeting_attendee")]
+
+
+class MeetingItem(models.Model):
+    """One department's item: done yesterday, today's work, blockers (sealed)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    meeting = models.ForeignKey(BranchMeeting, on_delete=models.CASCADE, related_name="items")
+    department = models.CharField(max_length=12, choices=DEPARTMENTS)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    body_enc = models.BinaryField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_meeting_items"
+        constraints = [models.UniqueConstraint(fields=["meeting", "department"], name="uq_branch_meeting_item")]
+
+
+class MeetingNotice(models.Model):
+    """A per-branch, per-day notice already sent (09:00 / 09:45 / 10:00), so the
+    every-minute sweep sends each once."""
+
+    branch = models.ForeignKey("org.Branch", on_delete=models.CASCADE, related_name="+")
+    date = models.DateField()
+    kind = models.CharField(max_length=8)
+
+    class Meta:
+        db_table = "branch_meeting_notices"
+        constraints = [models.UniqueConstraint(fields=["branch", "date", "kind"], name="uq_branch_meeting_notice")]
+
+
+class MeetingWarning(models.Model):
+    """A «إنذار»: the `level`-th time this month the person reached the limit."""
+
+    KINDS = [("manager", "عدم عقد الاجتماع"), ("head", "غياب رئيس قسم")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=8, choices=KINDS)
+    month = models.DateField()  # the first of the month
+    level = models.PositiveSmallIntegerField()
+    count = models.PositiveSmallIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_warnings"
+        constraints = [
+            models.UniqueConstraint(fields=["branch", "user", "kind", "month", "level"], name="uq_branch_meeting_warning"),
+        ]

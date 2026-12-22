@@ -1,0 +1,326 @@
+/** محضر الاجتماع اليومي: الكود (للمدير)، الحضور، بند كل قسم، القرارات، التأكيد، والقفل. */
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+
+import { CheckInPanel, MeetingStatusChip } from '@/components/branchMeetings';
+import { Text, TextInput } from '@/components/Text';
+import { Button, ErrorBox, Header, Loading, T, success } from '@/components/ui';
+import { errorText } from '@/lib/api';
+import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
+import { colors, font, radius, row, textRight } from '@/lib/theme';
+
+function time(iso: string | null): string {
+  if (!iso) return '—';
+  return new Intl.DateTimeFormat('ar', { timeStyle: 'short' }).format(new Date(iso));
+}
+
+const STATE: Record<string, [string, string]> = {
+  in_branch: ['من داخل الفرع', colors.successText],
+  remote: ['عن بُعد', colors.info],
+  pending: ['لم يسجّل بعد', colors.textMuted],
+  absent: ['غائب', colors.danger],
+  leave: ['في إجازة', colors.textMuted],
+};
+
+function CodeBox({ id }: { id: string }) {
+  const [code, setCode] = useState<{ code: string; seconds: number } | null>(null);
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      branchMeetingsApi
+        .code(id)
+        .then((c) => {
+          if (!alive) return;
+          setCode(c);
+          setLeft(c.seconds);
+        })
+        .catch(() => undefined);
+    void load();
+    const poll = setInterval(load, 5_000);
+    const tick = setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, [id]);
+  return (
+    <View style={[styles.card, { alignItems: 'center' }]}>
+      <Text style={styles.meta}>كود الحضور — يكتبه كل رئيس قسم من موبايله</Text>
+      <Text style={styles.code}>{code?.code ?? '······'}</Text>
+      <Text style={styles.meta}>يتغير بعد {left} ثانية</Text>
+    </View>
+  );
+}
+
+function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingItem; onSaved: (m: Meeting) => void }) {
+  const [draft, setDraft] = useState({ done: item.done, today: item.today, blockers: item.blockers });
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (k: keyof typeof draft, v: string) => {
+    setDraft((d) => ({ ...d, [k]: v }));
+    setDirty(true);
+  };
+  const save = async () => {
+    setBusy(true);
+    try {
+      onSaved(await branchMeetingsApi.item(meeting.id, { department: item.department, ...draft }));
+      setDirty(false);
+      setError(null);
+      success();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fields: Array<[keyof typeof draft, string]> = [
+    ['done', 'اللي اتعمل امبارح'],
+    ['today', 'اللي هيتعمل النهارده'],
+    ['blockers', 'المعوقات'],
+  ];
+  const empty = !item.done && !item.today && !item.blockers;
+  return (
+    <View style={styles.card}>
+      <T style={{ fontWeight: '800' }}>{item.label}</T>
+      <T style={styles.meta}>
+        {item.head ? `رئيس القسم: ${item.head.full_name}` : 'لا رئيس قسم محدد'}
+        {item.author && ` · كتبه ${item.author.full_name}`}
+      </T>
+      {item.can_edit ? (
+        <>
+          {fields.map(([k, label]) => (
+            <View key={k} style={{ gap: 4 }}>
+              <T style={styles.meta}>{label}</T>
+              <TextInput value={draft[k]} onChangeText={(v) => set(k, v)} multiline maxLength={2000} style={styles.input} />
+            </View>
+          ))}
+          <ErrorBox message={error} />
+          <Button title="حفظ البند" disabled={!dirty} loading={busy} onPress={() => void save()} />
+        </>
+      ) : empty ? (
+        <T style={styles.meta}>لم يُكتب بند.</T>
+      ) : (
+        fields
+          .filter(([k]) => item[k])
+          .map(([k, label]) => (
+            <View key={k}>
+              <T style={styles.meta}>{label}</T>
+              <T>{item[k]}</T>
+            </View>
+          ))
+      )}
+    </View>
+  );
+}
+
+export default function MeetingScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [m, setM] = useState<Meeting | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [decisions, setDecisions] = useState<string | null>(null);
+  const [objection, setObjection] = useState('');
+  const [objecting, setObjecting] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setM(await branchMeetingsApi.get(String(id)));
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      const t = setInterval(() => void load(), 15_000);
+      return () => clearInterval(t);
+    }, [load]),
+  );
+
+  const act = async (key: string, fn: () => Promise<Meeting>) => {
+    setBusy(key);
+    setActionError(null);
+    try {
+      setM(await fn());
+      success();
+      return true;
+    } catch (err) {
+      setActionError(errorText(err));
+      return false;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!m) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Header title="المحضر" back />
+        {error ? <ErrorBox message={error} /> : <Loading />}
+      </View>
+    );
+  }
+  const unconfirmed = m.attendance.filter((a) => !a.confirmed_at).length;
+  const held = m.status !== 'missed' && m.status !== 'exempt';
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Header title={`اجتماع ${m.branch.name}`} back large={false} />
+      <ScrollView
+        contentContainerStyle={{ padding: 16, gap: 12 }}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await load();
+              setRefreshing(false);
+            }}
+          />
+        }
+      >
+        <View style={styles.card}>
+          <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+            <T style={{ flex: 1, fontWeight: '700' }}>المدير: {m.manager?.full_name ?? '—'}</T>
+            <MeetingStatusChip status={m.status} />
+          </View>
+          {m.started_at && (
+            <T style={styles.meta}>
+              بدأ {time(m.started_at)} ·{' '}
+              {m.mode === 'in_branch'
+                ? `من داخل الفرع${m.start_distance_m !== null ? ` (${m.start_distance_m} متر)` : ''}`
+                : `عن بُعد${m.remote_reason ? ` — ${REASON_LABEL[m.remote_reason]}` : ''}`}
+            </T>
+          )}
+          {m.over_remote_limit && <T style={{ color: colors.goldText, fontSize: font.tiny }}>بعد حد أيام «عن بُعد» — يُحسب ناقص.</T>}
+          {m.open && <T style={styles.meta}>المحضر يُقفل {time(m.close_by)}</T>}
+          {held && <T style={styles.meta}>إثبات من داخل الفرع: {m.proofs} (المطلوب {m.min_proofs} على الأقل غير المدير)</T>}
+          {m.status === 'missed' && <T style={{ color: colors.danger }}>لم يبدأ الاجتماع قبل آخر موعد — اليوم «لم يُعقد».</T>}
+          {m.status === 'exempt' && <T style={styles.meta}>المدير كان في إجازة — اليوم معفى.</T>}
+        </View>
+
+        {m.is_manager && m.open && <CodeBox id={m.id} />}
+        {m.can_check_in && (
+          <View style={styles.card}>
+            <CheckInPanel meetingId={m.id} canRemote={m.my_departments.length > 0} onDone={() => void load()} />
+          </View>
+        )}
+
+        {held && (
+          <>
+            <View style={styles.card}>
+              <T style={{ fontWeight: '800' }}>الحضور</T>
+              {m.expected.map((e) => (
+                <View key={e.user_id} style={{ flexDirection: row, gap: 8 }}>
+                  <T style={{ flex: 1 }}>
+                    {e.user?.full_name} <Text style={styles.meta}>({e.departments.map((d) => DEPT_LABEL[d]).join('، ')})</Text>
+                  </T>
+                  <Text style={{ color: STATE[e.state][1], fontSize: font.tiny, fontWeight: '700' }}>{STATE[e.state][0]}</Text>
+                </View>
+              ))}
+              {m.attendance.map((a) => (
+                <View key={a.user.id} style={{ gap: 2 }}>
+                  <T>
+                    {a.user.full_name}
+                    {a.role === 'witness' ? ' (شاهد)' : ''}
+                  </T>
+                  <T style={styles.meta}>
+                    {a.kind === 'in_branch' ? `داخل الفرع${a.distance_m !== null ? ` · ${a.distance_m} متر` : ''}` : `عن بُعد${a.remote_reason ? ` · ${REASON_LABEL[a.remote_reason]}` : ''}`}
+                    {' · '}
+                    {time(a.checked_at)} · {a.confirmed_at ? 'أكد المحضر' : 'لم يؤكد'}
+                  </T>
+                  {!!a.objection && <T style={{ color: colors.danger, fontSize: font.tiny }}>ملاحظة: {a.objection}</T>}
+                </View>
+              ))}
+            </View>
+
+            {m.items.map((item) => (
+              <ItemCard key={`${item.department}-${item.updated_at ?? ''}`} meeting={m} item={item} onSaved={setM} />
+            ))}
+
+            <View style={styles.card}>
+              <T style={{ fontWeight: '800' }}>القرارات</T>
+              {m.open && m.is_manager ? (
+                <>
+                  <TextInput value={decisions ?? m.decisions} onChangeText={setDecisions} multiline maxLength={6000} style={[styles.input, { minHeight: 90 }]} />
+                  <Button
+                    title="حفظ القرارات"
+                    disabled={decisions === null}
+                    loading={busy === 'decisions'}
+                    onPress={async () => {
+                      if (await act('decisions', () => branchMeetingsApi.decisions(m.id, decisions ?? ''))) setDecisions(null);
+                    }}
+                  />
+                </>
+              ) : (
+                <T style={m.decisions ? undefined : styles.meta}>{m.decisions || 'لا قرارات.'}</T>
+              )}
+            </View>
+
+            {m.can_confirm &&
+              (m.my_attendance?.confirmed_at ? (
+                <Text style={{ color: colors.successText }}>أكدت حضورك والمحضر.</Text>
+              ) : (
+                <View style={styles.card}>
+                  <Button title="حضرت والمحضر صحيح" icon="checkmark-done-outline" loading={busy === 'confirm'} onPress={() => void act('confirm', () => branchMeetingsApi.confirm(m.id, ''))} />
+                  {!objecting ? (
+                    <Button title="عندي ملاحظة" variant="secondary" onPress={() => setObjecting(true)} />
+                  ) : (
+                    <>
+                      <TextInput value={objection} onChangeText={setObjection} multiline maxLength={2000} style={styles.input} placeholder="الملاحظة" placeholderTextColor={colors.textMuted} />
+                      <Button
+                        title="تأكيد مع الملاحظة"
+                        variant="secondary"
+                        disabled={!objection.trim()}
+                        loading={busy === 'object'}
+                        onPress={() => void act('object', () => branchMeetingsApi.confirm(m.id, objection))}
+                      />
+                    </>
+                  )}
+                </View>
+              ))}
+
+            {m.can_close && (
+              <View style={styles.card}>
+                {unconfirmed > 0 && <T style={{ color: colors.goldText, fontSize: font.tiny }}>{unconfirmed} لم يؤكد المحضر بعد — القفل الآن يجعله «ناقص».</T>}
+                {m.proofs < m.min_proofs && (
+                  <T style={{ color: colors.goldText, fontSize: font.tiny }}>أقل من {m.min_proofs} إثبات من داخل الفرع — القفل الآن يجعله «إثبات ضعيف».</T>
+                )}
+                <Button title="قفل المحضر" loading={busy === 'close'} onPress={() => void act('close', () => branchMeetingsApi.close(m.id))} />
+              </View>
+            )}
+            {!m.open && m.absent.length > 0 && <T style={{ color: colors.danger }}>غاب بدون إجازة: {m.absent.map((u) => u.full_name).join('، ')}</T>}
+            {!m.open && m.excused.length > 0 && <T style={styles.meta}>في إجازة: {m.excused.map((u) => u.full_name).join('، ')}</T>}
+          </>
+        )}
+        <ErrorBox message={actionError} />
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 14, gap: 8 },
+  meta: { fontSize: font.tiny, color: colors.textMuted },
+  code: { fontSize: 40, fontWeight: '700', letterSpacing: 8, color: colors.navy },
+  input: {
+    ...textRight,
+    minHeight: 60,
+    textAlignVertical: 'top',
+    color: colors.text,
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 10,
+    fontSize: font.small,
+  },
+});

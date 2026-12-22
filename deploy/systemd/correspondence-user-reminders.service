@@ -1,5 +1,5 @@
 [Unit]
-Description=Correspondence System — meeting / task / plain reminders (every minute)
+Description=Correspondence System — meeting / task / plain reminders + daily branch meetings (every minute)
 After=postgresql.service redis-server.service
 
 [Service]
@@ -9,6 +9,7 @@ Group=correspondence
 EnvironmentFile=/etc/correspondence/correspondence.env
 WorkingDirectory=/opt/correspondence/backend
 ExecStart=/opt/correspondence/.venv/bin/python manage.py send_user_reminders
+ExecStart=/opt/correspondence/.venv/bin/python manage.py branch_meeting_sweep
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

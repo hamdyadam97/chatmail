@@ -1,0 +1,20 @@
+"""URL routes for /api/v1/branch-meetings/."""
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path("meta/", views.MetaView.as_view(), name="branch-meeting-meta"),
+    path("today/", views.TodayView.as_view(), name="branch-meeting-today"),
+    path("start/", views.StartView.as_view(), name="branch-meeting-start"),
+    path("report/", views.ReportView.as_view(), name="branch-meeting-report"),
+    path("history/", views.HistoryView.as_view(), name="branch-meeting-history"),
+    path("settings/", views.SettingsView.as_view(), name="branch-meeting-settings"),
+    path("settings/leaves/", views.LeavesView.as_view(), name="branch-meeting-leaves"),
+    path("settings/leaves/<uuid:leave_id>/", views.LeaveDetailView.as_view(), name="branch-meeting-leave"),
+    path("settings/holidays/", views.HolidaysView.as_view(), name="branch-meeting-holidays"),
+    path("settings/holidays/<uuid:holiday_id>/", views.HolidayDetailView.as_view(), name="branch-meeting-holiday"),
+    path("<uuid:meeting_id>/", views.DetailView.as_view(), name="branch-meeting-detail"),
+    path("<uuid:meeting_id>/code/", views.CodeView.as_view(), name="branch-meeting-code"),
+    path("<uuid:meeting_id>/<str:action>/", views.ActionView.as_view(), name="branch-meeting-action"),
+]

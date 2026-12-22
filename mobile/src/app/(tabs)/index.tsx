@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/Text';
 import { IconName, T, success, tap } from '@/components/ui';
 import { api } from '@/lib/api';
+import { MeetingHomeCard } from '@/components/branchMeetings';
 import { approvalsApi, requestTitle, type ApprovalRequest } from '@/lib/approvals';
 import { useAuth } from '@/lib/auth';
 import { announcementsApi, type Announcement } from '@/lib/chat';
@@ -277,6 +278,9 @@ export default function HomeScreen() {
           <Text style={{ color: '#fff', fontWeight: '700' }}>{initialsOf(name || user?.username || '؟')}</Text>
         </Pressable>
       </View>
+
+      {/* الاجتماع اليومي للفرع (لمن له فرع مفعّل) */}
+      <MeetingHomeCard />
 
       {/* البطاقات الأربع */}
       <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 12 }}>

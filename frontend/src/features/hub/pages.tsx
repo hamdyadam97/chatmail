@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ADMIN_ITEMS, MORE_ITEMS, SETTINGS_ITEMS, type HubItem } from '../../app/nav-items';
 import { useAuth } from '../auth/AuthContext';
+import { useBranchMeetingsMeta } from '../branch-meetings/pages';
 
 function Hub({ title, note, items }: { title: string; note: string; items: HubItem[] }) {
   return (
@@ -42,5 +43,12 @@ export const SettingsHub = () => <Hub title="الإعدادات" note="أمان 
 
 export function MoreHub() {
   const { user } = useAuth();
-  return <Hub title="المزيد" note="بقية الأقسام." items={MORE_ITEMS.filter((i) => !i.adminOnly || user?.show_admin)} />;
+  const { data: meetings } = useBranchMeetingsMeta();
+  return (
+    <Hub
+      title="المزيد"
+      note="بقية الأقسام."
+      items={MORE_ITEMS.filter((i) => (!i.adminOnly || user?.show_admin) && (!i.branchMeetings || meetings?.has_any))}
+    />
+  );
 }

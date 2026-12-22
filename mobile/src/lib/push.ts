@@ -74,6 +74,9 @@ export function routeForUrl(url: string | undefined): string | null {
   if (approval) return `/approvals/${approval[1]}`;
   const audit = url.match(/^\/branch-audits\/([0-9a-f-]{36})/);
   if (audit) return `/branch-audits/${audit[1]}`;
+  const meeting = url.match(/^\/branch-meetings\/([0-9a-f-]{36})/);
+  if (meeting) return `/branch-meetings/${meeting[1]}`;
+  if (url.startsWith('/branch-meetings')) return '/branch-meetings';
   const taskOrder = url.match(/^\/task-orders\/([0-9a-f-]{36})/);
   if (taskOrder) return `/task-orders/${taskOrder[1]}`;
   const announcement = url.match(/^\/announcements\/([0-9a-f-]{36})/);

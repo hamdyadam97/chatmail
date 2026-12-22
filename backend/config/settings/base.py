@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     "apps.approvals",
     "apps.branch_audits",
     "apps.task_orders",
+    "apps.branch_meetings",
     "apps.announcements",
     "apps.reports",
     "apps.archive",

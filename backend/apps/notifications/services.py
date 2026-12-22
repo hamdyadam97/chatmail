@@ -82,6 +82,12 @@ TITLES = {
     "task_order_late": "من كلّفته بإنشاء مهمة لم يتفاعل — برجاء اتخاذ قرار",
     "task_order_created": "تم إنشاء المهمة التي كلّفت بها",
     "task_order_decision": "قرار من صاحب التكليف بخصوص مهمة مطلوبة منك",
+    "branch_meeting_due": "حان موعد الاجتماع اليومي للفرع",
+    "branch_meeting_started": "بدأ الاجتماع اليومي للفرع — سجّل حضورك بالكود من التطبيق",
+    "branch_meeting_remind": "لم يبدأ الاجتماع اليومي للفرع بعد — اقترب آخر موعد للبدء",
+    "branch_meeting_missed": "لم يُعقد الاجتماع اليومي لفرع اليوم",
+    "branch_meeting_warning": "إنذار — تكرر عدم عقد الاجتماع اليومي لفرع هذا الشهر",
+    "branch_meeting_head_warning": "إنذار — تكرر غياب رئيس قسم عن الاجتماع اليومي هذا الشهر",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -111,6 +117,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/approvals/{ref_id}"
     if ref_type == "branch_audit" and ref_id:
         return f"/branch-audits/{ref_id}"
+    if ref_type == "branch_meeting":
+        return f"/branch-meetings/{ref_id}" if ref_id else "/branch-meetings"
     if ref_type == "task_order" and ref_id:
         return f"/task-orders/{ref_id}"
     if ref_type == "announcement" and ref_id:

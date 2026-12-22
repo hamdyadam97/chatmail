@@ -2754,6 +2754,119 @@ async function main() {
         timelineShown && cycleXlsx && cyclePdf && cycleAuditDb, `timeline=${timelineShown} xlsx=${cycleXlsx} pdf=${cyclePdf} audit=${cycleAuditDb}`);
     }
 
+    section('8ك) متابعة الفروع — الاجتماع اليومي');
+    {
+      // المسؤول يفعّل الاجتماع لفرع الرياض بموقعه ويحدد رئيس القسم المالي (أحمد) من الواجهة.
+      const ap = admin.page;
+      await ap.goto(`${UI}/branch-meetings`);
+      await ap.getByTestId('bm-tabs').getByRole('button', { name: 'الإعدادات' }).click({ timeout: 15000 }).catch(() => undefined);
+      const bmRow = ap.locator('[data-testid="bm-branch-row"][data-branch*="الرياض"]').first();
+      await bmRow.waitFor({ timeout: 15000 }).catch(() => undefined);
+      await bmRow.locator('input[id^="bm-coords-"]').fill('24.7136, 46.6753').catch(() => undefined);
+      await bmRow.getByTestId('bm-enabled').check().catch(() => undefined);
+      await bmRow.locator('input[id$="-finance"]').fill('أحمد').catch(() => undefined);
+      await bmRow.locator('[role="option"]:has-text("أحمد العتيبي")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await ap.locator('h2:has-text("متابعة الفروع")').click().catch(() => undefined);
+      await ap.getByTestId('bm-settings-save').click({ timeout: 10000 }).catch(() => undefined);
+      const bmSaved = await ap.locator('[data-testid="bm-settings-msg"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!bmSaved) console.log(`    لقطة: ${await shot(admin, 'bm-settings')}`);
+      // باقي الرؤساء، ونافذة تغطي وقت التشغيل أيًا كان (الإعداد نفسه يعدله المسؤول).
+      await runPython(
+        'from apps.accounts.models import User; from apps.org.models import Branch; ' +
+          'from apps.branch_meetings.models import MeetingConfig, DepartmentHead; ' +
+          'b = Branch.objects.get(code="RYD"); ' +
+          'MeetingConfig.objects.update_or_create(pk=1, defaults={"window_start": 0, "window_end": 1438, "remind_before": 0, "close_grace": 1, "off_days": []}); ' +
+          'DepartmentHead.objects.update_or_create(branch=b, department="marketing", defaults={"user": User.objects.get(username="sara")}); ' +
+          'DepartmentHead.objects.update_or_create(branch=b, department="training", defaults={"user": User.objects.get(username="mohamed")})',
+      ).catch(() => undefined);
+      const settingsDb = await runPython(
+        'from apps.branch_meetings.models import BranchSite, DepartmentHead; ' +
+          's = BranchSite.objects.get(branch__code="RYD"); assert s.enabled and abs(s.latitude - 24.7136) < 1e-6; ' +
+          'assert DepartmentHead.objects.get(branch__code="RYD", department="finance").user.username == "ahmed"',
+      ).then(() => true).catch(() => false);
+      check('متابعة الفروع: المسؤول يفعّل الاجتماع اليومي لفرع الرياض بموقعه ويحدد رئيس القسم المالي',
+        bmSaved && settingsDb, `saved=${bmSaved} db=${settingsDb}`);
+
+      // مدير الفرع بره الفرع: يبدأ الاجتماع «عن بُعد» بسبب من الويب، والكود يظهر على شاشته.
+      const mp = manager.page;
+      await mp.goto(`${UI}/home`);
+      const railShown = await mp.locator('nav a[href="/branch-meetings"]').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mp.goto(`${UI}/branch-meetings`);
+      const card = mp.locator('[data-testid="bm-card"][data-branch*="الرياض"]').first();
+      await card.locator('select').selectOption('visit', { timeout: 15000 }).catch(() => undefined);
+      await card.getByTestId('bm-start-remote').click({ timeout: 10000 }).catch(() => undefined);
+      await card.locator('[data-testid="bm-status"][data-status="open"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await card.getByTestId('bm-open').click({ timeout: 15000 }).catch(() => undefined);
+      await mp.waitForURL(/\/branch-meetings\/[0-9a-f-]{36}$/, { timeout: 15000 }).catch(() => undefined);
+      const bmId = mp.url().split('/').pop() ?? '';
+      await mp.waitForFunction(() => /^\d{6}$/.test(document.querySelector('[data-testid="bm-code"]')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => undefined);
+      const codeShown = /^\d{6}$/.test(await mp.getByTestId('bm-code').innerText({ timeout: 5000 }).catch(() => ''));
+      if (!codeShown) console.log(`    لقطة: ${await shot(manager, 'bm-start')}`);
+      check('متابعة الفروع: المدير يبدأ الاجتماع عن بُعد (زيارة) ويظهر له كود الحضور المتغير',
+        railShown && /^[0-9a-f-]{36}$/.test(bmId) && codeShown, `rail=${railShown} id=${bmId.slice(0, 8)} code=${codeShown}`);
+
+      // أحمد ومحمد يسجّلان من موبايلاتهما داخل الفرع (كأنه التطبيق: الكود + الموقع)، وسارة غائبة.
+      const checkedIn = await runPython(
+        'from apps.accounts.models import User; from apps.branch_meetings import services; ' +
+          'from apps.branch_meetings.models import BranchMeeting; ' +
+          `m = BranchMeeting.objects.get(id=${JSON.stringify(bmId)}); ` +
+          'loc = {"latitude": 24.7139, "longitude": 46.6753, "accuracy": 10, "mocked": False}; ' +
+          '[services.check_in(User.objects.get(username=u), m, code=services.current_code(m)[0], mode="in_branch", location=loc, from_app=True) for u in ("ahmed", "mohamed")]',
+      ).then(() => true).catch(() => false);
+      // محمد يكتب بند التدريب ويؤكد، وأحمد يؤكد من الويب.
+      await mohamed2.page.goto(`${UI}/branch-meetings/${bmId}`);
+      await mohamed2.page.fill('#bm-training-done', 'اختبار الدفعة الثانية').catch(() => undefined);
+      await mohamed2.page.fill('#bm-training-blockers', 'قاعة التدريب تحت الصيانة').catch(() => undefined);
+      await mohamed2.page.getByTestId('bm-item-save-training').click({ timeout: 10000 }).catch(() => undefined);
+      await mohamed2.page.locator('#bm-training-done').waitFor({ timeout: 5000 }).catch(() => undefined);
+      await mohamed2.page.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
+      const mohamedConfirmed = await mohamed2.page.locator('text=أكدت حضورك والمحضر').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await ahmed.page.goto(`${UI}/branch-meetings/${bmId}`);
+      await ahmed.page.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
+      const ahmedConfirmed = await ahmed.page.locator('text=أكدت حضورك والمحضر').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      check('متابعة الفروع: رئيسا القسمين يسجّلان من داخل الفرع، ومحمد يكتب بند التدريب، والاثنان يؤكدان المحضر',
+        checkedIn && mohamedConfirmed && ahmedConfirmed, `checkIn=${checkedIn} mohamed=${mohamedConfirmed} ahmed=${ahmedConfirmed}`);
+
+      // المدير يكتب القرارات ويقفل ← «ناقص» (سارة غائبة بلا إجازة)، والإثبات اثنان.
+      await mp.goto(`${UI}/branch-meetings/${bmId}`);
+      await mp.fill('#bm-decisions', 'نقل التدريب للقاعة الثانية لحين الصيانة').catch(() => undefined);
+      await mp.getByTestId('bm-decisions-save').click({ timeout: 10000 }).catch(() => undefined);
+      await mp.getByTestId('bm-decisions-save').waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);
+      await mp.waitForFunction(() => document.querySelector('[data-testid="bm-decisions-save"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
+      await mp.getByTestId('bm-close').click({ timeout: 10000 }).catch(() => undefined);
+      const partial = await mp.locator('h2 + [data-testid="bm-status"][data-status="partial"], [data-testid="bm-meeting"] [data-testid="bm-status"][data-status="partial"]')
+        .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const absentText = await mp.locator('text=غاب بدون إجازة').first().innerText({ timeout: 10000 }).catch(() => '');
+      const proofsText = await mp.getByTestId('bm-proofs').innerText({ timeout: 5000 }).catch(() => '');
+      if (!partial) console.log(`    لقطة: ${await shot(manager, 'bm-close')}`);
+      check('متابعة الفروع: المدير يكتب القرارات ويقفل المحضر، فيحدد النظام «ناقص» لغياب سارة بلا إجازة',
+        partial && absentText.includes('سارة') && proofsText.includes('2'), `partial=${partial} absent=${absentText.slice(0, 40)} proofs=${proofsText.slice(0, 30)}`);
+
+      // المدير التنفيذي: مشارك من البداية — يقرأ المحضر، والتقرير الشهري يعدّه.
+      const xp = archivist.page;
+      await xp.goto(`${UI}/branch-meetings/${bmId}`);
+      const execReads = await xp.locator('[data-testid="bm-item"][data-dept="training"]:has-text("اختبار الدفعة الثانية")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const execDecisions = await xp.getByTestId('bm-decisions-text').innerText({ timeout: 10000 }).catch(() => '');
+      await xp.goto(`${UI}/branch-meetings`);
+      await xp.getByTestId('bm-tabs').getByRole('button', { name: 'تقرير الشهر' }).click({ timeout: 15000 }).catch(() => undefined);
+      const reportRow = await xp.locator('[data-testid="bm-report-row"]:has-text("الرياض")').first().innerText({ timeout: 15000 }).catch(() => '');
+      const bmDb = await runPython(
+        'from apps.branch_meetings.models import BranchMeeting, MeetingItem; from apps.notifications.models import Notification as N; ' +
+          'from apps.audit.models import AuditLog; ' +
+          `m = BranchMeeting.objects.get(id=${JSON.stringify(bmId)}); ` +
+          'assert m.status == "partial" and m.proofs == 2 and m.mode == "remote" and m.remote_reason == "visit"; ' +
+          'from apps.accounts.models import User; assert m.absent_ids == [str(User.objects.get(username="sara").id)]; ' +
+          'i = MeetingItem.objects.get(meeting=m, department="training"); assert "اختبار".encode() not in bytes(i.body_enc); ' +
+          'assert set(N.objects.filter(ref_id=m.id, kind="branch_meeting_started").values_list("user__username", flat=True)) == {"ahmed", "sara", "mohamed"}; ' +
+          'assert all("اختبار" not in n.title_generic and "القاعة" not in n.title_generic for n in N.objects.filter(ref_id=m.id)); ' +
+          'assert not any("24.71" in str(x) for x in AuditLog.objects.filter(target_id=m.id).values_list("metadata", flat=True))',
+      ).then(() => true).catch(() => false);
+      if (!execReads) console.log(`    لقطة: ${await shot(archivist, 'bm-exec')}`);
+      check('متابعة الفروع: المدير التنفيذي يقرأ المحضر والقرارات، والتقرير الشهري يعدّ «ناقص»، والمحتوى مختوم والإشعارات بلا محتوى ولا موقع في السجل',
+        execReads && execDecisions.includes('الثانية لحين الصيانة') && /الرياض/.test(reportRow) && reportRow.includes('100%') && bmDb,
+        `reads=${execReads} decisions=${execDecisions.slice(0, 20)} report=${reportRow.replace(/\s+/g, ' ').slice(0, 60)} db=${bmDb}`);
+    }
+
     section('9) أخطاء الـConsole');
     for (const dev of [ahmed, mohamed2, manager, archivist, sara]) {
       check(`${dev.username}: لا أخطاء JavaScript`, dev.page.errors.length === 0, dev.page.errors.slice(0, 3).join(' | '));

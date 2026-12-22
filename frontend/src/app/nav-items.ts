@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature, AlarmClock, CalendarDays, Award } from 'lucide-react';
+import { Home, BarChart3, Building2, CheckCheck, Contact, FolderTree, KeyRound, Lock, Mail, Megaphone, MessagesSquare, Network, ScrollText, Search, Settings, ShieldCheck, Bell, Archive, Menu, UserRound, FileSignature, AlarmClock, CalendarDays, Award, CalendarCheck2 } from 'lucide-react';
 
 export interface RailItem {
   to: string;
@@ -9,6 +9,8 @@ export interface RailItem {
   match: string[];
   /** يظهر فقط لمن يُعرض له قسم الإدارة (`show_admin`). */
   adminOnly?: boolean;
+  /** يظهر فقط لمن له شيء في «متابعة الفروع» (`/branch-meetings/meta/`). */
+  branchMeetings?: boolean;
 }
 
 /** مسارات قسم الإدارة — لا تُفتح لغير مدير النظام والمدير التنفيذي. */
@@ -26,6 +28,7 @@ export const RAIL_ITEMS: RailItem[] = [
   { to: '/approvals', label: 'الموافقات', icon: CheckCheck, match: ['/approvals', '/branch-audits', '/task-orders'] },
   { to: '/reminders', label: 'التذكيرات', icon: AlarmClock, match: ['/reminders'] },
   { to: '/appointments', label: 'المواعيد', icon: CalendarDays, match: ['/appointments'] },
+  { to: '/branch-meetings', label: 'متابعة الفروع', icon: CalendarCheck2, match: ['/branch-meetings'], branchMeetings: true },
   { to: '/search', label: 'البحث', icon: Search, match: ['/search'] },
   {
     to: '/admin',
@@ -60,6 +63,7 @@ export const MORE_ITEMS: HubItem[] = [
   { to: '/announcements', label: 'التعاميم', description: 'الواردة وما ينتظر إقرارك', icon: Megaphone },
   { to: '/reminders', label: 'التذكيرات', description: 'اجتماعات ومهام وتذكيرات لك ولغيرك', icon: AlarmClock },
   { to: '/appointments', label: 'المواعيد', description: 'اطلب موعدًا مع مدير، أو حدد أوقات استقبالك', icon: CalendarDays },
+  { to: '/branch-meetings', label: 'متابعة الفروع', description: 'الاجتماع اليومي للفرع وتقريره', icon: CalendarCheck2, branchMeetings: true },
   { to: '/search', label: 'البحث', description: 'في بريدك ومحادثاتك وتعاميمك', icon: Search },
   { to: '/admin', label: 'الإدارة', description: 'الموظفون والهيكل والتقارير والأرشيف', icon: Building2, adminOnly: true },
   { to: '/settings', label: 'الإعدادات', description: 'الأمان والإشعارات', icon: Settings },
@@ -71,6 +75,7 @@ export interface HubItem {
   description: string;
   icon: LucideIcon;
   adminOnly?: boolean;
+  branchMeetings?: boolean;
 }
 
 export const ADMIN_ITEMS: HubItem[] = [

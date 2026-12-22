@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/v1/approvals/", include("apps.approvals.api.urls")),
     path("api/v1/branch-audits/", include("apps.branch_audits.api.urls")),
     path("api/v1/task-orders/", include("apps.task_orders.api.urls")),
+    path("api/v1/branch-meetings/", include("apps.branch_meetings.api.urls")),
     path("api/v1/announcements/", include("apps.announcements.api.urls")),
     path("api/v1/reminders/", include("apps.reminders.api.urls")),
     path("api/v1/appointments/", include("apps.appointments.api.urls")),

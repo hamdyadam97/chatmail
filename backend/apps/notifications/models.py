@@ -81,6 +81,12 @@ class Notification(models.Model):
         ("approval_receipt_correction_requested", "طلب تصحيح إيصال تنفيذ"),
         ("approval_receipt_correction_approved", "اعتماد تصحيح إيصال تنفيذ"),
         ("approval_receipt_correction_rejected", "رفض تصحيح إيصال تنفيذ"),
+        ("branch_meeting_due", "موعد الاجتماع اليومي للفرع"),
+        ("branch_meeting_started", "بدأ الاجتماع اليومي للفرع"),
+        ("branch_meeting_remind", "الاجتماع اليومي لم يبدأ بعد"),
+        ("branch_meeting_missed", "لم يُعقد الاجتماع اليومي"),
+        ("branch_meeting_warning", "إنذار — عدم عقد الاجتماع اليومي"),
+        ("branch_meeting_head_warning", "إنذار — غياب رئيس قسم"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

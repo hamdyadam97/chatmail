@@ -1,0 +1,889 @@
+"""«اجتماعات الفروع» — business rules (see models.py for the flow).
+
+Read access is `MeetingMember` only. Content (items, decisions, objections) is
+sealed per row; notifications carry fixed titles; audit metadata holds counts
+and flags. A location is used once to compute the distance to the branch and is
+never stored or logged.
+"""
+import hashlib
+import hmac
+import math
+import secrets
+from datetime import date, datetime, time, timedelta
+
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.status import HTTP_409_CONFLICT
+
+from apps import vault
+from apps.accounts.models import User
+from apps.audit.services import log
+from apps.authorization.services import has_permission
+from apps.branch_audits.services import _active_roles, branch_manager_ids, executive_ids
+from apps.notifications.services import notify
+from apps.org.models import Branch, EmployeeMembership
+
+from .models import (
+    DEPARTMENTS,
+    REMOTE_REASONS,
+    BranchMeeting,
+    BranchSite,
+    DepartmentHead,
+    MeetingAttendance,
+    MeetingConfig,
+    MeetingHoliday,
+    MeetingItem,
+    MeetingLeave,
+    MeetingMember,
+    MeetingNotice,
+    MeetingWarning,
+)
+
+REF = "branch_meeting"
+DEPT_LABEL = dict(DEPARTMENTS)
+REASON_LABEL = dict(REMOTE_REASONS)
+MAX_TEXT = 2000
+MAX_DECISIONS = 6000
+MAX_ACCURACY_M = 100
+MAX_CODE_TRIES = 8
+MAX_LEAVE_DAYS = 366
+CODE_SECONDS = 60
+MIN_PROOFS = 2
+
+
+class Conflict(APIException):
+    status_code = HTTP_409_CONFLICT
+    default_detail = "conflict"
+    default_code = "conflict"
+
+
+def _now():
+    return timezone.now()
+
+
+def config() -> MeetingConfig:
+    cfg, _ = MeetingConfig.objects.get_or_create(pk=1)
+    return cfg
+
+
+# --- who is who ------------------------------------------------------------------
+
+def is_executive(user) -> bool:
+    return str(user.id) in executive_ids()
+
+
+def can_manage(user) -> bool:
+    """The administrators of «أنواع الطلبات» and the executive director."""
+    return has_permission(user, "approvals.define", unit=None) or is_executive(user)
+
+
+def regional_ids(branch) -> list[str]:
+    return sorted({str(u) for u in _active_roles(
+        role__code="regional_manager", branch_id=branch.id, department__isnull=True,
+    ).values_list("user_id", flat=True)})
+
+
+def managed_branch_ids(user) -> set[str]:
+    return {str(b) for b in _active_roles(user=user, role__code="branch_manager", branch__isnull=False)
+            .values_list("branch_id", flat=True)}
+
+
+def regional_branch_ids(user) -> set[str]:
+    return {str(b) for b in _active_roles(user=user, role__code="regional_manager", branch__isnull=False)
+            .values_list("branch_id", flat=True)}
+
+
+def heads_of(branch) -> dict[str, list[str]]:
+    """{user_id: [departments]} of the branch's heads (active accounts)."""
+    out: dict[str, list[str]] = {}
+    for h in DepartmentHead.objects.filter(branch=branch, user__is_active=True).order_by("department"):
+        out.setdefault(str(h.user_id), []).append(h.department)
+    return out
+
+
+def headed_departments(user, branch) -> list[str]:
+    return list(DepartmentHead.objects.filter(branch=branch, user=user).order_by("department")
+                .values_list("department", flat=True))
+
+
+def is_branch_employee(user, branch) -> bool:
+    return EmployeeMembership.objects.filter(user=user, branch=branch, ended_on__isnull=True).exists()
+
+
+def enabled_sites():
+    return BranchSite.objects.filter(enabled=True, branch__is_active=True).select_related("branch", "branch__institute")
+
+
+def site_of(branch) -> BranchSite | None:
+    return BranchSite.objects.filter(branch=branch).first()
+
+
+# --- calendar --------------------------------------------------------------------
+
+def local_today(now=None) -> date:
+    return timezone.localtime(now or _now()).date()
+
+
+def at_minutes(day: date, minutes: int) -> datetime:
+    tz = timezone.get_current_timezone()
+    return timezone.make_aware(datetime.combine(day, time.min), tz) + timedelta(minutes=minutes)
+
+
+def window(day: date, cfg=None) -> dict:
+    cfg = cfg or config()
+    return {
+        "start": at_minutes(day, cfg.window_start),
+        "remind": at_minutes(day, cfg.window_end - cfg.remind_before),
+        "end": at_minutes(day, cfg.window_end),
+        "close": at_minutes(day, cfg.window_end + cfg.close_grace),
+    }
+
+
+def is_working_day(day: date, cfg=None) -> bool:
+    cfg = cfg or config()
+    return day.weekday() not in set(cfg.off_days or []) and not MeetingHoliday.objects.filter(date=day).exists()
+
+
+def on_leave_ids(user_ids, day: date) -> set[str]:
+    return {str(u) for u in MeetingLeave.objects.filter(
+        user_id__in=list(user_ids), start__lte=day, end__gte=day,
+    ).values_list("user_id", flat=True)}
+
+
+def month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def next_month(day: date) -> date:
+    return date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+
+
+# --- the location (never stored) --------------------------------------------------
+
+def _distance_m(lat1, lng1, lat2, lng2) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def locate(branch, location, *, from_app: bool) -> tuple[int, bool]:
+    """(distance in metres, inside the branch) from the phone's location."""
+    if not from_app:
+        raise ValidationError({"location": "سجّل من تطبيق المراسلات على الموبايل — الموقع لا يُقرأ من المتصفح."})
+    site = site_of(branch)
+    if site is None or site.latitude is None or site.longitude is None:
+        raise ValidationError({"location": "لم يُحدَّد موقع الفرع بعد — راجع الإدارة."})
+    loc = location or {}
+    if loc.get("mocked"):
+        raise ValidationError({"location": "الموبايل يستخدم موقعًا مزيفًا — أوقف تطبيق تغيير الموقع."})
+    try:
+        lat, lng = float(loc["latitude"]), float(loc["longitude"])
+        accuracy = float(loc["accuracy"])
+    except (KeyError, TypeError, ValueError):
+        raise ValidationError({"location": "تعذر قراءة موقعك — فعّل الموقع (GPS) وحاول مرة أخرى."})
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180) or accuracy < 0:
+        raise ValidationError({"location": "موقع غير صالح."})
+    if accuracy > MAX_ACCURACY_M:
+        raise ValidationError({"location": f"الموقع غير دقيق ({int(accuracy)} متر) — فعّل GPS وانتظر لحظة ثم حاول."})
+    radius = site.radius_m or config().radius_m
+    distance = _distance_m(lat, lng, site.latitude, site.longitude)
+    return int(round(distance)), distance <= radius
+
+
+# --- the rotating code -----------------------------------------------------------------
+
+def code_at(meeting, at) -> str:
+    slot = int(at.timestamp()) // CODE_SECONDS
+    mac = hmac.new(bytes.fromhex(meeting.code_secret), str(slot).encode(), hashlib.sha256).digest()
+    return f"{int.from_bytes(mac[:4], 'big') % 1_000_000:06d}"
+
+
+def current_code(meeting, now=None) -> tuple[str, int]:
+    now = now or _now()
+    return code_at(meeting, now), CODE_SECONDS - int(now.timestamp()) % CODE_SECONDS
+
+
+def _check_code(meeting, user, code, now) -> None:
+    key = f"branch-meeting-code:{meeting.id}:{user.id}"
+    tries = cache.get(key, 0)
+    if tries >= MAX_CODE_TRIES:
+        raise PermissionDenied("محاولات كثيرة بكود خطأ — اطلب من المدير متابعة حضورك.")
+    code = "".join(ch for ch in str(code or "") if ch.isdigit())
+    valid = {code_at(meeting, now), code_at(meeting, now - timedelta(seconds=CODE_SECONDS))}
+    if code not in valid:
+        cache.set(key, tries + 1, 3 * 3600)
+        raise ValidationError({"code": "الكود غير صحيح أو انتهى — اكتب الكود الظاهر الآن على شاشة المدير."})
+
+
+# --- reading -------------------------------------------------------------------------
+
+def is_member(user, meeting) -> bool:
+    return MeetingMember.objects.filter(meeting=meeting, user=user).exists()
+
+
+def get_viewable(user, meeting_id) -> BranchMeeting:
+    m = (BranchMeeting.objects.select_related("branch", "branch__institute", "manager")
+         .filter(id=meeting_id).first())
+    if m is None or not is_member(user, m):
+        raise PermissionDenied("لست من المشاركين في هذا الاجتماع.")
+    return m
+
+
+def get_for_check_in(user, meeting_id) -> BranchMeeting:
+    """Check-in is how a witness becomes a member: a member, a head of the
+    branch or one of its employees may reach it (nothing of it is shown)."""
+    m = BranchMeeting.objects.select_related("branch", "branch__institute", "manager").filter(id=meeting_id).first()
+    if m is None or not (is_member(user, m) or headed_departments(user, m.branch) or is_branch_employee(user, m.branch)):
+        raise PermissionDenied("لست من المشاركين في هذا الاجتماع.")
+    return m
+
+
+def open_json(blob, purpose, owner, default):
+    if not blob:
+        return default
+    try:
+        return vault.open_json(bytes(blob), purpose=purpose, owner=owner)
+    except vault.VaultError:
+        return default
+
+
+def item_body(item) -> dict:
+    return open_json(item.body_enc, "branch-meeting-item", item.id, {"done": "", "today": "", "blockers": ""})
+
+
+def decisions_text(meeting) -> str:
+    return open_json(meeting.decisions_enc, "branch-meeting-decisions", meeting.id, {"text": ""}).get("text", "")
+
+
+def objection_text(att) -> str:
+    return open_json(att.objection_enc, "branch-meeting-objection", att.id, {"text": ""}).get("text", "")
+
+
+def is_open(meeting, now=None) -> bool:
+    return meeting.status == "open" and (now or _now()) < window(meeting.date)["close"]
+
+
+# --- membership --------------------------------------------------------------------------
+
+def _add_member(meeting, user_id, role) -> None:
+    MeetingMember.objects.get_or_create(meeting=meeting, user_id=user_id, defaults={"role": role})
+
+
+def _seed_members(meeting) -> None:
+    branch = meeting.branch
+    if meeting.manager_id:
+        _add_member(meeting, meeting.manager_id, "manager")
+    for uid in branch_manager_ids(branch):
+        _add_member(meeting, uid, "manager")
+    for uid in heads_of(branch):
+        _add_member(meeting, uid, "head")
+    for uid in executive_ids():
+        _add_member(meeting, uid, "executive")
+    for uid in regional_ids(branch):
+        _add_member(meeting, uid, "regional")
+
+
+def _watchers(branch) -> list[str]:
+    return sorted(set(executive_ids()) | set(regional_ids(branch)))
+
+
+# --- actions -------------------------------------------------------------------------------
+
+def _remote_days_used(user, day, *, as_manager: bool) -> int:
+    first, nxt = month_start(day), next_month(day)
+    if as_manager:
+        return BranchMeeting.objects.filter(manager=user, mode="remote", date__gte=first, date__lt=nxt).count()
+    rows = MeetingAttendance.objects.filter(user=user, kind="remote", meeting__date__gte=first, meeting__date__lt=nxt)
+    # Heading a department in another branch: «في فرع آخر» is not a remote day.
+    if DepartmentHead.objects.filter(user=user).values("branch_id").distinct().count() > 1:
+        rows = rows.exclude(remote_reason="other_branch")
+    return rows.count()
+
+
+def _clean_reason(reason) -> str:
+    reason = str(reason or "")
+    if reason not in REASON_LABEL:
+        raise ValidationError({"reason": "اختر سبب الحضور عن بُعد."})
+    return reason
+
+
+def start(user, *, branch_id, mode: str, reason: str = "", location=None, from_app: bool = False,
+          now=None) -> BranchMeeting:
+    now = now or _now()
+    branch = Branch.objects.filter(id=branch_id, is_active=True).select_related("institute").first() if branch_id else None
+    if branch is None:
+        raise ValidationError({"branch_id": "اختر الفرع."})
+    if str(branch.id) not in managed_branch_ids(user):
+        raise PermissionDenied("مدير الفرع فقط يبدأ الاجتماع اليومي.")
+    site = site_of(branch)
+    if site is None or not site.enabled:
+        raise ValidationError({"branch_id": "الاجتماع اليومي غير مفعّل لهذا الفرع."})
+    cfg = config()
+    day = local_today(now)
+    if not is_working_day(day, cfg):
+        raise ValidationError({"detail": "اليوم ليس يوم عمل."})
+    w = window(day, cfg)
+    if now < w["start"]:
+        raise ValidationError({"detail": f"الاجتماع يبدأ من {timezone.localtime(w['start']):%H:%M}."})
+    if now >= w["end"]:
+        raise ValidationError({"detail": f"انتهى وقت بدء الاجتماع ({timezone.localtime(w['end']):%H:%M})."})
+    if mode not in ("in_branch", "remote"):
+        raise ValidationError({"mode": "اختر: داخل الفرع أو عن بُعد."})
+    distance, over = None, False
+    if mode == "in_branch":
+        distance, inside = locate(branch, location, from_app=from_app)
+        if not inside:
+            raise ValidationError({"location": f"أنت خارج نطاق الفرع ({distance} متر) — ابدأه «عن بُعد» واختر السبب."})
+        reason = ""
+    else:
+        reason = _clean_reason(reason)
+        over = _remote_days_used(user, day, as_manager=True) >= cfg.remote_days
+    try:
+        with transaction.atomic():
+            meeting = BranchMeeting.objects.create(
+                branch=branch, date=day, manager=user, mode=mode, remote_reason=reason, over_remote_limit=over,
+                start_distance_m=distance, code_secret=secrets.token_hex(32), started_at=now,
+            )
+            _seed_members(meeting)
+    except IntegrityError:
+        existing = BranchMeeting.objects.filter(branch=branch, date=day).first()
+        if existing is not None and existing.status == "open":
+            raise Conflict("بدأ اجتماع اليوم بالفعل.")
+        raise Conflict("انتهى وقت اجتماع اليوم.")
+    heads = set(heads_of(branch)) - {str(user.id)}
+    heads -= on_leave_ids(heads, day)
+    notify(sorted(heads), "branch_meeting_started", ref_type=REF, ref_id=meeting.id, actor=user)
+    log(actor=user, action="branch_meeting_started", target_type=REF, target_id=meeting.id,
+        metadata={"mode": mode, "reason": reason, "over_remote_limit": over, "inside": mode == "in_branch"})
+    return meeting
+
+
+def _locked(meeting) -> BranchMeeting:
+    return BranchMeeting.objects.select_for_update(of=("self",)).select_related("branch").get(pk=meeting.pk)
+
+
+def check_in(user, meeting, *, code, mode: str, reason: str = "", location=None, from_app: bool = False,
+             now=None) -> MeetingAttendance:
+    now = now or _now()
+    if not is_open(meeting, now):
+        raise Conflict("الاجتماع ليس مفتوحًا.")
+    if meeting.manager_id == user.id:
+        raise ValidationError({"detail": "أنت من بدأ الاجتماع — لا تحتاج تسجيل حضور."})
+    if MeetingAttendance.objects.filter(meeting=meeting, user=user).exists():
+        raise Conflict("سجّلت حضورك بالفعل.")
+    branch = meeting.branch
+    role = "head" if headed_departments(user, branch) else ("witness" if is_branch_employee(user, branch) else "")
+    if not role:
+        raise PermissionDenied("الحضور لرؤساء أقسام الفرع وموظفيه فقط.")
+    if not from_app:
+        raise ValidationError({"location": "سجّل حضورك من تطبيق المراسلات على الموبايل."})
+    if mode not in ("in_branch", "remote"):
+        raise ValidationError({"mode": "اختر: داخل الفرع أو عن بُعد."})
+    if role == "witness" and mode != "in_branch":
+        raise ValidationError({"mode": "الشاهد يسجّل من داخل الفرع فقط."})
+    _check_code(meeting, user, code, now)
+    distance, over = None, False
+    if mode == "in_branch":
+        distance, inside = locate(branch, location, from_app=from_app)
+        if not inside:
+            raise ValidationError({"location": f"أنت خارج نطاق الفرع ({distance} متر) — سجّل «عن بُعد» واختر السبب."})
+        reason = ""
+    else:
+        reason = _clean_reason(reason)
+        over = _remote_days_used(user, meeting.date, as_manager=False) >= config().remote_days
+    try:
+        with transaction.atomic():
+            att = MeetingAttendance.objects.create(
+                meeting=meeting, user=user, role=role, kind=mode, remote_reason=reason, over_remote_limit=over,
+                distance_m=distance, checked_at=now,
+            )
+            _add_member(meeting, user.id, role)
+    except IntegrityError:
+        raise Conflict("سجّلت حضورك بالفعل.")
+    log(actor=user, action="branch_meeting_checked_in", target_type=REF, target_id=meeting.id,
+        metadata={"role": role, "mode": mode, "reason": reason, "over_remote_limit": over})
+    return att
+
+
+def _clean(text, limit) -> str:
+    return str(text or "").strip()[:limit]
+
+
+def can_write_item(user, meeting, department) -> bool:
+    if meeting.manager_id == user.id:
+        return True
+    if department not in headed_departments(user, meeting.branch):
+        return False
+    return MeetingAttendance.objects.filter(meeting=meeting, user=user).exists()
+
+
+def write_item(user, meeting, department: str, *, done="", today="", blockers="", now=None) -> MeetingItem:
+    if department not in DEPT_LABEL:
+        raise ValidationError({"department": "قسم غير معروف."})
+    if not is_open(meeting, now):
+        raise Conflict("أُغلق المحضر.")
+    if not can_write_item(user, meeting, department):
+        raise PermissionDenied("رئيس القسم يكتب بنده بعد تسجيل حضوره، أو مدير الفرع.")
+    body = {"done": _clean(done, MAX_TEXT), "today": _clean(today, MAX_TEXT), "blockers": _clean(blockers, MAX_TEXT)}
+    if not any(body.values()):
+        raise ValidationError({"done": "اكتب البند."})
+    with transaction.atomic():
+        item = MeetingItem.objects.filter(meeting=meeting, department=department).first()
+        if item is None:
+            item = MeetingItem(meeting=meeting, department=department, author=user)
+        item.author = user
+        item.body_enc = vault.seal_json(body, purpose="branch-meeting-item", owner=item.id)
+        item.save()
+    log(actor=user, action="branch_meeting_item", target_type=REF, target_id=meeting.id,
+        metadata={"department": department, "blockers": bool(body["blockers"])})
+    return item
+
+
+def write_decisions(user, meeting, text: str, *, now=None) -> BranchMeeting:
+    if meeting.manager_id != user.id:
+        raise PermissionDenied("مدير الفرع يكتب القرارات.")
+    if not is_open(meeting, now):
+        raise Conflict("أُغلق المحضر.")
+    text = _clean(text, MAX_DECISIONS)
+    meeting.decisions_enc = vault.seal_json({"text": text}, purpose="branch-meeting-decisions", owner=meeting.id) if text else None
+    meeting.save(update_fields=["decisions_enc"])
+    log(actor=user, action="branch_meeting_decisions", target_type=REF, target_id=meeting.id,
+        metadata={"empty": not text})
+    return meeting
+
+
+def confirm(user, meeting, *, objection: str = "", now=None) -> MeetingAttendance:
+    if not is_open(meeting, now):
+        raise Conflict("أُغلق المحضر.")
+    att = MeetingAttendance.objects.filter(meeting=meeting, user=user).first()
+    if att is None:
+        raise PermissionDenied("سجّل حضورك أولًا.")
+    objection = _clean(objection, MAX_TEXT)
+    att.confirmed_at = now or _now()
+    att.objection_enc = (vault.seal_json({"text": objection}, purpose="branch-meeting-objection", owner=att.id)
+                         if objection else None)
+    att.save(update_fields=["confirmed_at", "objection_enc"])
+    log(actor=user, action="branch_meeting_confirmed", target_type=REF, target_id=meeting.id,
+        metadata={"objection": bool(objection)})
+    return att
+
+
+def _finalize(meeting, *, now, by_system: bool) -> BranchMeeting:
+    """Freeze who was missing and decide the status (inside the caller's lock)."""
+    heads = set(heads_of(meeting.branch)) - {str(meeting.manager_id)}
+    excused = on_leave_ids(heads, meeting.date)
+    rows = list(MeetingAttendance.objects.filter(meeting=meeting))
+    present = {str(a.user_id) for a in rows if not a.over_remote_limit}
+    absent = sorted(heads - excused - present)
+    proofs = sum(1 for a in rows if a.kind == "in_branch" and a.confirmed_at is not None)
+    unconfirmed = any(a.confirmed_at is None for a in rows)
+    if proofs < MIN_PROOFS:
+        status = "weak"
+    elif absent or unconfirmed or by_system or meeting.over_remote_limit:
+        status = "partial"
+    else:
+        status = "held"
+    meeting.status, meeting.closed_at, meeting.closed_by_system = status, now, by_system
+    meeting.absent_ids, meeting.excused_ids, meeting.proofs = absent, sorted(excused & heads), proofs
+    meeting.save(update_fields=["status", "closed_at", "closed_by_system", "absent_ids", "excused_ids", "proofs"])
+    return meeting
+
+
+def close(user, meeting, *, now=None) -> BranchMeeting:
+    now = now or _now()
+    if meeting.manager_id != user.id:
+        raise PermissionDenied("مدير الفرع يقفل المحضر.")
+    with transaction.atomic():
+        meeting = _locked(meeting)
+        if not is_open(meeting, now):
+            raise Conflict("أُغلق المحضر بالفعل.")
+        _finalize(meeting, now=now, by_system=False)
+    log(actor=user, action="branch_meeting_closed", target_type=REF, target_id=meeting.id,
+        metadata={"status": meeting.status, "proofs": meeting.proofs, "absent": len(meeting.absent_ids)})
+    _check_head_warnings(meeting)
+    _check_manager_warnings(meeting.branch, meeting.date, meeting)
+    return meeting
+
+
+# --- warnings ---------------------------------------------------------------------------------
+
+def manager_misses(branch, day) -> int:
+    first, nxt = month_start(day), next_month(day)
+    qs = BranchMeeting.objects.filter(branch=branch, date__gte=first, date__lt=nxt)
+    return qs.filter(Q(status="missed") | Q(over_remote_limit=True)).count()
+
+
+def head_absences(branch, user_id, day) -> int:
+    first, nxt = month_start(day), next_month(day)
+    return sum(1 for ids in BranchMeeting.objects.filter(branch=branch, date__gte=first, date__lt=nxt, closed_at__isnull=False)
+               .values_list("absent_ids", flat=True) if str(user_id) in (ids or []))
+
+
+def _raise_warnings(branch, user_id, kind, day, count, meeting) -> int:
+    limit = max(1, config().absence_limit)
+    raised = 0
+    for level in range(1, count // limit + 1):
+        _, created = MeetingWarning.objects.get_or_create(
+            branch=branch, user_id=user_id, kind=kind, month=month_start(day), level=level,
+            defaults={"count": count},
+        )
+        if not created:
+            continue
+        raised += 1
+        to = {str(user_id)} | set(_watchers(branch))
+        if kind == "head":
+            to |= set(branch_manager_ids(branch))
+        for uid in to:
+            _add_member(meeting, uid, "executive" if uid in executive_ids() else "regional" if uid in regional_ids(branch)
+                        else "manager" if uid in branch_manager_ids(branch) else "head")
+        notify(sorted(to), "branch_meeting_warning" if kind == "manager" else "branch_meeting_head_warning",
+               ref_type=REF, ref_id=meeting.id)
+        log(actor=None, action="branch_meeting_warning", target_type=REF, target_id=meeting.id,
+            metadata={"kind": kind, "level": level, "count": count, "limit": limit})
+    return raised
+
+
+def _check_manager_warnings(branch, day, meeting) -> int:
+    count = manager_misses(branch, day)
+    raised = 0
+    for uid in branch_manager_ids(branch):
+        raised += _raise_warnings(branch, uid, "manager", day, count, meeting)
+    return raised
+
+
+def _check_head_warnings(meeting) -> int:
+    raised = 0
+    for uid in meeting.absent_ids or []:
+        raised += _raise_warnings(meeting.branch, uid, "head", meeting.date, head_absences(meeting.branch, uid, meeting.date), meeting)
+    return raised
+
+
+# --- the every-minute sweep ----------------------------------------------------------------------
+
+def _notice_once(branch, day, kind) -> bool:
+    try:
+        with transaction.atomic():
+            MeetingNotice.objects.create(branch=branch, date=day, kind=kind)
+        return True
+    except IntegrityError:
+        return False
+
+
+def _auto_close(meeting, now) -> bool:
+    with transaction.atomic():
+        meeting = _locked(meeting)
+        if meeting.status != "open":
+            return False
+        _finalize(meeting, now=now, by_system=True)
+    log(actor=None, action="branch_meeting_auto_closed", target_type=REF, target_id=meeting.id,
+        metadata={"status": meeting.status, "proofs": meeting.proofs, "absent": len(meeting.absent_ids)})
+    _check_head_warnings(meeting)
+    _check_manager_warnings(meeting.branch, meeting.date, meeting)
+    return True
+
+
+def sweep(now=None) -> dict:
+    """09:00 «حان الموعد», 09:45 «باقي ربع ساعة», 10:00 «لم يُعقد» (a row and the
+    watchers told), 10:30 the open minutes lock as «ناقص»; the «إنذار» on
+    repeated misses. Idempotent — runs every minute."""
+    now = now or _now()
+    cfg = config()
+    day = local_today(now)
+    w = window(day, cfg)
+    counts = {"due": 0, "reminded": 0, "missed": 0, "exempt": 0, "auto_closed": 0}
+
+    for m in BranchMeeting.objects.filter(status="open").select_related("branch"):
+        if now >= window(m.date, cfg)["close"] and _auto_close(m, now):
+            counts["auto_closed"] += 1
+
+    if not is_working_day(day, cfg) or now < w["start"]:
+        return counts
+    for site in enabled_sites():
+        branch = site.branch
+        managers = branch_manager_ids(branch)
+        if not managers:
+            continue
+        exempt = on_leave_ids(managers, day) == set(managers)
+        meeting = BranchMeeting.objects.filter(branch=branch, date=day).first()
+        if meeting is not None:
+            continue
+        if now < w["end"]:
+            if exempt:
+                continue
+            heads = set(heads_of(branch)) - set(managers)
+            heads -= on_leave_ids(heads, day)
+            if _notice_once(branch, day, "due"):
+                notify(sorted(set(managers) | heads), "branch_meeting_due", ref_type=REF)
+                counts["due"] += 1
+            if now >= w["remind"] and _notice_once(branch, day, "remind"):
+                notify(managers, "branch_meeting_remind", ref_type=REF)
+                counts["reminded"] += 1
+            continue
+        try:
+            with transaction.atomic():
+                meeting = BranchMeeting.objects.create(
+                    branch=branch, date=day, status="exempt" if exempt else "missed", closed_at=now,
+                    closed_by_system=True,
+                )
+                _seed_members(meeting)
+        except IntegrityError:
+            continue
+        log(actor=None, action="branch_meeting_missed" if not exempt else "branch_meeting_exempt",
+            target_type=REF, target_id=meeting.id, metadata={"managers": len(managers)})
+        if exempt:
+            counts["exempt"] += 1
+            continue
+        notify(sorted(set(managers) | set(_watchers(branch))), "branch_meeting_missed", ref_type=REF, ref_id=meeting.id)
+        counts["missed"] += 1
+        _check_manager_warnings(branch, day, meeting)
+    return counts
+
+
+# --- settings ----------------------------------------------------------------------------------------
+
+CONFIG_LIMITS = {
+    "window_start": (0, 23 * 60), "window_end": (1, 24 * 60 - 1), "remind_before": (0, 120),
+    "close_grace": (0, 240), "remote_days": (0, 31), "absence_limit": (1, 31), "radius_m": (20, 5000),
+}
+
+
+def save_settings(actor, *, values=None, sites=None, heads=None) -> MeetingConfig:
+    """`values`: config fields; `sites`: {branch_id: {enabled, latitude, longitude, radius_m}};
+    `heads`: {branch_id: {department: user_id or None}}."""
+    if not can_manage(actor):
+        raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    cfg = config()
+    fields = []
+    for key, value in (values or {}).items():
+        if key == "off_days":
+            days = sorted({int(d) for d in value})
+            if any(d < 0 or d > 6 for d in days) or len(days) >= 7:
+                raise ValidationError({"off_days": "أيام الإجازة الأسبوعية غير صالحة."})
+            cfg.off_days = days
+        elif key in CONFIG_LIMITS:
+            lo, hi = CONFIG_LIMITS[key]
+            if not (lo <= int(value) <= hi):
+                raise ValidationError({key: f"القيمة بين {lo} و{hi}."})
+            setattr(cfg, key, int(value))
+        else:
+            continue
+        fields.append(key)
+    if cfg.window_end <= cfg.window_start or cfg.remind_before > cfg.window_end - cfg.window_start \
+            or cfg.window_end + cfg.close_grace >= 24 * 60:
+        raise ValidationError({"window_end": "مواعيد الاجتماع غير متسقة."})
+    changed_sites = changed_heads = 0
+    with transaction.atomic():
+        if fields:
+            cfg.save(update_fields=[*fields, "updated_at"])
+        for branch_id, row in (sites or {}).items():
+            branch = Branch.objects.filter(id=branch_id).first()
+            if branch is None:
+                raise ValidationError({"sites": "فرع غير موجود."})
+            site, _ = BranchSite.objects.get_or_create(branch=branch)
+            lat, lng = row.get("latitude"), row.get("longitude")
+            if (lat is None) != (lng is None):
+                raise ValidationError({"sites": "اكتب خط العرض وخط الطول معًا."})
+            if lat is not None and not (-90 <= float(lat) <= 90 and -180 <= float(lng) <= 180):
+                raise ValidationError({"sites": "إحداثيات غير صالحة."})
+            radius = row.get("radius_m")
+            if radius is not None and not (20 <= int(radius) <= 5000):
+                raise ValidationError({"sites": "نطاق الفرع بين 20 و5000 متر."})
+            enabled = bool(row.get("enabled"))
+            if enabled and lat is None:
+                raise ValidationError({"sites": f"حدّد موقع {branch.name} قبل تفعيل الاجتماع اليومي."})
+            if enabled and (not site.enabled or site.enabled_since is None):
+                site.enabled_since = local_today()
+            site.enabled, site.latitude, site.longitude = enabled, (float(lat) if lat is not None else None), \
+                (float(lng) if lng is not None else None)
+            site.radius_m = int(radius) if radius is not None else None
+            site.save()
+            changed_sites += 1
+        for branch_id, depts in (heads or {}).items():
+            branch = Branch.objects.filter(id=branch_id).first()
+            if branch is None:
+                raise ValidationError({"heads": "فرع غير موجود."})
+            for dept, user_id in depts.items():
+                if dept not in DEPT_LABEL:
+                    raise ValidationError({"heads": "قسم غير معروف."})
+                if not user_id:
+                    DepartmentHead.objects.filter(branch=branch, department=dept).delete()
+                    changed_heads += 1
+                    continue
+                user = User.objects.filter(id=user_id, is_active=True).first()
+                if user is None:
+                    raise ValidationError({"heads": "موظف غير موجود أو غير نشط."})
+                DepartmentHead.objects.update_or_create(branch=branch, department=dept, defaults={"user": user})
+                changed_heads += 1
+    log(actor=actor, action="branch_meeting_settings", target_type="branch_meeting_config", target_id=None,
+        metadata={"fields": fields, "sites": changed_sites, "heads": changed_heads})
+    return cfg
+
+
+def add_leave(actor, *, user_id, start, end) -> MeetingLeave:
+    if not can_manage(actor):
+        raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    user = User.objects.filter(id=user_id, is_active=True).first() if user_id else None
+    if user is None:
+        raise ValidationError({"user_id": "اختر الموظف."})
+    if end < start:
+        raise ValidationError({"end": "نهاية الإجازة قبل بدايتها."})
+    if (end - start).days >= MAX_LEAVE_DAYS:
+        raise ValidationError({"end": "الإجازة أطول من سنة."})
+    leave = MeetingLeave.objects.create(user=user, start=start, end=end, created_by=actor)
+    log(actor=actor, action="branch_meeting_leave_added", target_type="branch_meeting_leave", target_id=leave.id,
+        metadata={"days": (end - start).days + 1})
+    return leave
+
+
+def remove_leave(actor, leave_id) -> None:
+    if not can_manage(actor):
+        raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    leave = MeetingLeave.objects.filter(id=leave_id).first()
+    if leave is None:
+        raise ValidationError({"detail": "إجازة غير موجودة."})
+    leave.delete()
+    log(actor=actor, action="branch_meeting_leave_removed", target_type="branch_meeting_leave", target_id=leave_id,
+        metadata={})
+
+
+def add_holiday(actor, *, day: date, label: str = "") -> MeetingHoliday:
+    if not can_manage(actor):
+        raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    holiday, created = MeetingHoliday.objects.get_or_create(date=day, defaults={"label": _clean(label, 120)})
+    if not created:
+        raise Conflict("هذا اليوم مسجَّل إجازة بالفعل.")
+    log(actor=actor, action="branch_meeting_holiday_added", target_type="branch_meeting_holiday",
+        target_id=holiday.id, metadata={})
+    return holiday
+
+
+def remove_holiday(actor, holiday_id) -> None:
+    if not can_manage(actor):
+        raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    holiday = MeetingHoliday.objects.filter(id=holiday_id).first()
+    if holiday is None:
+        raise ValidationError({"detail": "إجازة غير موجودة."})
+    holiday.delete()
+    log(actor=actor, action="branch_meeting_holiday_removed", target_type="branch_meeting_holiday",
+        target_id=holiday_id, metadata={})
+
+
+# --- the «اليوم» page and the monthly report ------------------------------------------------------------
+
+def report_branch_ids(user) -> set[str] | None:
+    """Branches whose counts the user sees; None = every enabled branch."""
+    if can_manage(user):
+        return None
+    return managed_branch_ids(user) | regional_branch_ids(user)
+
+
+def can_report(user) -> bool:
+    return can_manage(user) or bool(managed_branch_ids(user) | regional_branch_ids(user))
+
+
+def report(user, *, month: date, now=None) -> list[dict]:
+    """Per branch, for the month: working days so far and how each went —
+    counts only, no content."""
+    if not can_report(user):
+        raise PermissionDenied("للمديرين والمدير التنفيذي والمسؤول فقط.")
+    now = now or _now()
+    cfg = config()
+    allowed = report_branch_ids(user)
+    first, nxt = month_start(month), next_month(month)
+    today = local_today(now)
+    last = min(nxt - timedelta(days=1), today if now >= window(today, cfg)["end"] else today - timedelta(days=1))
+    holidays = set(MeetingHoliday.objects.filter(date__gte=first, date__lt=nxt).values_list("date", flat=True))
+
+    def working_days(since: date) -> int:
+        n, d = 0, since
+        while d <= last:
+            if d.weekday() not in set(cfg.off_days or []) and d not in holidays:
+                n += 1
+            d += timedelta(days=1)
+        return n
+
+    rows = []
+    for site in enabled_sites().order_by("branch__institute__name", "branch__name"):
+        b = site.branch
+        if allowed is not None and str(b.id) not in allowed:
+            continue
+        working = working_days(max(first, site.enabled_since or first))
+        meetings = list(BranchMeeting.objects.filter(branch=b, date__gte=first, date__lt=nxt))
+        # Today counts before 10:00 too once its meeting is closed.
+        if last < today < nxt and any(m.date == today and m.status != "open" for m in meetings) \
+                and is_working_day(today, cfg):
+            working += 1
+        by = {k: 0 for k in ("held", "partial", "weak", "missed", "exempt", "open")}
+        for m in meetings:
+            by[m.status] += 1
+        counted = working - by["exempt"]
+        done = by["held"] + by["partial"] + by["weak"]
+        rows.append({
+            "branch": {"id": str(b.id), "name": b.name, "institute": b.institute.name},
+            "working_days": working,
+            **by,
+            "remote": sum(1 for m in meetings if m.mode == "remote"),
+            "over_remote_limit": sum(1 for m in meetings if m.over_remote_limit),
+            "head_absences": sum(len(m.absent_ids or []) for m in meetings),
+            "warnings": MeetingWarning.objects.filter(branch=b, month=first).count(),
+            "rate": round(100 * done / counted) if counted > 0 else None,
+        })
+    return rows
+
+
+def today_cards(user, now=None) -> list[dict]:
+    """The viewer's branches for today: their own (manager / head / employee
+    who may witness) and those they follow (regional, executive). Status only —
+    the minutes open from the meeting page, for its members."""
+    now = now or _now()
+    cfg = config()
+    day = local_today(now)
+    w = window(day, cfg)
+    working = is_working_day(day, cfg)
+    sites = {str(s.branch_id): s for s in enabled_sites()}
+    managed = managed_branch_ids(user) & set(sites)
+    headed: dict[str, list[str]] = {}
+    for h in DepartmentHead.objects.filter(user=user, branch_id__in=list(sites)).order_by("department"):
+        headed.setdefault(str(h.branch_id), []).append(h.department)
+    regional = regional_branch_ids(user) & set(sites)
+    watcher = is_executive(user) or can_manage(user)
+    employee = {str(b) for b in EmployeeMembership.objects.filter(
+        user=user, ended_on__isnull=True, branch_id__in=list(sites)).values_list("branch_id", flat=True)}
+    ids = managed | set(headed) | regional | employee | (set(sites) if watcher else set())
+    meetings = {str(m.branch_id): m for m in BranchMeeting.objects.filter(date=day, branch_id__in=list(ids))}
+    member_of = set(MeetingMember.objects.filter(user=user, meeting__in=list(meetings.values()))
+                    .values_list("meeting_id", flat=True))
+    attended = {m: k for m, k in MeetingAttendance.objects.filter(user=user, meeting__in=list(meetings.values()))
+                .values_list("meeting_id", "kind")}
+    out = []
+    for bid in sorted(ids, key=lambda b: (sites[b].branch.institute.name, sites[b].branch.name)):
+        b = sites[bid].branch
+        m = meetings.get(bid)
+        role = ("manager" if bid in managed else "head" if bid in headed else "regional" if bid in regional
+                else "executive" if watcher else "witness")
+        managers = branch_manager_ids(b)
+        manager_on_leave = bool(managers) and on_leave_ids(managers, day) == set(managers)
+        is_open_now = m is not None and is_open(m, now)
+        can_check_in = bool(is_open_now and m.manager_id != user.id and (bid in headed or bid in employee)
+                            and m.id not in attended)
+        out.append({
+            "branch": {"id": bid, "name": b.name, "institute": b.institute.name},
+            "role": role,
+            "departments": headed.get(bid, []),
+            "status": m.status if m else "not_started",
+            "meeting_id": str(m.id) if m and m.id in member_of else None,
+            "mode": m.mode if m else "",
+            "started_at": m.started_at.isoformat() if m and m.started_at else None,
+            "manager_on_leave": manager_on_leave,
+            "has_manager": bool(managers),
+            "can_start": role == "manager" and working and m is None and w["start"] <= now < w["end"],
+            "attended": attended.get(m.id, "") if m else "",
+            "can_check_in": can_check_in,
+            "check_in_id": str(m.id) if can_check_in else None,
+        })
+    return out

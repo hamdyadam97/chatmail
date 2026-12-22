@@ -1,0 +1,140 @@
+/** «متابعة الفروع»: الاجتماع اليومي للفرع — البدء والحضور بالكود وموقع الموبايل، والمحضر. */
+import { api } from './api';
+import type { Position } from './location';
+
+export interface MeetingUserRef {
+  id: string;
+  full_name: string;
+  username: string;
+}
+
+export type Department = 'finance' | 'training' | 'marketing' | 'admin';
+export type RemoteReason = 'visit' | 'work_task' | 'outside_meeting' | 'other_branch';
+export type MeetingStatus = 'open' | 'held' | 'partial' | 'weak' | 'missed' | 'exempt';
+export type CardStatus = MeetingStatus | 'not_started';
+export type CardRole = 'manager' | 'head' | 'regional' | 'executive' | 'witness';
+
+export interface BranchRef {
+  id: string;
+  name: string;
+  institute: string;
+}
+
+export interface TodayCard {
+  branch: BranchRef;
+  role: CardRole;
+  departments: Department[];
+  status: CardStatus;
+  meeting_id: string | null;
+  mode: '' | 'in_branch' | 'remote';
+  started_at: string | null;
+  manager_on_leave: boolean;
+  has_manager: boolean;
+  can_start: boolean;
+  attended: '' | 'in_branch' | 'remote';
+  can_check_in: boolean;
+  check_in_id: string | null;
+}
+
+export interface MeetingItem {
+  department: Department;
+  label: string;
+  author: MeetingUserRef | null;
+  head: MeetingUserRef | null;
+  done: string;
+  today: string;
+  blockers: string;
+  updated_at: string | null;
+  can_edit: boolean;
+}
+
+export interface Attendance {
+  user: MeetingUserRef;
+  role: 'head' | 'witness';
+  kind: 'in_branch' | 'remote';
+  remote_reason: RemoteReason | '';
+  over_remote_limit: boolean;
+  distance_m: number | null;
+  checked_at: string;
+  confirmed_at: string | null;
+  objection: string;
+}
+
+export interface Meeting {
+  id: string;
+  branch: BranchRef;
+  date: string;
+  status: MeetingStatus;
+  open: boolean;
+  mode: '' | 'in_branch' | 'remote';
+  remote_reason: RemoteReason | '';
+  over_remote_limit: boolean;
+  manager: MeetingUserRef | null;
+  start_distance_m: number | null;
+  started_at: string | null;
+  closed_at: string | null;
+  closed_by_system: boolean;
+  close_by: string;
+  proofs: number;
+  min_proofs: number;
+  absent: MeetingUserRef[];
+  excused: MeetingUserRef[];
+  expected: Array<{ user_id: string; user: MeetingUserRef | null; departments: Department[]; state: 'leave' | 'absent' | 'pending' | 'in_branch' | 'remote' }>;
+  attendance: Attendance[];
+  items: MeetingItem[];
+  decisions: string;
+  is_manager: boolean;
+  my_departments: Department[];
+  my_attendance: { kind: 'in_branch' | 'remote'; confirmed_at: string | null } | null;
+  can_close: boolean;
+  can_check_in: boolean;
+  can_confirm: boolean;
+}
+
+export const STATUS_LABEL: Record<CardStatus, string> = {
+  not_started: 'لم يبدأ بعد',
+  open: 'جارٍ الآن',
+  held: 'تم',
+  partial: 'ناقص',
+  weak: 'إثبات ضعيف',
+  missed: 'لم يُعقد',
+  exempt: 'معفى — إجازة المدير',
+};
+
+export const REASON_LABEL: Record<RemoteReason, string> = {
+  visit: 'زيارة',
+  work_task: 'مهمة عمل',
+  outside_meeting: 'اجتماع خارج الفرع',
+  other_branch: 'في فرع آخر',
+};
+
+export const DEPT_LABEL: Record<Department, string> = {
+  finance: 'القسم المالي',
+  training: 'قسم التدريب',
+  marketing: 'قسم التسويق',
+  admin: 'القسم الإداري',
+};
+
+export const ROLE_LABEL: Record<CardRole, string> = {
+  manager: 'مدير الفرع',
+  head: 'رئيس قسم',
+  regional: 'المدير الإقليمي',
+  executive: 'متابعة',
+  witness: 'موظف بالفرع',
+};
+
+export const branchMeetingsApi = {
+  meta: () => api<{ has_any: boolean; can_manage: boolean; can_report: boolean }>('/branch-meetings/meta/'),
+  today: () => api<{ date: string; working_day: boolean; cards: TodayCard[] }>('/branch-meetings/today/'),
+  start: (body: { branch_id: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
+    api<Meeting>('/branch-meetings/start/', { method: 'POST', body }),
+  get: (id: string) => api<Meeting>(`/branch-meetings/${id}/`),
+  code: (id: string) => api<{ code: string; seconds: number }>(`/branch-meetings/${id}/code/`),
+  checkIn: (id: string, body: { code: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
+    api<Meeting>(`/branch-meetings/${id}/check-in/`, { method: 'POST', body }),
+  item: (id: string, body: { department: Department; done: string; today: string; blockers: string }) =>
+    api<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
+  decisions: (id: string, text: string) => api<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
+  confirm: (id: string, objection: string) => api<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),
+  close: (id: string) => api<Meeting>(`/branch-meetings/${id}/close/`, { method: 'POST', body: {} }),
+};
