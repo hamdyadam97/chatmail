@@ -30,6 +30,7 @@ class Notification(models.Model):
         ("approval_to_execute", "طلب معتمد بانتظار تنفيذك"),
         ("approval_executed", "تم تنفيذ الطلب"),
         ("approval_not_executed", "تعذّر تنفيذ الطلب"),
+        ("approval_cancelled", "أُلغي طلب معتمد قبل تنفيذه"),
         ("approval_comment", "تعليق على طلب"),
         ("approval_comment_reply", "رد على ملاحظة في طلب"),
         ("device_alert", "تنبيه أجهزة"),

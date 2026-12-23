@@ -31,6 +31,7 @@ TITLES = {
     "approval_to_execute": "طلب معتمد بانتظار تنفيذك",
     "approval_executed": "تم تنفيذ الطلب",
     "approval_not_executed": "تعذّر تنفيذ الطلب — راجع الملاحظة",
+    "approval_cancelled": "أُلغي طلب معتمد قبل تنفيذه — راجع السبب",
     "approval_comment": "تعليق جديد على طلب اعتماد",
     "approval_comment_reply": "وصلك رد على ملاحظتك في طلب اعتماد",
     "device_alert": "تغيّرت أجهزة حسابك — راجع قائمة أجهزتك",

@@ -259,7 +259,9 @@ export default function ApprovalScreen() {
           <RequestLog req={req} onUpdated={setReq} replyTo={replyTo} setReplyTo={setReplyTo} />
         </View>
 
-        {mine && req.status === 'pending' && (
+        {req.status === 'approved' && req.can_cancel && <CancelApprovedPanel request={req} onDone={setReq} />}
+
+        {mine && req.status === 'pending' && req.can_cancel !== false && (
           <Button
             title="إلغاء الطلب"
             variant="secondary"
@@ -507,6 +509,62 @@ function ReceiptPicker({ files, onChange, title, hint }: { files: LocalFile[]; o
           </View>
         </Pressable>
       )}
+    </View>
+  );
+}
+
+const CANCEL_REASONS = ['تم السداد من حوالة أخرى', 'الاحتياج اتلغى'];
+
+/** طلب معتمد لم يُنفَّذ بعد (مثل: اتدفع من حوالة تانية): يلغيه مقدّمه أو منفّذه أو المدير التنفيذي بالسبب — نهائي. */
+function CancelApprovedPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open) return <Button title="إلغاء الطلب" variant="secondary" icon="close-circle-outline" onPress={() => setOpen(true)} />;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = await approvalsApi.cancel(request.id, note.trim());
+      success();
+      setOpen(false);
+      onDone(r);
+    } catch (err) {
+      Alert.alert('تعذر الإلغاء', errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={[styles.card, { borderWidth: 1, borderColor: colors.border }]}>
+      <T style={styles.section}>إلغاء الطلب المعتمد قبل تنفيذه</T>
+      <View style={{ flexDirection: row, gap: 8, flexWrap: 'wrap' }}>
+        {CANCEL_REASONS.map((r) => (
+          <Pressable
+            key={r}
+            onPress={() => {
+              tap();
+              setNote(r);
+            }}
+            style={[styles.modeChip, note === r && { backgroundColor: colors.goldSoft }]}
+          >
+            <Text style={[styles.modeText, note === r && { color: colors.goldText }]}>{r}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <TextInput
+        value={note}
+        onChangeText={setNote}
+        placeholder="سبب الإلغاء (مطلوب) — يظهر لمقدّم الطلب والمعتمدين والمنفّذ"
+        placeholderTextColor={colors.textMuted}
+        multiline
+        maxLength={1000}
+        style={[styles.noteInput, textRight]}
+      />
+      <T style={styles.meta}>الإلغاء نهائي: يخرج من قائمة التنفيذ من غير إيصال ولا تدقيق، ويفضل في السجل باعتماده وسبب إلغائه.</T>
+      <View style={{ flexDirection: row, gap: 10 }}>
+        <Button title="رجوع" variant="secondary" style={{ flex: 1 }} onPress={() => setOpen(false)} />
+        <Button title="تأكيد الإلغاء" variant="danger" style={{ flex: 1 }} loading={busy} disabled={!note.trim()} onPress={submit} />
+      </View>
     </View>
   );
 }

@@ -1922,6 +1922,23 @@ async function main() {
       .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     if (!executorSaved) console.log(`    لقطة: ${await shot(admin, 'type-executor')}`);
     // الطلب المعتمد أعلاه قُدّم قبل التحديد: نربطه بالمنفّذ كما يحدث للطلبات الجديدة عند الاعتماد.
+    // «إلغاء الطلب المعتمد» قبل تنفيذه: أحمد (مقدّمه) يلغيه بسبب جاهز — والسبب إجباري — ثم نعيده «بانتظار التنفيذ» لباقي المسار.
+    await ahmed.page.goto(followUrl);
+    await ahmed.page.getByTestId('cancel-approved-open').click({ timeout: 15000 }).catch(() => undefined);
+    const cancelNeedsReason = await ahmed.page.getByTestId('cancel-approved-submit').isDisabled({ timeout: 10000 }).catch(() => false);
+    await ahmed.page.getByRole('button', { name: 'تم السداد من حوالة أخرى' }).click({ timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.getByTestId('cancel-approved-submit').click({ timeout: 10000 }).catch(() => undefined);
+    const cancelShown = await ahmed.page.locator('[data-testid="cancel-reason"]:has-text("تم السداد من حوالة أخرى")').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const cancelDb = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); assert r.status == "cancelled", r.status; ` +
+        'assert N.objects.filter(user=r.executor, ref_id=r.id, kind="approval_cancelled").exists(); ' +
+        'R.objects.filter(id=r.id).update(status="approved")',
+    ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+    if (!(cancelNeedsReason && cancelShown)) console.log(`    لقطة: ${await shot(ahmed, 'cancel-approved')}`);
+    check('إلغاء طلب معتمد قبل تنفيذه: مقدّمه يختار «تم السداد من حوالة أخرى»، فيُلغى ويصل المنفّذ إشعار',
+      cancelNeedsReason && cancelShown && cancelDb, `reason=${cancelNeedsReason} shown=${cancelShown} db=${cancelDb}`);
+
     // الطلب المعتمد أعلاه قُدّم قبل التحديد: ينتقل للمنفّذ تلقائيًا عند الحفظ، ومعه الطلبات المفتوحة الأخرى من النوع.
     await mohamed2.page.goto(`${UI}/approvals`);
     const execTab = mohamed2.page.getByRole('button', { name: /طلبات للتنفيذ/ });

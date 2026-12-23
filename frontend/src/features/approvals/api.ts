@@ -40,7 +40,7 @@ export type VerifyResult =
 
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
-  | 'executed' | 'not_executed' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened'
+  | 'executed' | 'not_executed' | 'cancelled' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened'
   | 'receipt_replaced' | 'receipt_removed' | 'receipt_correction_requested' | 'receipt_correction_approved' | 'receipt_correction_rejected';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
@@ -136,6 +136,8 @@ export interface ApprovalRequest {
   executor?: UserRef | null;
   /** أنا المنفّذ والطلب معتمد: «تم التنفيذ» / «تعذّر التنفيذ». */
   can_execute?: boolean;
+  /** «إلغاء الطلب»: قبل الاعتماد لمقدّمه، وبعده (قبل التنفيذ) لمقدّمه أو منفّذه أو المدير التنفيذي بالسبب. */
+  can_cancel?: boolean;
   execution_blocked_at?: string | null;
   /** إيصال التنفيذ (اختياري). */
   execution_file?: FileRef | null;
@@ -403,7 +405,7 @@ export const approvalsApi = {
   },
   removeApprover: (id: string, approverId: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/remove-approver/`, { method: 'POST', body: { approver_id: approverId } }),
-  cancel: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST' }),
+  cancel: (id: string, note = '') => apiFetch<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST', body: { note } }),
   complete: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/complete/`, { method: 'POST' }),
   delegations: () => apiFetch<{ given: Delegation[]; received: Delegation[] }>('/approvals/delegations/'),
   createDelegation: (body: { delegate_id: string; starts_at: string; ends_at: string }) =>
@@ -543,6 +545,7 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   comment: 'علّق',
   executed: 'نفّذ الطلب ✓',
   not_executed: 'تعذّر عليه التنفيذ',
+  cancelled: 'ألغى الطلب',
   presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
   disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
   audit_passed: 'دقّق الطلب — سليم',

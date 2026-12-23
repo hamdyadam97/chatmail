@@ -1219,12 +1219,19 @@ function ApprovalDetail({ id }: { id: string }) {
       </Card>
     );
   }
-  // طلب ملغى: لا يُفتح لأحد (من رابط أو إشعار قديم) — رسالة فقط.
+  // طلب ملغى: لا يُفتح لأحد (من رابط أو إشعار قديم) — رسالة فقط، ومعها من ألغاه وسببه (الإلغاء بعد الاعتماد).
   if (request.status === 'cancelled') {
+    const why = [...request.events].reverse().find((e) => e.kind === 'cancelled');
     return (
       <Card className="mx-auto mt-10 max-w-md space-y-3 p-8 text-center" data-testid="cancelled-request">
         <p className="text-base font-semibold text-gray-900">هذا الطلب ملغى</p>
         <p className="text-sm text-gray-500">أُلغي في {formatDate(request.decided_at)} ولم يعد متاحًا.</p>
+        {why && (
+          <p className="rounded-lg bg-gray-50 p-3 text-sm text-gray-700" data-testid="cancel-reason">
+            ألغاه <bdi>{why.actor.full_name}</bdi>
+            {why.note && <> — السبب: <bdi>{why.note}</bdi></>}
+          </p>
+        )}
         <Link to="/approvals" className="inline-block text-sm text-primary-700 hover:underline">
           العودة إلى الموافقات
         </Link>
@@ -1563,9 +1570,11 @@ function ApprovalDetail({ id }: { id: string }) {
 
         <Timeline request={request} />
 
+        {request.status === 'approved' && request.can_cancel && <CancelApprovedPanel request={request} onDone={() => void refresh()} />}
+
         {isRequester && (
           <div className="flex justify-end gap-2">
-            {request.status === 'pending' && (
+            {request.status === 'pending' && request.can_cancel && (
               <Button variant="outline" size="sm" loading={cancel.isPending} onClick={() => cancel.mutate()}>
                 إلغاء الطلب
               </Button>
@@ -1755,6 +1764,73 @@ function ExecutePanel({ request, onDone }: { request: ApprovalRequest; onDone: (
           data-testid="execute-submit"
         >
           {mode === 'done' ? 'تم التنفيذ' : 'تعذّر التنفيذ'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const CANCEL_REASONS = ['تم السداد من حوالة أخرى', 'الاحتياج اتلغى'];
+
+/** طلب معتمد لم يُنفَّذ بعد (مثل: اتدفع من حوالة تانية): يلغيه مقدّمه أو منفّذه أو المدير التنفيذي بالسبب — نهائي. */
+function CancelApprovedPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const act = useMutation({
+    mutationFn: () => approvalsApi.cancel(request.id, note.trim()),
+    onSuccess: () => {
+      setOpen(false);
+      setNote('');
+      setError(null);
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الإلغاء')),
+  });
+  if (!open) {
+    return (
+      <div className="flex justify-end">
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)} data-testid="cancel-approved-open">
+          إلغاء الطلب
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-300 bg-white p-4" data-testid="cancel-approved-panel">
+      <p className="text-sm font-medium text-gray-900">إلغاء الطلب المعتمد قبل تنفيذه</p>
+      <div role="group" aria-label="أسباب جاهزة" className="flex flex-wrap gap-1.5">
+        {CANCEL_REASONS.map((r) => (
+          <button
+            key={r}
+            type="button"
+            aria-pressed={note === r}
+            onClick={() => setNote(r)}
+            className={cn('rounded-full px-3 py-1 text-xs font-medium', note === r ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-700')}
+          >
+            {r}
+          </button>
+        ))}
+      </div>
+      <div>
+        <Label htmlFor="cancel-note">سبب الإلغاء (يظهر لمقدّم الطلب والمعتمدين والمنفّذ)</Label>
+        <textarea
+          id="cancel-note"
+          value={note}
+          maxLength={1000}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+        />
+      </div>
+      <p className="text-xs text-gray-600">الإلغاء نهائي: يخرج الطلب من قائمة التنفيذ ولا يحتاج إيصالًا ولا تدقيقًا، ويبقى في السجل باعتماده وسبب إلغائه.</p>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+          رجوع
+        </Button>
+        <Button variant="danger" size="sm" disabled={!note.trim()} loading={act.isPending} onClick={() => act.mutate()} data-testid="cancel-approved-submit">
+          تأكيد الإلغاء
         </Button>
       </div>
     </div>

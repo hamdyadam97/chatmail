@@ -65,6 +65,8 @@ export interface ApprovalRequest {
   /** المنفّذ بعد الاعتماد: approved = بانتظار التنفيذ، completed = منفَّذ. */
   executor?: UserRef | null;
   can_execute?: boolean;
+  /** «إلغاء الطلب»: قبل الاعتماد لمقدّمه، وبعده (قبل التنفيذ) لمقدّمه أو منفّذه أو المدير التنفيذي بالسبب. */
+  can_cancel?: boolean;
   execution_blocked_at?: string | null;
   execution_file?: FileMeta | null;
   completed_at?: string | null;
@@ -168,6 +170,7 @@ export const EVENT_LABELS: Record<string, string> = {
   comment: 'علّق',
   executed: 'نفّذ الطلب ✓',
   not_executed: 'تعذّر عليه التنفيذ',
+  cancelled: 'ألغى الطلب',
   presigned: 'رفعه معتمدًا وموقّعًا مسبقًا',
   disputed: 'أفاد أنه لم يوقّعه — أُوقف الطلب',
   audit_passed: 'دقّق الطلب — سليم',
@@ -208,7 +211,7 @@ export const approvalsApi = {
   comment: (id: string, text: string, replyTo: string | null) =>
     api<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo } }),
   withdraw: (id: string) => api<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
-  cancel: (id: string) => api<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST' }),
+  cancel: (id: string, note = '') => api<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST', body: { note } }),
   /** «تعذّر التنفيذ» بالسبب (المنفّذ). */
   notExecuted: (id: string, note: string) =>
     api<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),

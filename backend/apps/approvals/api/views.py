@@ -226,6 +226,8 @@ def request_dict(req: ApprovalRequest, viewer, *, detail: bool = False) -> dict:
         # Execution after approval: approved = waiting for the executor, completed = done.
         "executor": _user_ref(req.executor) if req.executor_id else None,
         "can_execute": services.can_execute(viewer, req),
+        # «إلغاء الطلب»: before approval the requester; approved and not carried out, with the reason.
+        "can_cancel": services.can_cancel(viewer, req),
         "execution_blocked_at": req.execution_blocked_at.isoformat() if req.execution_blocked_at else None,
         "execution_file": file_meta(req.execution_file) if req.execution_file_id else None,
         # Filed as already signed outside the system (per the requester), and the signer's «لم أوقّعه».
@@ -762,7 +764,10 @@ class CancelView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, request_id):
-        req = services.cancel_request(request.user, services.get_viewable(request.user, request_id))
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        req = services.cancel_request(request.user, services.get_viewable(request.user, request_id), note=note)
         return Response(request_dict(req, request.user))
 
 

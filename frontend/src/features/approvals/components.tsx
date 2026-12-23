@@ -182,6 +182,7 @@ const EVENT_STYLES: Record<EventKind, string> = {
   comment: 'bg-primary-300',
   executed: 'bg-teal-600',
   not_executed: 'bg-rose-500',
+  cancelled: 'bg-gray-500',
   presigned: 'bg-violet-500',
   disputed: 'bg-red-600',
   audit_passed: 'bg-emerald-600',
@@ -247,7 +248,7 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                   <span className="font-medium">{e.actor.full_name}</span> {EVENT_LABELS[e.kind]}
                   {e.on_behalf_of && e.kind === 'presigned' && <span className="text-gray-500"> — موقّع من {e.on_behalf_of.full_name}</span>}
                   {e.on_behalf_of && e.kind !== 'presigned' && <span className="text-gray-500"> (بالتفويض عن {e.on_behalf_of.full_name})</span>}
-                  {!['comment', 'executed', 'not_executed', 'presigned', 'disputed', 'audit_passed', 'audit_flagged', 'audit_resent', 'audit_auto_passed'].includes(e.kind) && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
+                  {!['comment', 'executed', 'not_executed', 'cancelled', 'presigned', 'disputed', 'audit_passed', 'audit_flagged', 'audit_resent', 'audit_auto_passed'].includes(e.kind) && <span className="text-gray-500"> — <bdi>الخطوة {e.step_order}</bdi></span>}
                   <bdi className="ms-3 text-xs text-gray-400">{formatDate(e.created_at)}</bdi>
                 </p>
                 {e.note && (

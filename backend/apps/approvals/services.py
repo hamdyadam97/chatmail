@@ -2164,17 +2164,43 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
     return req
 
 
-def cancel_request(user, req) -> ApprovalRequest:
-    if req.requested_by_id != user.id:
-        raise PermissionDenied("Only the requester can cancel.")
-    if req.status != "pending":
-        raise Conflict("الطلب ليس قيد الاعتماد.")
+def can_cancel(user, req) -> bool:
+    """Before approval: the requester. Approved and not yet carried out
+    (user decision 2026-12-23 — e.g. paid from another transfer): the requester,
+    the executor or the executive, with the reason. Never once executed."""
+    if req.status == "pending":
+        return req.requested_by_id == user.id
+    if req.status == "approved":
+        return user.id in (req.requested_by_id, req.executor_id) or is_executive(user)
+    return False
+
+
+def cancel_request(user, req, *, note: str = "") -> ApprovalRequest:
+    note = clean_note(note)
     with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if req.status not in ("pending", "approved"):
+            raise Conflict("الطلب لا يُلغى بعد تنفيذه أو إغلاقه.")
+        if not can_cancel(user, req):
+            raise PermissionDenied("يلغي الطلب المعتمد مقدّمه أو منفّذه أو المدير التنفيذي.")
+        after = req.status == "approved"
+        if after and not note:
+            raise ValidationError({"note": "اكتب سبب إلغاء الطلب المعتمد."})
         req.steps.filter(status__in=["active", "waiting"]).update(status="cancelled")
         req.status = "cancelled"
         req.decided_at = timezone.now()
         req.save(update_fields=["status", "decided_at"])
-    log(actor=user, action="approval_cancelled", target_type="approval_request", target_id=req.id)
+        if after or note:
+            _record(req, "cancelled", user, req.current_step_order or 1, note=note)
+        if after:
+            audience = set(_execution_audience(req, user))
+            if req.executor_id and req.executor_id != user.id:
+                audience.add(req.executor_id)
+            notify(sorted(audience, key=str), "approval_cancelled", ref_type="approval_request", ref_id=req.id,
+                   actor=user)
+            notify_watchers(req, "approval_cancelled", actor=user)
+    log(actor=user, action="approval_cancelled", target_type="approval_request", target_id=req.id,
+        metadata={"after_approval": after, "note": bool(note)})
     return req
 
 

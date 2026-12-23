@@ -336,6 +336,8 @@ class ApprovalEvent(models.Model):
         # After approval: the executor carried it out, or could not (with the reason).
         ("executed", "تم التنفيذ"),
         ("not_executed", "تعذّر التنفيذ"),
+        # Cancelled (after approval: with the reason — e.g. paid from another transfer).
+        ("cancelled", "إلغاء الطلب"),
         # Filed as already signed outside the system, and the named signer's «لم أوقّعه».
         ("presigned", "رُفع موقّعًا مسبقًا"),
         ("disputed", "أفاد الموقّع أنه لم يوقّع"),
