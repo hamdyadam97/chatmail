@@ -3288,6 +3288,34 @@ async function main() {
         suggested.startsWith('مدرب الاختبار') && pickedTrainer !== '' && cvScore === '80%' && cvProgress.includes('25%')
           && cvLine.includes('1 زيارة من 4') && execSees && execForm === 0 && execConfig,
         `suggested=${suggested} picked=${Boolean(pickedTrainer)} score=${cvScore} progress=${cvProgress.slice(0, 40)} line=${cvLine} exec=${execSees}/${execForm}/${execConfig}`);
+
+      // «أرقام المسوقين»: مدير الفرع يضيف مسوّق، يحدد مستهدف الشهر (100 مكالمة، 8 مسجلين)، ويدخل أرقام الأسبوع
+      // (30 و2 = ربع المستهدف أو أكتر) فالتقييم 100%، ومجموع المسجلين من العروض يظهر جنب بنده في معيار WKA.
+      await mp.goto(`${UI}/branch-meetings?tab=marketers`);
+      await mp.getByTestId('mk-name').fill('مسوق الاختبار', { timeout: 15000 }).catch(() => undefined);
+      await mp.getByTestId('mk-add').click({ timeout: 10000 }).catch(() => undefined);
+      const mkRow = mp.locator('[data-testid="mk-row"][data-name="مسوق الاختبار"]');
+      await mkRow.waitFor({ timeout: 15000 }).catch(() => undefined);
+      await mp.getByTestId('mk-mode-target').click().catch(() => undefined);
+      await mkRow.getByTestId('mk-target-calls').fill('100', { timeout: 10000 }).catch(() => undefined);
+      await mkRow.getByTestId('mk-target-offers_reg').fill('8').catch(() => undefined);
+      const targetSaved = mp.waitForResponse((r) => r.url().includes('/branch-meetings/marketers/') && r.request().method() === 'PUT', { timeout: 10000 }).catch(() => undefined);
+      await mkRow.getByTestId('mk-target-save').click().catch(() => undefined);
+      await targetSaved;
+      await mp.getByTestId('mk-mode-week').click().catch(() => undefined);
+      await mkRow.getByTestId('mk-week-calls').fill('30', { timeout: 10000 }).catch(() => undefined);
+      await mkRow.getByTestId('mk-week-offers_reg').fill('2').catch(() => undefined);
+      await mkRow.getByTestId('mk-week-save').click().catch(() => undefined);
+      let mkScore = '';
+      for (let i = 0; i < 20 && mkScore !== '100%'; i += 1) {
+        mkScore = (await mkRow.getByTestId('mk-week-score').innerText().catch(() => '')).trim();
+        if (mkScore !== '100%') await mp.waitForTimeout(250);
+      }
+      await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      const mkHint = await mp.locator('[data-testid="wka-line"][data-key="offers_reg"] [data-testid="wka-marketers-hint"]').innerText({ timeout: 15000 }).catch(() => '');
+      if (mkScore !== '100%') console.log(`    لقطة: ${await shot(manager, 'marketers')}`);
+      check('أرقام المسوقين: مدير الفرع يضيف مسوّق ويحدد المستهدف الشهري ويدخل أرقام الأسبوع فيطلع التقييم 100%، والمجموع جنب بنده في WKA',
+        mkScore === '100%' && mkHint.includes('2'), `score=${mkScore} hint=${mkHint}`);
     }
 
     section('9) أخطاء الـConsole');

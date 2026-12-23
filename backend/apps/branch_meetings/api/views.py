@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import class_visits, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec, wka_submit
+from .. import class_visits, marketers, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec, wka_submit
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -214,6 +214,7 @@ class MetaView(APIView):
             "can_wka_config": wka.can_configure(user),
             "can_wka_analysis": wka.can_analyze(user),
             "can_class_visits": bool(class_visits.branches_for(user)),
+            "can_marketers": bool(marketers.branches_for(user)),
             "window": {"start": cfg.window_start, "end": cfg.window_end, "remind_before": cfg.remind_before,
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
@@ -913,3 +914,65 @@ class ClassVisitConfigView(APIView):
     def put(self, request):
         d = request.data or {}
         return Response(class_visits.save_config(request.user, items=d.get("items"), target_=d.get("target")))
+
+
+# --- «أرقام المسوقين» ----------------------------------------------------------------------
+
+def _week_param(raw) -> date:
+    try:
+        return date.fromisoformat(str(raw)) if raw else services.local_today()
+    except ValueError:
+        raise ValidationError({"week": "التاريخ بصيغة YYYY-MM-DD."})
+
+
+class MarketersView(APIView):
+    """GET ?branch=&week=YYYY-MM-DD: the branches the viewer follows and one branch's
+    week (each marketer's figures, the month so far, targets, scores).
+    POST {branch, name}: add a marketer."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        branches = marketers.branches_for(request.user)
+        listed = [{"id": str(b.id), "name": b.name, "institute": b.institute.name} for b in branches]
+        wanted = request.query_params.get("branch")
+        if wanted:
+            branch = marketers.get_branch(request.user, wanted)
+        elif branches:
+            branch = branches[0]
+        else:
+            return Response({"branches": [], "page": None})
+        week = _week_param(request.query_params.get("week"))
+        return Response({"branches": listed, "page": marketers.page(request.user, branch, week)})
+
+    def post(self, request):
+        d = request.data or {}
+        branch = marketers.get_branch(request.user, d.get("branch"))
+        marketers.add_marketer(request.user, branch, d.get("name", ""))
+        return Response(marketers.page(request.user, branch, services.local_today()), status=status.HTTP_201_CREATED)
+
+
+class MarketerDetailView(APIView):
+    """DELETE: off the list. PUT {week, values} | {month, targets}: a week's figures or the month's targets."""
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, marketer_id):
+        m = marketers.remove_marketer(request.user, marketer_id)
+        return Response(marketers.page(request.user, m.branch, services.local_today()))
+
+    def put(self, request, marketer_id):
+        d = request.data or {}
+        if "targets" in d:
+            m = marketers.save_targets(request.user, marketer_id, d.get("month"), d.get("targets"))
+            week = _week_param(d.get("week")) if d.get("week") else date.fromisoformat(f"{d.get('month')}-01")
+        else:
+            m = marketers.save_week(request.user, marketer_id, d.get("week"), d.get("values"))
+            week = _week_param(d.get("week"))
+        return Response(marketers.page(request.user, m.branch, week))
+
+
+class MarketerConfigView(APIView):
+    """PUT {items: [{key?, label}]}: the figures each marketer reports (the executive)."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request):
+        return Response({"metrics": marketers.save_config(request.user, items=(request.data or {}).get("items"))})

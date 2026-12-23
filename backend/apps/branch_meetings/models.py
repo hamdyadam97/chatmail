@@ -405,6 +405,9 @@ class WkaConfig(models.Model):
     # the default ones) and the visits each trainer needs a month.
     class_rubric = models.JSONField(default=list, blank=True)
     class_target = models.PositiveSmallIntegerField(default=2)
+    # «أرقام المسوقين» (2026-12-23): the weekly figures of each marketer ([{"key", "label"}],
+    # empty = the default ones; a key equal to a WKA line shows the marketers' total there).
+    marketer_metrics = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -605,3 +608,50 @@ class ClassVisit(models.Model):
     class Meta:
         db_table = "branch_class_visits"
         indexes = [models.Index(fields=["branch", "date"], name="ix_branch_class_visit")]
+
+class Marketer(models.Model):
+    """«أرقام المسوقين» (2026-12-23): a branch's marketers are names only, kept by its
+    manager or marketing head; a removed one stays for the weeks already entered."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    name_enc = models.BinaryField()  # {"name"}, sealed
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+
+    class Meta:
+        db_table = "branch_marketers"
+        indexes = [models.Index(fields=["branch", "removed_at"], name="ix_branch_marketer")]
+
+
+class MarketerWeek(models.Model):
+    """A marketer's figures for a week (Saturday start), sealed {metric: number}."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    marketer = models.ForeignKey(Marketer, on_delete=models.PROTECT, related_name="weeks")
+    week_start = models.DateField()
+    values_enc = models.BinaryField()
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_marketer_weeks"
+        constraints = [models.UniqueConstraint(fields=["marketer", "week_start"], name="uq_branch_marketer_week")]
+
+
+class MarketerTarget(models.Model):
+    """A marketer's monthly targets, sealed {metric: number}; a week expects a quarter."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    marketer = models.ForeignKey(Marketer, on_delete=models.PROTECT, related_name="targets")
+    month = models.DateField()  # the first of the month
+    targets_enc = models.BinaryField()
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_marketer_targets"
+        constraints = [models.UniqueConstraint(fields=["marketer", "month"], name="uq_branch_marketer_target")]

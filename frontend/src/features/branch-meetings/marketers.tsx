@@ -1,0 +1,291 @@
+/**
+ * «أرقام المسوقين» — المسوقين أسماء بس. مدير الفرع أو رئيس قسم التسويق يدخل أرقام
+ * كل مسوّق كل أسبوع، ومدير الفرع (أو التنفيذي) يحدد المستهدف الشهري، والأسبوع
+ * متوقع منه الربع. التقييم = متوسط الفعلي ÷ المتوقع للأرقام اللي ليها مستهدف.
+ */
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Megaphone, Plus, Trash2, X } from 'lucide-react';
+import { cn } from '../../shared/lib/cn';
+import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { toUserMessage } from '../../shared/api';
+import { marketersApi, type MarketerFigures, type MarketersPage } from './api';
+import { monthLabel, pctText, tone } from './wka';
+
+const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const FIELD = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm';
+type Mode = 'week' | 'target' | 'month';
+
+function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function saturdayOf(d: Date): string {
+  return isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 1) % 7)));
+}
+
+function shiftWeek(iso: string, weeks: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return isoDay(new Date(y, m - 1, d + 7 * weeks));
+}
+
+function shortDay(iso: string): string {
+  return new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00`));
+}
+
+function shown(v: number | null | undefined): string {
+  return v == null ? '—' : NUM.format(v);
+}
+
+function draftOf(f: MarketerFigures): Record<string, string> {
+  return Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v == null ? '' : String(v)]));
+}
+
+function FigureRow({ page, m, mode, onDone }: { page: MarketersPage; m: MarketersPage['marketers'][number]; mode: Mode; onDone: (p: MarketersPage) => void }) {
+  const source = mode === 'target' ? m.target : mode === 'month' ? m.month : m.week;
+  const editable = !m.removed && (mode === 'week' ? page.can_write : mode === 'target' ? page.can_target : false);
+  const [draft, setDraft] = useState<Record<string, string>>(() => draftOf(source));
+  useEffect(() => setDraft(draftOf(source)), [source]);
+  const dirty = editable && page.metrics.some((x) => (draft[x.key] ?? '') !== (source[x.key] == null ? '' : String(source[x.key])));
+  const save = useMutation({
+    mutationFn: () =>
+      mode === 'target' ? marketersApi.saveTargets(m.id, page.month, page.week_start, draft) : marketersApi.saveWeek(m.id, page.week_start, draft),
+    onSuccess: onDone,
+  });
+  const score = mode === 'week' ? m.week_score : mode === 'month' ? m.month_score : null;
+  return (
+    <tr className={cn(m.removed && 'text-gray-400')} data-testid="mk-row" data-name={m.name}>
+      <td className="px-2 py-2 font-medium">
+        <span className={cn(m.removed && 'line-through')}>{m.name}</span>
+      </td>
+      {page.metrics.map((x) => (
+        <td key={x.key} className="px-1 py-1 text-center">
+          {editable ? (
+            <Input
+              aria-label={`${x.label} — ${m.name}`}
+              className="h-8 w-20 text-center"
+              dir="ltr"
+              inputMode="decimal"
+              value={draft[x.key] ?? ''}
+              onChange={(e) => setDraft((d) => ({ ...d, [x.key]: e.target.value }))}
+              data-testid={`mk-${mode}-${x.key}`}
+            />
+          ) : (
+            <span dir="ltr">{shown(source[x.key])}</span>
+          )}
+          {mode !== 'target' && m.target[x.key] ? (
+            <span className="block text-[10px] text-gray-400" dir="ltr">
+              / {NUM.format(mode === 'week' ? (m.target[x.key] as number) / 4 : (m.target[x.key] as number))}
+            </span>
+          ) : null}
+        </td>
+      ))}
+      {mode !== 'target' && (
+        <td className={cn('px-2 py-2 text-center font-semibold', tone(score))} dir="ltr" data-testid={`mk-${mode}-score`}>
+          {pctText(score)}
+        </td>
+      )}
+      <td className="px-2 py-2 text-center">
+        {editable && (
+          <Button size="sm" onClick={() => save.mutate()} disabled={!dirty || save.isPending} data-testid={`mk-${mode}-save`}>
+            حفظ
+          </Button>
+        )}
+        {save.error && <span className="block text-xs text-red-600">{toUserMessage(save.error, 'تعذر الحفظ')}</span>}
+      </td>
+    </tr>
+  );
+}
+
+function MetricsConfig({ page, onSaved }: { page: MarketersPage; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState(page.metrics.map(({ key, label }) => ({ key, label })));
+  useEffect(() => setItems(page.metrics.map(({ key, label }) => ({ key, label }))), [page.metrics]);
+  const save = useMutation({ mutationFn: () => marketersApi.saveConfig(items), onSuccess: () => { setOpen(false); onSaved(); } });
+  if (!open) {
+    return (
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="mk-config-open">
+        الأرقام اللي بتتابع لكل مسوّق
+      </Button>
+    );
+  }
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-semibold text-gray-900">أرقام المسوّق الأسبوعية</h3>
+      {items.map((i, n) => (
+        <div key={`${i.key}-${n}`} className="flex items-center gap-2">
+          <Input aria-label={`الرقم ${n + 1}`} maxLength={120} value={i.label} onChange={(e) => setItems((xs) => xs.map((x, j) => (j === n ? { ...x, label: e.target.value } : x)))} />
+          <Button size="sm" variant="ghost" aria-label="شيل" disabled={items.length <= 1} onClick={() => setItems((xs) => xs.filter((_, j) => j !== n))}>
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      ))}
+      <Button size="sm" variant="ghost" disabled={items.length >= 12} onClick={() => setItems((xs) => [...xs, { key: '', label: '' }])}>
+        <Plus className="h-4 w-4" /> رقم
+      </Button>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending || items.some((i) => !i.label.trim())}>
+          حفظ
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+          إلغاء
+        </Button>
+      </div>
+      {save.error && <p className="text-sm text-red-600">{toUserMessage(save.error, 'تعذر الحفظ')}</p>}
+    </Card>
+  );
+}
+
+export function MarketersTab() {
+  const qc = useQueryClient();
+  const [branch, setBranch] = useState<string | null>(null);
+  const [week, setWeek] = useState(() => saturdayOf(new Date()));
+  const [mode, setMode] = useState<Mode>('week');
+  const [name, setName] = useState('');
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const key = ['branch-meetings', 'marketers', branch, week];
+  const { data, isLoading, error } = useQuery({ queryKey: key, queryFn: () => marketersApi.get(branch, week) });
+  const page = data?.page ?? null;
+  const setPage = (p: MarketersPage) => {
+    qc.setQueryData(key, (old: { branches: unknown[] } | undefined) => (old ? { ...old, page: p } : old));
+    qc.invalidateQueries({ queryKey: ['branch-meetings', 'wka'] });
+  };
+  const add = useMutation({ mutationFn: () => marketersApi.add(page!.branch.id, name), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['branch-meetings', 'marketers'] }); } });
+  const remove = useMutation({ mutationFn: (id: string) => marketersApi.remove(id), onSuccess: () => { setConfirm(null); qc.invalidateQueries({ queryKey: ['branch-meetings', 'marketers'] }); } });
+  const thisWeek = saturdayOf(new Date());
+  return (
+    <div className="space-y-3" data-testid="mk-tab">
+      <div className="flex flex-wrap items-center gap-2">
+        {data && data.branches.length > 1 && (
+          <select aria-label="الفرع" value={page?.branch.id ?? ''} onChange={(e) => setBranch(e.target.value)} className={cn(FIELD, 'w-auto')} data-testid="mk-branch">
+            {data.branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.institute} — {b.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <Button size="sm" variant="ghost" aria-label="الأسبوع السابق" onClick={() => setWeek((w) => shiftWeek(w, -1))}>
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+        <span className="text-sm font-medium text-gray-800" data-testid="mk-week">
+          {page ? `${shortDay(page.week_start)} – ${shortDay(page.week_end)}` : '…'}
+        </span>
+        <Button size="sm" variant="ghost" aria-label="الأسبوع التالي" disabled={week >= thisWeek} onClick={() => setWeek((w) => shiftWeek(w, 1))}>
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <div className="ms-auto flex gap-1" role="tablist">
+          {([['week', 'أرقام الأسبوع'], ['target', 'المستهدف الشهري'], ['month', 'إجمالي الشهر']] as Array<[Mode, string]>).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={mode === k}
+              onClick={() => setMode(k)}
+              className={cn('rounded-full px-3 py-1 text-xs font-medium', mode === k ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200')}
+              data-testid={`mk-mode-${k}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {isLoading ? (
+        <Spinner />
+      ) : error ? (
+        <p className="text-sm text-red-600">{toUserMessage(error, 'تعذر تحميل أرقام المسوقين')}</p>
+      ) : !page ? (
+        <EmptyState icon={Megaphone} title="لا فروع تتابع أرقام مسوقيها" />
+      ) : (
+        <>
+          {page.locked && <p className="rounded bg-amber-50 p-2 text-sm text-amber-800">تقييم WKA للشهر ده اتسلّم بالتعهد — الأرقام للقراءة بس.</p>}
+          {mode === 'week' && !page.can_write && page.can_edit_marketers && !page.locked && (
+            <p className="text-xs text-gray-500">الأرقام بتتدخل للأسبوع الحالي واللي قبله بس.</p>
+          )}
+          {page.marketers.length === 0 ? (
+            <Card className="p-4 text-sm text-gray-500">لسه مفيش مسوقين. ضيف أسماء المسوقين الأول.</Card>
+          ) : (
+            <Card className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-xs text-gray-600">
+                  <tr>
+                    <th className="px-2 py-2 text-start">المسوّق</th>
+                    {page.metrics.map((x) => (
+                      <th key={x.key} className="px-1 py-2">
+                        {x.label}
+                      </th>
+                    ))}
+                    {mode !== 'target' && <th className="px-2 py-2">التقييم</th>}
+                    <th className="px-2 py-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {page.marketers.map((m) => (
+                    <FigureRow key={`${m.id}-${mode}`} page={page} m={m} mode={mode} onDone={setPage} />
+                  ))}
+                  {mode !== 'target' && (
+                    <tr className="bg-gray-50 font-medium" data-testid="mk-total">
+                      <td className="px-2 py-2">الإجمالي</td>
+                      {page.metrics.map((x) => (
+                        <td key={x.key} className="px-1 py-2 text-center" dir="ltr">
+                          {shown(page.totals[mode === 'month' ? 'month' : 'week'][x.key])}
+                        </td>
+                      ))}
+                      <td colSpan={2} />
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              <p className="p-3 text-xs text-gray-500">
+                {mode === 'week'
+                  ? 'الرقم الصغير تحت كل خانة = المتوقع في الأسبوع (ربع المستهدف الشهري). التقييم = متوسط الفعلي ÷ المتوقع للأرقام اللي ليها مستهدف.'
+                  : mode === 'month'
+                    ? `إجمالي أسابيع ${monthLabel(page.month)} (${page.weeks_in_month} أسابيع بتبدأ فيه) قصاد المستهدف الشهري.`
+                    : `المستهدف الشهري لـ${monthLabel(page.month)}. يحدده مدير الفرع أو المدير التنفيذي.`}
+                {page.metrics.some((x) => x.wka) && ' العروض والمسجلين منها بيظهر مجموعهم جنب بندهم في معيار WKA.'}
+              </p>
+            </Card>
+          )}
+          {page.can_edit_marketers && (
+            <Card className="space-y-2 p-4" data-testid="mk-list">
+              <h3 className="font-semibold text-gray-900">قائمة المسوقين</h3>
+              <ul className="flex flex-wrap gap-2">
+                {page.marketers.filter((m) => !m.removed).map((m) => (
+                  <li key={m.id} className="flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-sm">
+                    {m.name}
+                    {confirm === m.id ? (
+                      <Button size="sm" variant="ghost" className="h-6 px-1 text-red-700" onClick={() => remove.mutate(m.id)} disabled={remove.isPending}>
+                        تأكيد الشيل
+                      </Button>
+                    ) : (
+                      <button type="button" aria-label={`شيل ${m.name}`} onClick={() => setConfirm(m.id)}>
+                        <Trash2 className="h-3.5 w-3.5 text-gray-500" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (name.trim()) add.mutate();
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="mk-name">اسم مسوّق جديد</Label>
+                  <Input id="mk-name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} data-testid="mk-name" />
+                </div>
+                <Button type="submit" variant="outline" disabled={!name.trim() || add.isPending} data-testid="mk-add">
+                  <Plus className="h-4 w-4" /> إضافة
+                </Button>
+              </form>
+              {(add.error || remove.error) && <p className="text-sm text-red-600">{toUserMessage(add.error || remove.error, 'تعذر الحفظ')}</p>}
+            </Card>
+          )}
+          {page.can_configure && <MetricsConfig page={page} onSaved={() => qc.invalidateQueries({ queryKey: ['branch-meetings', 'marketers'] })} />}
+        </>
+      )}
+    </div>
+  );
+}

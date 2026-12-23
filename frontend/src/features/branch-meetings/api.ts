@@ -24,6 +24,7 @@ export interface MeetingMeta {
   can_wka_config: boolean;
   can_wka_analysis: boolean;
   can_class_visits: boolean;
+  can_marketers: boolean;
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
@@ -431,6 +432,7 @@ export interface WkaMonth extends WkaScores {
   trial: boolean;
   no_visit: boolean;
   explain: WkaExplain;
+  marketers: Record<string, number>;
   visits: WkaVisit[];
   can_schedule: boolean;
   submission: WkaSubmission | null;
@@ -556,6 +558,42 @@ export type ClassVisitsPage = {
   visits: ClassVisit[];
 };
 export type ClassVisitsData = { branches: Array<{ id: string; name: string; institute: string }>; page: ClassVisitsPage | null };
+
+export type MarketerFigures = Record<string, number | null>;
+export type MarketersPage = {
+  branch: { id: string; name: string; institute: string };
+  week_start: string;
+  week_end: string;
+  month: string;
+  weeks_in_month: number;
+  role: string | null;
+  role_label: string;
+  can_write: boolean;
+  can_edit_marketers: boolean;
+  can_target: boolean;
+  can_configure: boolean;
+  locked: boolean;
+  metrics: Array<{ key: string; label: string; wka: boolean }>;
+  marketers: Array<{
+    id: string; name: string; removed: boolean; week: MarketerFigures; month: MarketerFigures; target: MarketerFigures;
+    week_score: number | null; month_score: number | null;
+  }>;
+  totals: { week: MarketerFigures; month: MarketerFigures };
+};
+
+export const marketersApi = {
+  get: (branch: string | null, week: string) =>
+    apiFetch<{ branches: Array<{ id: string; name: string; institute: string }>; page: MarketersPage | null }>(
+      `/branch-meetings/marketers/?week=${week}${branch ? `&branch=${branch}` : ''}`),
+  add: (branch: string, name: string) => apiFetch<MarketersPage>('/branch-meetings/marketers/', { method: 'POST', body: { branch, name } }),
+  remove: (id: string) => apiFetch<MarketersPage>(`/branch-meetings/marketers/${id}/`, { method: 'DELETE' }),
+  saveWeek: (id: string, week: string, values: Record<string, string>) =>
+    apiFetch<MarketersPage>(`/branch-meetings/marketers/${id}/`, { method: 'PUT', body: { week, values } }),
+  saveTargets: (id: string, month: string, week: string, targets: Record<string, string>) =>
+    apiFetch<MarketersPage>(`/branch-meetings/marketers/${id}/`, { method: 'PUT', body: { month, week, targets } }),
+  saveConfig: (items: Array<{ key?: string; label: string }>) =>
+    apiFetch<{ metrics: Array<{ key: string; label: string }> }>('/branch-meetings/marketers/config/', { method: 'PUT', body: { items } }),
+};
 
 export const classVisitsApi = {
   get: (branch: string | null, month: string) =>

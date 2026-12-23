@@ -369,6 +369,11 @@ function LineRow({ line, ctx }: { line: WkaLine; ctx: Ctx }) {
           {scored && <OffToggle ctx={ctx} k={line.key} off={line.status === 'off'} />}
         </div>
         {line.formula && <p className={cn('text-xs text-gray-500', STATUS_NOTE[line.status])} data-testid="wka-formula">{line.formula}</p>}
+        {ctx.w.marketers?.[line.key] !== undefined && (
+          <p className="text-xs text-primary-700" data-testid="wka-marketers-hint">
+            مجموع المسوقين الشهر ده: <span dir="ltr">{NUM.format(ctx.w.marketers[line.key])}</span>
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {input &&

@@ -621,6 +621,14 @@ def _filled(result) -> tuple[int, int]:
     return sum(1 for ln in lines if ln["status"] == "ok"), len(lines)
 
 
+def _marketers_total(wka) -> dict:
+    """«أرقام المسوقين»: their month total beside the WKA lines of the same key."""
+    from .marketers import month_totals
+
+    keys = {n.key for n in spec.walk(model()[1])}
+    return {k: v for k, v in month_totals(wka.branch, wka.month).items() if k in keys}
+
+
 def payload(wka, viewer, now=None) -> dict:
     from apps.correspondence.services import file_meta
 
@@ -646,6 +654,7 @@ def payload(wka, viewer, now=None) -> dict:
         "info": result["info"],
         "tree": result["final"],
         "explain": wka_explain.explain(result),
+        "marketers": _marketers_total(wka),
         "proofs": proofs,
         "filled": filled,
         "expected": expected,

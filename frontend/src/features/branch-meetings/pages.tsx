@@ -37,6 +37,7 @@ import {
 import { BranchWkaPage, WkaOverview } from './wka';
 import { WkaAnalysisPage } from './wka-analysis';
 import { ClassVisitsTab } from './class-visits';
+import { MarketersTab } from './marketers';
 import { scoreText, scoreTone, WeekEvalCard, WeekEvalConfig } from './week-eval';
 
 export function useBranchMeetingsMeta(enabled = true) {
@@ -800,8 +801,8 @@ function WeeklyOverview() {
   );
 }
 
-type Tab = 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'settings';
-const TABS: Tab[] = ['today', 'history', 'report', 'weekly', 'wka', 'classes', 'settings'];
+type Tab = 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'marketers' | 'settings';
+const TABS: Tab[] = ['today', 'history', 'report', 'weekly', 'wka', 'classes', 'marketers', 'settings'];
 
 export function BranchMeetingsPage() {
   const { data: meta } = useBranchMeetingsMeta();
@@ -815,6 +816,7 @@ export function BranchMeetingsPage() {
     ...(meta?.can_report ? ([['weekly', 'التقرير الأسبوعي'], ['report', 'تقرير الشهر']] as Array<[Tab, string]>) : []),
     ...(meta?.can_wka ? ([['wka', 'معيار WKA']] as Array<[Tab, string]>) : []),
     ...(meta?.can_class_visits ? ([['classes', 'زيارات الفصول']] as Array<[Tab, string]>) : []),
+    ...(meta?.can_marketers ? ([['marketers', 'المسوقين']] as Array<[Tab, string]>) : []),
     ...(meta?.can_manage ? ([['settings', 'الإعدادات']] as Array<[Tab, string]>) : []),
   ];
   return (
@@ -839,6 +841,7 @@ export function BranchMeetingsPage() {
       {tab === 'report' && <Report />}
       {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} canAnalyze={Boolean(meta?.can_wka_analysis)} />}
       {tab === 'classes' && <ClassVisitsTab />}
+      {tab === 'marketers' && <MarketersTab />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );
