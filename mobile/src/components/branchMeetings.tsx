@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Text } from '@/components/Text';
-import { Button, ErrorBox, T, success, tap } from '@/components/ui';
+import { Button, ErrorBox, T, success, tap, type IconName } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import {
   branchMeetingsApi,
@@ -162,7 +162,7 @@ export function CheckInPanel({ meetingId, canRemote, onDone }: { meetingId: stri
 /** في الرئيسية: سطر الاجتماع اليومي لمن له فرع مفعّل (يختفي لغيرهم). */
 export function MeetingHomeCard() {
   const [card, setCard] = useState<TodayCard | null>(null);
-  const [canWka, setCanWka] = useState(false);
+  const [follow, setFollow] = useState<{ href: string; icon: IconName; title: string; hint: string } | null>(null);
   useFocusEffect(
     useCallback(() => {
       branchMeetingsApi
@@ -171,24 +171,34 @@ export function MeetingHomeCard() {
         .catch(() => setCard(null));
       wkaApi
         .meta()
-        .then((m) => setCanWka(m.can_wka))
-        .catch(() => setCanWka(false));
+        .then((m) =>
+          setFollow(
+            m.can_wka
+              ? { href: '/branch-meetings/wka', icon: 'bar-chart-outline', title: 'معيار WKA', hint: 'تقييم الفروع الشهري' }
+              : m.can_class_visits
+                ? { href: '/branch-meetings/classes', icon: 'school-outline', title: 'زيارات الفصول', hint: 'سجّل زيارة فصل وقيّم المدرب' }
+                : m.can_marketers
+                  ? { href: '/branch-meetings/marketers', icon: 'megaphone-outline', title: 'أرقام المسوقين', hint: 'أرقام الأسبوع لكل مسوّق' }
+                  : null,
+          ),
+        )
+        .catch(() => setFollow(null));
     }, []),
   );
   if (!card) {
-    if (!canWka) return null;
+    if (!follow) return null;
     return (
       <Pressable
         onPress={() => {
           tap();
-          router.push('/branch-meetings/wka');
+          router.push(follow.href as never);
         }}
         style={({ pressed }) => [styles.home, { flexDirection: row }, pressed && { opacity: 0.85 }]}
       >
-        <Ionicons name="bar-chart-outline" size={24} color={colors.navy} />
+        <Ionicons name={follow.icon} size={24} color={colors.navy} />
         <View style={{ flex: 1, gap: 2 }}>
-          <T style={{ fontWeight: '700', fontSize: font.body }}>معيار WKA</T>
-          <T style={{ color: colors.textSoft, fontSize: font.small }}>تقييم الفروع الشهري</T>
+          <T style={{ fontWeight: '700', fontSize: font.body }}>{follow.title}</T>
+          <T style={{ color: colors.textSoft, fontSize: font.small }}>{follow.hint}</T>
         </View>
         <Ionicons name="chevron-back" size={18} color={colors.textMuted} />
       </Pressable>

@@ -155,7 +155,7 @@ async function addProofs(id: string, section: WkaSection, files: LocalFile[]): P
 }
 
 export const wkaApi = {
-  meta: () => api<{ can_wka: boolean; can_wka_analysis: boolean }>('/branch-meetings/meta/'),
+  meta: () => api<{ can_wka: boolean; can_wka_analysis: boolean; can_class_visits: boolean; can_marketers: boolean }>('/branch-meetings/meta/'),
   overview: (month: string) => api<{ month: string; trial: boolean; rows: WkaRow[] }>(`/branch-meetings/wka/overview/?month=${month}`),
   get: (id: string) => api<WkaMonth>(`/branch-meetings/wka/${id}/`),
   save: (id: string, action: 'values' | 'targets', data: Record<string, string | null>) =>

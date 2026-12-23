@@ -1,6 +1,6 @@
 /** أجزاء مشتركة لشاشات «معيار WKA»: لون النسبة، تنقّل الشهور، وبطاقة رقم. */
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { T } from '@/components/ui';
 import { monthLabel, pctText, shiftMonth, thisMonth } from '@/lib/wka';
@@ -41,6 +41,29 @@ export function ScoreTile({ label, value, note }: { label: string; value: number
   );
 }
 
+/** اختيار الفرع لما الشخص بيتابع أكتر من فرع (الإقليمي والتنفيذي). */
+export function BranchChips({ branches, value, onChange }: { branches: Array<{ id: string; name: string }>; value: string | undefined; onChange: (id: string) => void }) {
+  if (branches.length < 2) return null;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 16, paddingVertical: 4, flexDirection: row }}>
+      {branches.map((b) => (
+        <Pressable key={b.id} onPress={() => onChange(b.id)} style={[styles.choice, b.id === value && styles.choiceOn]}>
+          <T style={[styles.choiceText, b.id === value && styles.choiceTextOn]}>{b.name}</T>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+/** زرار اختيار صغير (درجة، يوم، مدرب، وضع العرض). */
+export function Choice({ label, on, onPress, disabled }: { label: string; on: boolean; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable disabled={disabled} onPress={onPress} style={[styles.choice, on && styles.choiceOn, disabled && { opacity: 0.45 }]}>
+      <T style={[styles.choiceText, on && styles.choiceTextOn]}>{label}</T>
+    </Pressable>
+  );
+}
+
 export function TrialChip() {
   return (
     <View style={styles.trial}>
@@ -54,5 +77,9 @@ const styles = StyleSheet.create({
   tile: { flex: 1, backgroundColor: colors.card, borderRadius: radius.md, padding: 12, gap: 2, alignItems: 'center' },
   tileLabel: { fontSize: font.tiny, color: colors.textMuted, textAlign: 'center' },
   tileValue: { fontSize: font.title, fontWeight: '800' },
+  choice: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  choiceOn: { backgroundColor: colors.navyFill, borderColor: colors.navyFill },
+  choiceText: { fontSize: font.small, color: colors.text },
+  choiceTextOn: { color: '#fff', fontWeight: '700' },
   trial: { alignSelf: 'center', backgroundColor: colors.goldSoft, paddingHorizontal: 10, paddingVertical: 2, borderRadius: 10 },
 });

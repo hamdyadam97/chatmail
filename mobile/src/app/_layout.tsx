@@ -119,6 +119,8 @@ function RootStack() {
         <Stack.Screen name="branch-meetings/wka/index" />
         <Stack.Screen name="branch-meetings/wka/[id]" />
         <Stack.Screen name="branch-meetings/wka/analysis" />
+        <Stack.Screen name="branch-meetings/classes" />
+        <Stack.Screen name="branch-meetings/marketers" />
         <Stack.Screen name="chat/[id]" />
         <Stack.Screen name="chat/new" />
         <Stack.Screen name="announcements/index" />
