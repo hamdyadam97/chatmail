@@ -46,6 +46,21 @@ function tone(v: number | null): string {
   return 'text-red-700';
 }
 
+/** «الخصم من النهائي»: the points of the final an item cost ('' when none). */
+function lossText(v: number | null | undefined): string {
+  return v == null || v < 0.005 ? '' : `-${v.toFixed(2)}`;
+}
+
+function LossNote({ loss }: { loss: number | null | undefined }) {
+  const text = lossText(loss);
+  if (!text) return null;
+  return (
+    <span className="block text-[11px] font-medium text-red-600" title="الخصم من التقييم النهائي" data-testid="wka-loss">
+      <span dir="ltr">{text}</span>
+    </span>
+  );
+}
+
 const STATUS_NOTE: Partial<Record<WkaLine['status'], string>> = {
   blank: 'text-red-600',
   no_target: 'text-gray-400',
@@ -383,9 +398,12 @@ function LineRow({ line, ctx }: { line: WkaLine; ctx: Ctx }) {
             <span className="text-xs text-gray-500">المتوقع {shown(line.target)}</span>
           ))}
       </div>
-      <span className={cn('text-end text-sm font-semibold', tone(line.pct))} dir="ltr" data-testid="wka-pct">
-        {scored ? pctText(line.pct) : ''}
-      </span>
+      <div className="text-end">
+        <span className={cn('text-sm font-semibold', tone(line.pct))} dir="ltr" data-testid="wka-pct">
+          {scored ? pctText(line.pct) : ''}
+        </span>
+        <LossNote loss={line.loss} />
+      </div>
     </div>
   );
 }
@@ -405,9 +423,12 @@ function NodeBody({ node, ctx }: { node: WkaNode; ctx: Ctx }) {
                 <p className="text-xs text-gray-500">{[c.note, c.formula].filter(Boolean).join(' — ')}</p>
               </div>
               {c.weight > 0 && (
-                <span className={cn('text-base font-semibold', tone(c.pct))} dir="ltr" data-testid="wka-node-pct">
-                  {pctText(c.pct)}
-                </span>
+                <div className="text-end">
+                  <span className={cn('text-base font-semibold', tone(c.pct))} dir="ltr" data-testid="wka-node-pct">
+                    {pctText(c.pct)}
+                  </span>
+                  <LossNote loss={c.loss} />
+                </div>
               )}
             </div>
             {c.status !== 'off' && <NodeBody node={c} ctx={ctx} />}
@@ -500,6 +521,108 @@ function Proofs({ w, section }: { w: WkaMonth; section: WkaSection }) {
   );
 }
 
+function WhyBox({ node }: { node: WkaNode }) {
+  const why = node.why;
+  if (!why || node.status === 'off' || node.pct === null) return null;
+  return (
+    <div className="space-y-1 rounded-lg bg-amber-50 p-3 text-sm text-gray-800" data-testid="wka-why">
+      <p>
+        <span className="font-semibold">لماذا {pctText(node.pct)}؟ </span>
+        {why.calc}.
+      </p>
+      {why.top.length > 0 && (
+        <p>
+          <span className="font-semibold">أكثر ما خفضه: </span>
+          {why.top.map((t) => `${t.label} (${pctText(t.pct)}) خصم ${t.loss.toFixed(2)} نقطة`).join('، و')} من التقييم النهائي.
+        </p>
+      )}
+      {why.full.length > 0 && (
+        <p>
+          <span className="font-semibold">حقق النسبة الكاملة: </span>
+          {why.full.join('، ')}.
+        </p>
+      )}
+      {why.out.length > 0 && (
+        <p>
+          <span className="font-semibold">خارج الحساب: </span>
+          {why.out.map((o) => `${o.label}: ${o.reason}`).join('؛ ')}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** «لماذا X؟ خطوات الحساب» and the items that cost the final most — the same numbers as the signed report. */
+function WhyCard({ w }: { w: WkaMonth }) {
+  const { steps, reasons } = w.explain;
+  if (w.final === null) return null;
+  const rows = [...steps.sections, steps.departments, steps.visit];
+  return (
+    <Card className="space-y-3 p-4 print:break-inside-avoid" data-testid="wka-why-card">
+      <h3 className="font-semibold text-gray-900">لماذا {pctText(w.final)}؟ خطوات الحساب</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[32rem] text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 text-xs text-gray-500">
+              <th className="py-1.5 pe-2 text-start font-normal">الخطوة</th>
+              <th className="py-1.5 pe-2 text-start font-normal">الحساب</th>
+              <th className="py-1.5 pe-2 text-end font-normal">النتيجة</th>
+              <th className="py-1.5 text-end font-normal">الخصم من النهائي</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {rows.map((r) => (
+              <tr key={r.key} className={cn(['depts', 'visit'].includes(r.key) && 'bg-slate-50')} data-testid="wka-step" data-key={r.key}>
+                <td className="py-1.5 pe-2 font-medium text-gray-900">{r.label}</td>
+                <td className="py-1.5 pe-2 text-gray-600">{r.calc}</td>
+                <td className="py-1.5 pe-2 text-end font-semibold">
+                  <span dir="ltr">{pctText(r.pct)}</span>
+                </td>
+                <td className="py-1.5 text-end font-semibold text-red-700">
+                  <span dir="ltr">{lossText(r.loss)}</span>
+                </td>
+              </tr>
+            ))}
+            <tr className="bg-slate-800 text-white" data-testid="wka-step" data-key="final">
+              <td className="px-2 py-2 font-semibold">{steps.final.label}</td>
+              <td className="py-2 pe-2">{steps.final.calc}</td>
+              <td className="py-2 pe-2 text-end font-semibold">
+                <span dir="ltr">{pctText(steps.final.pct)}</span>
+              </td>
+              <td className="py-2 pe-2 text-end font-semibold">
+                <span dir="ltr">{lossText(steps.total_loss)}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {reasons.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold text-gray-900">أكثر الأسباب اللي خفضت التقييم</h4>
+          <ul className="divide-y divide-gray-100">
+            {reasons.slice(0, 5).map((r) => (
+              <li key={r.key} className="flex items-start justify-between gap-3 py-1.5 text-sm" data-testid="wka-reason">
+                <div className="min-w-0">
+                  <p className="font-medium text-gray-900">{r.label}</p>
+                  <p className="text-xs text-gray-500">{[r.path, r.basis].filter(Boolean).join(' — ')}</p>
+                </div>
+                <span className="shrink-0 font-semibold text-red-700" dir="ltr">
+                  {lossText(r.loss)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {steps.total_loss !== null && (
+        <p className="text-xs text-gray-500">
+          الخصم من النهائي = النقاط اللي خسرها التقييم النهائي بسبب البند ده لوحده. مجموع الخصومات {steps.total_loss.toFixed(2)} نقطة = الفرق بين 100% و{pctText(w.final)}.
+        </p>
+      )}
+    </Card>
+  );
+}
+
 function SectionCard({ node, section, ctx }: { node: WkaNode; section: WkaSection; ctx: Ctx }) {
   return (
     <Card className="space-y-2 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-section" data-key={section}>
@@ -509,11 +632,15 @@ function SectionCard({ node, section, ctx }: { node: WkaNode; section: WkaSectio
           <p className="text-xs text-gray-500">{[node.note, section !== 'info' && node.formula].filter(Boolean).join(' — ')}</p>
         </div>
         {section !== 'info' && (
-          <span className={cn('text-2xl font-semibold', tone(node.pct))} dir="ltr" data-testid="wka-section-pct">
-            {pctText(node.pct)}
-          </span>
+          <div className="text-end">
+            <span className={cn('text-2xl font-semibold', tone(node.pct))} dir="ltr" data-testid="wka-section-pct">
+              {pctText(node.pct)}
+            </span>
+            <LossNote loss={node.loss} />
+          </div>
         )}
       </div>
+      {section !== 'info' && <WhyBox node={node} />}
       <NodeBody node={node} ctx={ctx} />
       <Proofs w={ctx.w} section={section} />
     </Card>
@@ -1076,6 +1203,8 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
           </p>
         </Card>
       </div>
+
+      <WhyCard w={w} />
 
       {w.locked && (
         <Card className="flex items-center gap-2 border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" data-testid="wka-locked">

@@ -319,6 +319,30 @@ export interface WkaLine {
   pct: number | null;
   status: WkaStatus;
   formula: string;
+  /** Its share of the final score, and the points of the final it cost (null = out of the calculation). */
+  share?: number;
+  loss?: number | null;
+}
+
+/** «لماذا X؟» of a node: the calculation, what lowered it, what scored full and what was left out. */
+export interface WkaWhy {
+  calc: string;
+  top: Array<{ label: string; pct: number | null; loss: number }>;
+  full: string[];
+  out: Array<{ label: string; reason: string }>;
+}
+
+export interface WkaStep {
+  key: string;
+  label: string;
+  calc: string;
+  pct: number | null;
+  loss: number | null;
+}
+
+export interface WkaExplain {
+  steps: { sections: WkaStep[]; departments: WkaStep; visit: WkaStep; final: WkaStep; total_loss: number | null };
+  reasons: Array<{ key: string; label: string; path: string; basis: string; pct: number | null; loss: number }>;
 }
 
 export interface WkaNode {
@@ -330,6 +354,9 @@ export interface WkaNode {
   pct: number | null;
   status: WkaStatus;
   formula: string;
+  share?: number;
+  loss?: number | null;
+  why?: WkaWhy;
 }
 
 export function isWkaNode(x: WkaNode | WkaLine): x is WkaNode {
@@ -385,6 +412,7 @@ export interface WkaMonth extends WkaScores {
   month: string;
   trial: boolean;
   no_visit: boolean;
+  explain: WkaExplain;
   visits: WkaVisit[];
   can_schedule: boolean;
   submission: WkaSubmission | null;

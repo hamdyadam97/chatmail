@@ -27,6 +27,7 @@ from apps.branch_audits.services import branch_manager_ids, executive_ids
 from apps.org.models import Branch
 
 from . import services as s
+from . import wka_explain
 from . import wka_spec as spec
 from .models import BranchMeeting, MeetingAction, WeeklyReport, WkaConfig, WkaMember, WkaMonth, WkaProof, WkaSubmission
 from .weekly import deadline, week_of
@@ -481,7 +482,8 @@ def fmt(x) -> str:
 def _line(ln, values, targets, off, auto) -> dict:
     out = {"key": ln.key, "label": ln.label, "kind": ln.kind, "weight": ln.weight, "unit": ln.unit,
            "value": values.get(ln.key), "target": targets.get(ln.key) if ln.kind in ("target", "low") else None,
-           "std": ln.std, "of": ln.of or None, "pct": None, "status": "ok", "formula": ""}
+           "std": ln.std, "of": ln.of or None, "whole": values.get(ln.of) if ln.kind == "share" else None,
+           "pct": None, "status": "ok", "formula": ""}
     a = values.get(ln.key)
     if ln.kind in ("count", "info"):
         out["status"] = "info"
@@ -566,7 +568,9 @@ def evaluate(wka, now=None) -> dict:
 
     auto = autos(wka.branch, wka.month, now)
     auto["visit"] = month_score(wka)
-    return {"info": _node(info, values, targets, off, auto), "final": _node(final, values, targets, off, auto)}
+    result = {"info": _node(info, values, targets, off, auto), "final": _node(final, values, targets, off, auto)}
+    wka_explain.annotate(result)
+    return result
 
 
 def scores(result) -> dict:
@@ -619,6 +623,7 @@ def payload(wka, viewer, now=None) -> dict:
         "can_schedule": visits.can_schedule(viewer, wka, now),
         "info": result["info"],
         "tree": result["final"],
+        "explain": wka_explain.explain(result),
         "proofs": proofs,
         "filled": filled,
         "expected": expected,

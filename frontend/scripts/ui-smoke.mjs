@@ -3093,6 +3093,20 @@ async function main() {
       check('معيار WKA: المدير التنفيذي يحدد زيارة إشرافية عن بُعد برابط، ويسجّل محضرها وتقييمها (بأرقام عربية)، والنهائي = (الأقسام + الزيارة) ÷ 2',
         scheduled && recorded && visitPct === '90%' && halfHalf, `scheduled=${scheduled} recorded=${recorded} visit=${visitPct} final=${finalAfter} depts=${deptsAfter}`);
 
+      // «لماذا X؟»: خطوات الحساب، والزيارة (90) نصف النهائي فخصمت 5 نقط، ومجموع الخصومات = 100 − النهائي.
+      const pctTextOf = (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
+      const whyCard = xp.getByTestId('wka-why-card');
+      const whyTitle = await whyCard.locator('h3').innerText({ timeout: 10000 }).catch(() => '');
+      const visitStep = (await whyCard.locator('[data-testid="wka-step"][data-key="visit"]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+      const finalStep = (await whyCard.locator('[data-testid="wka-step"][data-key="final"]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+      const totalLoss = parseFloat((finalStep.match(/-(\d+\.\d\d)/) || [])[1] ?? 'NaN');
+      const sectionWhy = await xp.locator('[data-testid="wka-section"][data-key="fin"] [data-testid="wka-why"]').innerText().catch(() => '');
+      const lossNotes = await xp.locator('[data-testid="wka-section"][data-key="fin"] [data-testid="wka-loss"]').count().catch(() => 0);
+      check('معيار WKA: «لماذا X؟» فيها خطوات الحساب، والزيارة خصمت 5 نقط من النهائي، ومجموع الخصومات = 100 − النهائي، وكل قسم فيه «لماذا» والخصم تحت كل بند',
+        whyTitle.includes(`لماذا ${pctTextOf(finalAfter)}`) && visitStep.includes('-5.00') && Math.abs(totalLoss - (100 - finalAfter)) < 0.02
+          && sectionWhy.includes('لماذا') && lossNotes > 0,
+        `title=${whyTitle} visit=${visitStep.slice(0, 60)} final=${finalStep.slice(0, 80)} why=${sectionWhy.slice(0, 40)} losses=${lossNotes}`);
+
       // مدير الفرع يقرأ المحضر ويعلّق عليه؛ بعدها المحضر مقفول، والتنفيذي يوصله إشعار.
       await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
       const mgrMinutes = await mp.getByTestId('wka-visit-minutes-text').first().innerText({ timeout: 15000 }).catch(() => '');
