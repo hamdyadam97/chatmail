@@ -3269,6 +3269,27 @@ async function main() {
         anaDepts.includes('%') && /month=\d{4}-\d{2}/.test(anaUrl) && anaTotals && aiOff && aiBtn === 0 && mgrBtn === 0,
         `depts=${anaDepts} url=${anaUrl.slice(-30)} totals=${anaTotals} aiOff=${aiOff} aiBtn=${aiBtn} mgrBtn=${mgrBtn}`);
 
+      // «تحليل الأداء» PDF: التنفيذي ينزّله، ويبعته كمراسلة لخالد (مدير الفرع) فتوصله ومعاها الملف.
+      const anaDl = xp.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await xp.getByTestId('wka-pdf-download').click({ timeout: 10000 }).catch(() => undefined);
+      const anaPdf = (await anaDl)?.suggestedFilename() ?? '';
+      await xp.getByTestId('wka-share-open').click({ timeout: 10000 }).catch(() => undefined);
+      await xp.fill('#wka-share-to', 'خالد').catch(() => undefined);
+      await xp.locator('[role="listbox"] [role="option"]:has-text("خالد الدوسري")').first().click({ timeout: 10000 }).catch(() => undefined);
+      // قائمة الاقتراحات بتفضل مفتوحة بعد الاختيار: ننقل التركيز للرسالة قبل زرار الإرسال.
+      await xp.fill('#wka-share-note', 'للاطلاع على تحليل الشهر').catch(() => undefined);
+      await xp.getByTestId('wka-share-send').click({ timeout: 10000 }).catch(() => undefined);
+      const shareSent = await xp.getByTestId('wka-share-sent').innerText({ timeout: 15000 }).catch(() => '');
+      const shareDb = await runPython(
+        'from apps.correspondence.models import Correspondence as C, EncryptedAttachment as A; from apps.accounts.models import User as U; ' +
+          'from apps.correspondence.services import can_read; ' +
+          `c = C.objects.get(reference_number=${JSON.stringify(shareSent.match(/[A-Z0-9][A-Z0-9/-]+\d/)?.[0] ?? '-')}); ` +
+          'assert can_read(U.objects.get(username="manager"), c); assert A.objects.filter(correspondence=c).count() == 1',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!shareSent) console.log(`    لقطة: ${await shot(archivist, 'wka-share')}`);
+      check('تحليل الأداء PDF: التنفيذي ينزّله ملف، ويبعته كمراسلة لمدير الفرع فتوصله بالملف مرفق',
+        anaPdf.endsWith('.pdf') && Boolean(shareSent) && shareDb, `pdf=${anaPdf} sent=${shareSent.slice(0, 60)} db=${shareDb}`);
+
       // «زيارات الفصول»: مدير الفرع يضيف مدربين بالاسم، ويسجّل زيارة للمقترح النهارده (كل البنود 4 من 5 = 80%)،
       // فتطلع 1 من 4 مطلوبة = 25% وتظهر كبند في قسم التدريب في معيار WKA؛ والتنفيذي يقرا من غير نموذج التسجيل.
       await mp.goto(`${UI}/branch-meetings?tab=classes`);

@@ -611,6 +611,14 @@ export const classVisitsApi = {
 export const wkaApi = {
   analysis: (month: string) => apiFetch<WkaAnalysisData>(`/branch-meetings/wka/analysis/?month=${month}`),
   startAi: (month: string) => apiFetch<WkaAi>('/branch-meetings/wka/analysis/ai/', { method: 'POST', body: { month } }),
+  /** «تحليل الأداء» PDF (ومعه تحليل مكتوب من تحليلاتي لو اخترته). */
+  analysisPdf: async (month: string, ai?: string | null): Promise<Blob> => {
+    const res = await rawFetch(`/branch-meetings/wka/analysis/pdf/?month=${month}${ai ? `&ai=${ai}` : ''}`, {});
+    if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+    return res.blob();
+  },
+  sendAnalysis: (body: { month: string; to_ids: string[]; cc_ids: string[]; note: string; ai?: string | null }) =>
+    apiFetch<{ correspondence_id: string; reference_number: string }>('/branch-meetings/wka/analysis/send/', { method: 'POST', body }),
   getAi: (id: string) => apiFetch<WkaAi>(`/branch-meetings/wka/analysis/ai/${id}/`),
   overview: (month: string) => apiFetch<{ month: string; trial: boolean; rows: WkaRow[] }>(`/branch-meetings/wka/overview/?month=${month}`),
   get: (id: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/`),

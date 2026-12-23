@@ -15,7 +15,7 @@ import threading
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -430,3 +430,61 @@ def analysis_dict(row) -> dict:
 def my_analyses(user, month) -> list[dict]:
     rows = WkaAnalysis.objects.filter(requested_by=user, month=s.month_start(month)).order_by("-created_at")[:10]
     return [analysis_dict(r) for r in rows]
+
+
+# --- «تحليل الأداء» PDF: download, or send as a correspondence (user decision 2026-12-23) -------------
+
+def _ai_for(user, month, ai_id) -> dict | None:
+    if not ai_id:
+        return None
+    row = get_analysis(user, ai_id)
+    d = analysis_dict(row)
+    if d["status"] != "done" or row.month != s.month_start(month):
+        raise ValidationError({"ai": "التحليل المكتوب لهذا الشهر لم يكتمل."})
+    return d
+
+
+def _pdf(user, month, ai_id=None) -> tuple[bytes, str, dict | None, dict]:
+    from . import wka_analysis_pdf
+
+    data = analyse(user, month)
+    ai = _ai_for(user, month, ai_id)
+    when = timezone.localtime(timezone.now()).strftime("%Y/%m/%d %H:%M")
+    pdf = wka_analysis_pdf.build(data, month=s.month_start(month), ai=ai, prepared_by=user.shown_name, when=when)
+    return pdf, f"تحليل أداء الفروع {month:%Y-%m}.pdf", ai, data
+
+
+def export_pdf(user, month, ai_id=None) -> tuple[bytes, str]:
+    pdf, name, ai, data = _pdf(user, month, ai_id)
+    log(actor=user, action="branch_wka_analysis_pdf", target_type="branch_wka_analysis",
+        target_id=ai["id"] if ai else None, metadata={"branches": len(data["rows"]), "ai": bool(ai)})
+    return pdf, name
+
+
+def send_pdf(user, month, *, to_ids, cc_ids=(), note: str = "", ai_id=None):
+    """The PDF as a new correspondence from the viewer to whoever they pick
+    (the correspondence's own rules decide who may receive it)."""
+    import uuid
+
+    from apps.correspondence.services import create_correspondence, store_blob
+
+    from .wka_pdf import month_label
+
+    to_ids = [str(u) for u in (to_ids or []) if u]
+    if not to_ids:
+        raise ValidationError({"to_ids": "اختار مين يستلم التحليل."})
+    pdf, name, ai, data = _pdf(user, month, ai_id)
+    label = month_label(s.month_start(month))
+    with transaction.atomic():
+        stored = store_blob(user, pdf, name=name, mime="application/pdf")
+        result = create_correspondence(
+            requester=user, to_ids=to_ids, cc_ids=[str(u) for u in cc_ids or [] if u], bcc_ids=[],
+            priority="normal", classification="normal", due_date=None, membership_id=None, client_ref=uuid.uuid4(),
+            subject=f"تحليل أداء الفروع — {label}",
+            body=str(note or "").strip()[:2000] or f"مرفق تحليل أداء الفروع لشهر {label}.",
+            attachment_ids=[str(stored.id)], send=True,
+        )
+    log(actor=user, action="branch_wka_analysis_sent", target_type="branch_wka_analysis",
+        target_id=ai["id"] if ai else None,
+        metadata={"branches": len(data["rows"]), "ai": bool(ai), "to": len(to_ids), "cc": len(cc_ids or [])})
+    return result.correspondence

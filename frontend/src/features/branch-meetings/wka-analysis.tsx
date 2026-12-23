@@ -7,10 +7,12 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowRight, ArrowUp, BarChart3, ChevronLeft, ChevronRight, Lock, Minus, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, BarChart3, ChevronLeft, ChevronRight, Download, Lock, Minus, Send, Sparkles } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
+import { saveBlob } from '../../shared/lib/download';
+import { RecipientPicker } from '../correspondence/components';
 import { wkaApi, type WkaAi, type WkaAnalysisData, type WkaAnalysisRow, type WkaScores } from './api';
 import { monthLabel, pctText, shiftMonth, thisMonth, tone, TrialBadge } from './wka';
 
@@ -298,6 +300,85 @@ function AiCard({ data }: { data: WkaAnalysisData }) {
   );
 }
 
+/** تنزيل التحليل PDF، أو إرساله كمراسلة لمن تختاره — ومعه آخر تحليل مكتوب مكتمل لو حبيت. */
+function ShareCard({ data }: { data: WkaAnalysisData }) {
+  const done = data.analyses.find((a) => a.status === 'done') ?? null;
+  const [withAi, setWithAi] = useState(true);
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<string[]>([]);
+  const [cc, setCc] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+  const ai = withAi && done ? done.id : null;
+  const download = useMutation({
+    mutationFn: () => wkaApi.analysisPdf(data.month, ai),
+    onSuccess: (blob) => saveBlob(blob, `تحليل-أداء-الفروع-${data.month}.pdf`),
+    onError: (err) => setError(toUserMessage(err, 'تعذر تنزيل الملف')),
+  });
+  const send = useMutation({
+    mutationFn: () => wkaApi.sendAnalysis({ month: data.month, to_ids: to, cc_ids: cc, note: note.trim(), ai }),
+    onSuccess: (r) => {
+      setSent(r.reference_number);
+      setOpen(false);
+      setTo([]);
+      setCc([]);
+      setNote('');
+      setError(null);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الإرسال')),
+  });
+  return (
+    <Card className="space-y-3 p-4" data-testid="wka-share-card">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex-1 font-semibold text-gray-900">التحليل كملف PDF</h3>
+        <Button size="sm" variant="outline" loading={download.isPending} onClick={() => { setError(null); download.mutate(); }} data-testid="wka-pdf-download">
+          <Download className="h-4 w-4" />
+          تنزيل PDF
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => { setSent(null); setOpen((v) => !v); }} data-testid="wka-share-open">
+          <Send className="h-4 w-4" />
+          إرسال كمراسلة
+        </Button>
+      </div>
+      {done && (
+        <label className="flex items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" checked={withAi} onChange={(e) => setWithAi(e.target.checked)} />
+          ضمّ التحليل المكتوب ({timeOf(done.created_at)})
+        </label>
+      )}
+      {open && (
+        <div className="space-y-3 border-t border-gray-100 pt-3" data-testid="wka-share-form">
+          <RecipientPicker id="wka-share-to" label="إلى" value={to} onChange={setTo} exclude={cc} />
+          <RecipientPicker id="wka-share-cc" label="نسخة" value={cc} onChange={setCc} exclude={to} />
+          <div>
+            <label htmlFor="wka-share-note" className="mb-1 block text-sm text-gray-700">رسالة مع الملف (اختياري)</label>
+            <textarea
+              id="wka-share-note"
+              value={note}
+              maxLength={2000}
+              rows={2}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end">
+            <Button size="sm" disabled={!to.length} loading={send.isPending} onClick={() => send.mutate()} data-testid="wka-share-send">
+              إرسال
+            </Button>
+          </div>
+        </div>
+      )}
+      {sent && (
+        <p className="text-sm text-emerald-700" data-testid="wka-share-sent">
+          اتبعت كمراسلة رقم <bdi>{sent}</bdi> — هتلاقيها في «المرسل».
+        </p>
+      )}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+    </Card>
+  );
+}
+
 export function WkaAnalysisPage() {
   const [params, setParams] = useSearchParams();
   const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : thisMonth();
@@ -346,6 +427,7 @@ export function WkaAnalysisPage() {
             </p>
           )}
           <AiCard data={data} />
+          <ShareCard data={data} />
           <div className="space-y-2">
             {data.rows.map((r) => (
               <BranchRow key={r.branch.id} r={r} />

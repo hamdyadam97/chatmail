@@ -7,6 +7,7 @@ import { Text } from '@/components/Text';
 import { Button, Empty, ErrorBox, Header, Loading, T } from '@/components/ui';
 import { MonthNav, ScoreTile, toneOf, TrialChip } from '@/components/wka';
 import { errorText } from '@/lib/api';
+import { openApiFile } from '@/lib/files';
 import { pctText, thisMonth, wkaApi, type WkaAi, type WkaAnalysis } from '@/lib/wka';
 import { colors, font, radius, row } from '@/lib/theme';
 
@@ -105,6 +106,7 @@ export default function WkaAnalysisScreen() {
   const [data, setData] = useState<WkaAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [opening, setOpening] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -121,7 +123,31 @@ export default function WkaAnalysisScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title="تحليل الأداء" back />
+      <Header
+        title="تحليل الأداء"
+        back
+        right={
+          data?.rows.length ? (
+            <Pressable
+              hitSlop={10}
+              disabled={opening}
+              onPress={async () => {
+                setOpening(true);
+                const done = data.analyses.find((a) => a.status === 'done');
+                try {
+                  await openApiFile(`/branch-meetings/wka/analysis/pdf/?month=${month}${done ? `&ai=${done.id}` : ''}`, `تحليل أداء الفروع ${month}.pdf`);
+                } catch (err) {
+                  Alert.alert('تعذر فتح الملف', errorText(err));
+                } finally {
+                  setOpening(false);
+                }
+              }}
+            >
+              {opening ? <ActivityIndicator color={colors.navy} /> : <Text style={{ color: colors.navy, fontWeight: '700' }}>PDF</Text>}
+            </Pressable>
+          ) : null
+        }
+      />
       <MonthNav
         month={month}
         onChange={(m) => {

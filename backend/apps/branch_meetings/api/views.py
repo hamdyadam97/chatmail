@@ -661,6 +661,45 @@ class WkaAnalysisView(APIView):
                          "analyses": wka_analysis.my_analyses(request.user, month)})
 
 
+class WkaAnalysisPdfView(APIView):
+    """GET ?month=YYYY-MM[&ai=<id>]: «تحليل الأداء» as a PDF (with one of my
+    finished AI write-ups of that month, if chosen)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from urllib.parse import quote
+
+        from django.http import HttpResponse
+
+        month = _month(request)
+        pdf, name = wka_analysis.export_pdf(request.user, month, request.query_params.get("ai") or None)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        response["Content-Disposition"] = (f'attachment; filename="wka-analysis-{month:%Y-%m}.pdf"; '
+                                           f"filename*=UTF-8''{quote(name)}")
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class WkaAnalysisSendView(APIView):
+    """POST {month, to_ids, cc_ids?, note?, ai?}: the same PDF as a new correspondence."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        body = request.data or {}
+        raw = str(body.get("month") or "")
+        try:
+            month = date.fromisoformat(f"{raw}-01")
+        except ValueError:
+            raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
+        to_ids, cc_ids = body.get("to_ids") or [], body.get("cc_ids") or []
+        if not isinstance(to_ids, list) or not isinstance(cc_ids, list) or len(to_ids) + len(cc_ids) > 50:
+            raise ValidationError({"to_ids": "قائمة المستلمين غير صالحة."})
+        c = wka_analysis.send_pdf(request.user, month, to_ids=to_ids, cc_ids=cc_ids,
+                                  note=str(body.get("note") or ""), ai_id=body.get("ai") or None)
+        return Response({"correspondence_id": str(c.id), "reference_number": c.reference_number},
+                        status=status.HTTP_201_CREATED)
+
+
 class WkaAiView(APIView):
     """POST {month: "YYYY-MM"}: «حلّل بالذكاء الاصطناعي» — starts it (in the
     background) and returns it pending; GET <id> while it runs."""

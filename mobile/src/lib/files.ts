@@ -64,6 +64,36 @@ export async function openAttachment(ref: FileRef): Promise<void> {
   }
 }
 
+/** ملف يبنيه الخادم عند الطلب (مثل «تحليل الأداء» PDF): يتنزّل كل مرة جديد ويتفتح بعارض النظام. */
+export async function openApiFile(path: string, name: string, mime = 'application/pdf'): Promise<void> {
+  const target = new File(folder(), `${Date.now()}-${safeName(name)}`);
+  const attempt = async () => {
+    const file = await File.downloadFileAsync(`${API_BASE}${path}`, target, { headers: await authHeaders(), idempotent: true });
+    if (file.size < 512) {
+      const text = await file.text().catch(() => '');
+      if (text.startsWith('{')) {
+        file.delete();
+        throw new ApiError(401, null);
+      }
+    }
+    return file;
+  };
+  let file: File;
+  try {
+    file = await attempt();
+  } catch {
+    if (!(await refreshSession().catch(() => false))) throw new ApiError(0, null, 'تعذر تنزيل الملف — تأكد من الإنترنت وحاول مرة أخرى');
+    file = await attempt().catch(() => {
+      throw new ApiError(0, null, 'تعذر تنزيل الملف — تأكد من الإنترنت وحاول مرة أخرى');
+    });
+  }
+  try {
+    await file.preview({ title: name, mimeType: mime });
+  } catch {
+    await Sharing.shareAsync(file.uri, { mimeType: mime, dialogTitle: name });
+  }
+}
+
 /** عند الخروج: لا تبقى ملفات الحساب على الهاتف. */
 export function clearDownloads(): void {
   try {
