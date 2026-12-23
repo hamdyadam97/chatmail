@@ -37,6 +37,7 @@ import {
 import { BranchWkaPage, WkaOverview } from './wka';
 import { WkaAnalysisPage } from './wka-analysis';
 import { ClassVisitsTab } from './class-visits';
+import { scoreText, scoreTone, WeekEvalCard, WeekEvalConfig } from './week-eval';
 
 export function useBranchMeetingsMeta(enabled = true) {
   return useQuery({ queryKey: ['branch-meetings', 'meta'], queryFn: branchMeetingsApi.meta, staleTime: 5 * 60_000, enabled });
@@ -755,6 +756,7 @@ function WeeklyOverview() {
                 <th className="px-3 py-2">التوصيات المنجزة</th>
                 <th className="px-3 py-2">نسبة الإنجاز</th>
                 <th className="px-3 py-2">التسليم</th>
+                <th className="px-3 py-2">تقييم الأسبوع</th>
                 <th className="px-3 py-2" />
               </tr>
             </thead>
@@ -776,6 +778,9 @@ function WeeklyOverview() {
                   <td className={cn('px-3 py-2 text-center text-xs', r.submitted_at ? (r.late ? 'text-amber-700' : 'text-emerald-700') : r.late ? 'text-red-700' : 'text-gray-500')}>
                     {r.submitted_at ? (r.late ? 'سُلّم متأخرًا' : 'سُلّم') : r.late ? 'متأخر — لم يُسلّم' : 'لم يُسلّم بعد'}
                   </td>
+                  <td className={cn('px-3 py-2 text-center font-semibold', scoreTone(r.score, data.evaluation.alert))} dir="ltr" data-testid="bm-weekly-score">
+                    {scoreText(r.score)}
+                  </td>
                   <td className="px-3 py-2 text-center">
                     {r.report_id && (
                       <Link to={`/branch-meetings/weekly/${r.report_id}`} className="text-sm font-medium text-primary-700 hover:underline" data-testid="bm-weekly-open">
@@ -787,9 +792,10 @@ function WeeklyOverview() {
               ))}
             </tbody>
           </table>
-          <p className="p-3 text-xs text-gray-500">نسبة الإنجاز = التوصيات اللي تمت لحد آخر الأسبوع ÷ توصيات الأسبوع (ومعها المفتوح من قبله)، من غير الملغاة.</p>
+          <p className="p-3 text-xs text-gray-500">نسبة الإنجاز = التوصيات اللي تمت لحد آخر الأسبوع ÷ توصيات الأسبوع (ومعها المفتوح من قبله)، من غير الملغاة. تقييم الأسبوع من الاجتماعات وتقارير الأقسام والتوصيات والتقرير الأسبوعي وزيارات الفصول — افتح التقرير تشوف التفاصيل.</p>
         </Card>
       )}
+      {data?.evaluation.can_edit && <WeekEvalConfig settings={data.evaluation} />}
     </div>
   );
 }
@@ -1570,6 +1576,7 @@ function WeeklyPage({ id }: { id: string }) {
           طباعة
         </Button>
       </div>
+      <WeekEvalCard ev={r.evaluation} />
       <div className="grid gap-3 sm:grid-cols-3">
         <Card className="p-4">
           <p className="text-xs text-gray-500">نسبة الإنجاز</p>

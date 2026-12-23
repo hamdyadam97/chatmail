@@ -99,6 +99,7 @@ class Notification(models.Model):
         ("branch_wka_due", "تذكير بتسليم تقييم WKA"),
         ("branch_wka_submitted", "تسليم تقييم WKA بتوقيع التعهد"),
         ("branch_wka_reopened", "إعادة فتح تقييم WKA للتعديل"),
+        ("branch_week_low", "تنبيه — تقييم الأسبوع لفرع منخفض"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

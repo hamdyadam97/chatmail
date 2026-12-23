@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import class_visits, services, visits, weekly, wka, wka_analysis, wka_spec, wka_submit
+from .. import class_visits, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec, wka_submit
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -497,8 +497,21 @@ class WeeklyOverviewView(APIView):
 
     def get(self, request):
         start = weekly.week_of(_week(request))
+        cfg = services.config()
         return Response({"week_start": start.isoformat(), "week_end": (start + timedelta(days=6)).isoformat(),
-                         "rows": weekly.overview(request.user, week=start)})
+                         "rows": weekly.overview(request.user, week=start),
+                         "evaluation": {"weights": week_eval.weights(cfg), "alert": week_eval.alert_line(cfg),
+                                        "parts": [{"key": k, "label": label} for k, label, _w in week_eval.PARTS],
+                                        "can_edit": services.can_manage(request.user)}})
+
+
+class WeekEvalConfigView(APIView):
+    """PUT {weights?: {part: 0–100}, alert?: 1–100}: «تقييم الأسبوع» (the executive and the administrators)."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request):
+        d = request.data or {}
+        return Response(week_eval.save_config(request.user, weights_=d.get("weights"), alert=d.get("alert")))
 
 
 class WeeklyView(APIView):

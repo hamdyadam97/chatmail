@@ -127,6 +127,21 @@ export interface WeeklyReport {
   late: boolean;
   can_edit: boolean;
   can_submit: boolean;
+  evaluation: WeekEvaluation;
+}
+
+export interface WeekEvaluation {
+  score: number | null;
+  line: number;
+  week_start: string;
+  parts: Array<{ key: string; label: string; weight: number; pct: number | null; detail: string }>;
+}
+
+export interface WeekEvalSettings {
+  weights: Record<string, number>;
+  alert: number;
+  parts: Array<{ key: string; label: string }>;
+  can_edit: boolean;
 }
 
 export interface WeeklyRow {
@@ -140,6 +155,7 @@ export interface WeeklyRow {
   achievement: number | null;
   submitted_at: string | null;
   late: boolean;
+  score: number | null;
 }
 
 export interface Attendance {
@@ -614,7 +630,9 @@ export const branchMeetingsApi = {
   settleAction: (actionId: string, status: MeetingAction['status']) =>
     apiFetch<{ id: string; status: string }>(`/branch-meetings/actions/${actionId}/`, { method: 'POST', body: { status } }),
   weeklyOverview: (week: string) =>
-    apiFetch<{ week_start: string; week_end: string; rows: WeeklyRow[] }>(`/branch-meetings/weekly/overview/?week=${week}`),
+    apiFetch<{ week_start: string; week_end: string; rows: WeeklyRow[]; evaluation: WeekEvalSettings }>(`/branch-meetings/weekly/overview/?week=${week}`),
+  weekEvalConfig: (body: { weights?: Record<string, number>; alert?: number }) =>
+    apiFetch<{ weights: Record<string, number>; alert: number }>('/branch-meetings/week-evaluation/', { method: 'PUT', body }),
   weekly: (id: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/`),
   weeklyNotes: (id: string, notes: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/`, { method: 'PUT', body: { notes } }),
   weeklySubmit: (id: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/submit/`, { method: 'POST', body: {} }),

@@ -33,6 +33,7 @@ urlpatterns = [
     path("wka/<uuid:wka_id>/proofs/<uuid:proof_id>/", views.WkaProofDetailView.as_view(), name="branch-wka-proof"),
     path("wka/<uuid:wka_id>/<str:action>/", views.WkaEditView.as_view(), name="branch-wka-edit"),
     path("class-visits/", views.ClassVisitsView.as_view(), name="branch-class-visits"),
+    path("week-evaluation/", views.WeekEvalConfigView.as_view(), name="branch-week-eval-config"),
     path("class-visits/config/", views.ClassVisitConfigView.as_view(), name="branch-class-visits-config"),
     path("class-visits/trainers/", views.TrainersView.as_view(), name="branch-trainers"),
     path("class-visits/trainers/<uuid:trainer_id>/", views.TrainerDetailView.as_view(), name="branch-trainer"),

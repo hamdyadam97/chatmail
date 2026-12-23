@@ -100,6 +100,7 @@ TITLES = {
     "branch_wka_due": "وقّع التعهد وسلّم تقييم WKA لفرعك عن الشهر الماضي",
     "branch_wka_submitted": "سلّم مدير الفرع تقييم WKA الشهري بتوقيع التعهد",
     "branch_wka_reopened": "أعاد المدير التنفيذي فتح تقييم WKA لفرعك للتعديل",
+    "branch_week_low": "تقييم الأسبوع لفرع نزل تحت الحد أو بيقل أسبوعين ورا بعض — راجع التقرير الأسبوعي",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

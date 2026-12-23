@@ -78,6 +78,9 @@ class MeetingConfig(models.Model):
     remote_days = models.PositiveSmallIntegerField(default=4)         # «عن بُعد» days a month, per person
     absence_limit = models.PositiveSmallIntegerField(default=3)       # misses a month before a «إنذار»
     radius_m = models.PositiveSmallIntegerField(default=150)
+    # «تقييم الأسبوع» (2026-12-23): {part: weight} (empty = the defaults) and the alert line.
+    week_weights = models.JSONField(default=dict, blank=True)
+    week_alert = models.PositiveSmallIntegerField(default=70)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

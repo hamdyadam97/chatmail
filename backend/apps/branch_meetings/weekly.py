@@ -287,6 +287,7 @@ def report_payload(report, viewer, now=None) -> dict:
         "can_edit": is_manager and report.submitted_at is None,
         "can_submit": is_manager and report.submitted_at is None and today >= submit_from(start, cfg),
         "submit_from": submit_from(start, cfg).isoformat(),
+        "evaluation": week_eval.evaluate(branch, start, now, cfg),
     }
 
 
@@ -367,6 +368,7 @@ def overview(user, *, week: date, now=None) -> list[dict]:
             "achievement": _rate(done, total),
             "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
             "late": report.late or (report.submitted_at is None and today > deadline(start)),
+            "score": week_eval.evaluate(b, start, now, cfg)["score"],
         })
     return rows
 
@@ -396,3 +398,6 @@ def sweep(now=None) -> int:
         notify(managers, "branch_weekly_due", ref_type=REF, ref_id=report.id)
         sent += 1
     return sent
+
+
+from . import week_eval  # noqa: E402 — it imports this module

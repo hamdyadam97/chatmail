@@ -3008,6 +3008,22 @@ async function main() {
       await xp.goto(`${UI}/branch-meetings/weekly/${weeklyId}`);
       const execNotes = await xp.getByTestId('bm-weekly-notes-text').innerText({ timeout: 15000 }).catch(() => '');
       check('متابعة الفروع: المدير التنفيذي يقرأ التقرير الأسبوعي المسلَّم وملاحظات المدير', execNotes.includes('انتقل للقاعة الثانية'), `notes=${execNotes.slice(0, 30)}`);
+      // «تقييم الأسبوع»: كارت في التقرير بالبنود الخمسة والاجتماعات محسوبة، وعمود في المقارنة، وأوزان للتنفيذي.
+      const weekScore = (await xp.getByTestId('bm-week-eval-score').innerText({ timeout: 15000 }).catch(() => '')).trim();
+      const weekParts = await xp.getByTestId('bm-week-eval-part').count().catch(() => 0);
+      const weekMeetings = (await xp.locator('[data-testid="bm-week-eval-part"][data-key="meetings"]').innerText().catch(() => ''));
+      await xp.goto(`${UI}/branch-meetings?tab=weekly`);
+      await xp.getByRole('button', { name: 'الأسبوع السابق' }).waitFor({ timeout: 15000 }).catch(() => undefined);
+      let overviewScore = '';
+      for (let i = 0; i < 3 && !overviewScore.includes('%'); i += 1) {
+        overviewScore = (await xp.locator('[data-testid="bm-weekly-row"][data-branch*="الرياض"] [data-testid="bm-weekly-score"]').first()
+          .innerText({ timeout: 5000 }).catch(() => '')).trim();
+        if (!overviewScore.includes('%')) await xp.getByRole('button', { name: 'الأسبوع السابق' }).click().catch(() => undefined);
+      }
+      const weekConfig = await xp.getByTestId('bm-week-eval-config-open').isVisible().catch(() => false);
+      check('تقييم الأسبوع: كارت في التقرير الأسبوعي بالبنود الخمسة (الاجتماعات محسوبة) وعمود في مقارنة الفروع، وأوزان للمدير التنفيذي',
+        /%$/.test(weekScore) && weekParts === 5 && weekMeetings.includes('%') && overviewScore.includes('%') && weekConfig,
+        `score=${weekScore} parts=${weekParts} meetings=${weekMeetings.replace(/\s+/g, ' ').slice(0, 40)} overview=${overviewScore} config=${weekConfig}`);
       await runPython('from apps.branch_meetings.models import MeetingConfig; MeetingConfig.objects.filter(pk=1).update(off_days=[])').catch(() => undefined);
 
       // معيار WKA: التنفيذي يفتح تقييم الشهر لفرع الرياض ويحدد المتوقع (بأرقام عربية).
