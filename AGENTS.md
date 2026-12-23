@@ -275,6 +275,7 @@ cd frontend && npm run test:ui          # الواجهة الحقيقية في E
   - **الأرقام اللي بتتابع**: `WkaConfig.marketer_metrics`، `PUT marketers/config/` للتنفيذي.
   - الـAPI: `GET/POST marketers/`، `PUT/DELETE marketers/<id>/` ({week, values} أو {month, targets})، `PUT marketers/config/`. الترحيل branch_meetings/0013.
   - الاختبارات: `test_branch_marketers.py` 3 pytest (مين يشوف ومين يعدّل، الاسم المكرر، الختم، المستهدف للمدير والتنفيذي بس، الأسابيع المفتوحة، رقم سالب ⇒ 400، «12,500»، التقييم 100 ثم 65، الشهر 48.8، المجموع جنب WKA، الشيل، القفل، تعديل الأرقام) — **509**؛ ui-smoke +1 (يضيف مسوّق، يحدد المستهدف، يدخل الأسبوع ⇒ 100%، والمجموع جنب بنده في WKA) — **198/198 على SQLite**. PostgreSQL لم يُشغَّل (WSL من غير توزيعة).
+- تم (2026-12-23، «عندي البوستجري موجود على لاراجون، ليه نعمله تاني؟… مش عايز ده») — **فحص PostgreSQL بقى على PostgreSQL بتاع لاراجون** (18، المنفذ 5432)، مش WSL. WSL ملوش توزيعة، والمستخدم مش عايز يسطبها عشان المساحة، ومحتاجينها بس لو هنبني APK جديد. الخطوات: قاعدة `correspondence_check` جديدة مع كل تشغيل يملكها `corr_owner`، والـmigrate بـ`corr_owner`، وبعدها `grants.sql`، وبعدها `UI_SMOKE_DATABASE_URL=postgresql://corr_app@localhost:5432/correspondence_check npm run test:ui`. أول تشغيل كان على كل شغل النهارده (تحليل الأداء، زيارات الفصول، تقييم الأسبوع، أرقام المسوقين؛ الترحيلات لحد branch_meetings/0013 و notifications/0030) — **198/198 بـ`corr_app`**، و`audit_logs` من غير UPDATE.
 - البنود التالية تاريخية؛ كل ما فيها عن MLS/الأجهزة/الاستعادة/الفك على الجهاز استُبدل بما سبق.
 
 - تم: المرحلة الأولى (حزمة التصميم في `docs/phase1/`).
