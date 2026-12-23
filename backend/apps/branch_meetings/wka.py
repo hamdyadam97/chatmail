@@ -27,7 +27,7 @@ from apps.org.models import Branch
 
 from . import services as s
 from . import wka_spec as spec
-from .models import BranchMeeting, MeetingAction, WeeklyReport, WkaConfig, WkaMember, WkaMonth, WkaProof
+from .models import BranchMeeting, MeetingAction, WeeklyReport, WkaConfig, WkaMember, WkaMonth, WkaProof, WkaSubmission
 from .weekly import deadline, week_of
 
 REF = "branch_wka"
@@ -146,6 +146,19 @@ def is_editable(wka, now=None) -> bool:
     return s.local_today(now) <= editable_until(wka.month)
 
 
+def latest_submission(wka) -> WkaSubmission | None:
+    return (WkaSubmission.objects.filter(wka=wka).select_related("file", "submitted_by", "reopened_by")
+            .order_by("-version").first())
+
+
+def is_locked(wka) -> bool:
+    """Submitted with the signed pledge and not reopened: nothing changes."""
+    return WkaSubmission.objects.filter(wka=wka, reopened_at__isnull=True).exists()
+
+
+LOCKED = "التقييم مسلَّم بتوقيع التعهد — التعديل بعد ما المدير التنفيذي يعيد فتحه."
+
+
 def _seed(wka) -> None:
     rows = [(uid, "manager") for uid in branch_manager_ids(wka.branch)]
     rows += [(uid, "regional") for uid in s.regional_ids(wka.branch)]
@@ -239,6 +252,8 @@ def _check_window(user, wka, now, who: str) -> None:
         raise PermissionDenied("المدير التنفيذي يحدد المستهدف وما لا ينطبق.")
     if not is_editable(wka, now):
         raise s.Conflict("انتهت مدة تعديل تقييم هذا الشهر.")
+    if is_locked(wka):
+        raise s.Conflict(LOCKED)
 
 
 def save_values(user, wka, values: dict, now=None) -> WkaMonth:
@@ -341,7 +356,9 @@ def remove_proof(user, wka, proof_id, now=None) -> None:
 
 
 def can_download_proof(user, stored_file) -> bool:
-    return WkaProof.objects.filter(file=stored_file, wka__members__user=user).exists()
+    """A «كشف إثبات» or a signed report of a month: its members."""
+    return (WkaProof.objects.filter(file=stored_file, wka__members__user=user).exists()
+            or WkaSubmission.objects.filter(file=stored_file, wka__members__user=user).exists())
 
 
 # --- what the system computes ------------------------------------------------------------------
@@ -523,7 +540,7 @@ def _filled(result) -> tuple[int, int]:
 def payload(wka, viewer, now=None) -> dict:
     from apps.correspondence.services import file_meta
 
-    from . import visits
+    from . import visits, wka_submit
 
     cfg = config()
     result = evaluate(wka, now)
@@ -548,8 +565,9 @@ def payload(wka, viewer, now=None) -> dict:
         "filled": filled,
         "expected": expected,
         "editable_until": editable_until(wka.month).isoformat(),
-        "can_edit": editable and str(viewer.id) in managers,
-        "can_target": editable and s.is_executive(viewer),
+        "can_edit": editable and str(viewer.id) in managers and not is_locked(wka),
+        "can_target": editable and s.is_executive(viewer) and not is_locked(wka),
+        **wka_submit.payload_part(wka, viewer, now),
         "values_at": wka.values_at.isoformat() if wka.values_at else None,
         "targets_at": wka.targets_at.isoformat() if wka.targets_at else None,
     }
@@ -575,6 +593,7 @@ def overview(user, *, month: date, now=None) -> list[dict]:
             **scores(result),
             "filled": filled,
             "expected": expected,
+            "submitted": is_locked(wka),
         })
     rows.sort(key=lambda r: (r["departments"] is None, -(r["departments"] or 0)))
     return rows

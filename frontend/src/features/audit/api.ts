@@ -89,6 +89,8 @@ export const ACTION_LABELS: Record<string, string> = {
   branch_visit_recorded: 'تسجيل محضر وتقييم زيارة إشرافية',
   branch_visit_answered: 'رد مدير الفرع على محضر الزيارة الإشرافية',
   branch_visit_cancelled: 'إلغاء زيارة إشرافية',
+  branch_wka_submitted: 'تسليم تقييم WKA بتوقيع التعهد',
+  branch_wka_reopened: 'إعادة فتح تقييم WKA للتعديل',
   branch_meeting_decisions: 'كتابة قرارات الاجتماع اليومي',
   branch_meeting_confirmed: 'تأكيد محضر الاجتماع اليومي',
   branch_meeting_closed: 'قفل محضر الاجتماع اليومي',

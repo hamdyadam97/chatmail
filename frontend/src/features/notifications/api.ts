@@ -72,7 +72,10 @@ export type NotificationKind =
   | 'branch_visit_recorded'
   | 'branch_visit_answered'
   | 'branch_visit_record_due'
-  | 'branch_visit_overdue';
+  | 'branch_visit_overdue'
+  | 'branch_wka_due'
+  | 'branch_wka_submitted'
+  | 'branch_wka_reopened';
 
 export interface AppNotification {
   id: string;

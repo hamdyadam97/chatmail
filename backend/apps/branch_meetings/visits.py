@@ -78,17 +78,17 @@ def local_day(v):
 
 
 def can_record(user, v, now=None) -> bool:
-    return (v.status in ("scheduled", "recorded") and v.response == "" and s.is_executive(user)
+    return (not w.is_locked(v.wka) and v.status in ("scheduled", "recorded") and v.response == "" and s.is_executive(user)
             and w.is_member(user, v.wka) and s.local_today(now) >= local_day(v) and w.is_editable(v.wka, now))
 
 
 def can_respond(user, v, now=None) -> bool:
-    return (v.status == "recorded" and v.response == "" and str(user.id) in set(branch_manager_ids(v.branch))
+    return (not w.is_locked(v.wka) and v.status == "recorded" and v.response == "" and str(user.id) in set(branch_manager_ids(v.branch))
             and w.is_member(user, v.wka) and w.is_editable(v.wka, now))
 
 
 def can_cancel(user, v, now=None) -> bool:
-    return v.status == "scheduled" and s.is_executive(user) and w.is_member(user, v.wka) and w.is_editable(v.wka, now)
+    return not w.is_locked(v.wka) and v.status == "scheduled" and s.is_executive(user) and w.is_member(user, v.wka) and w.is_editable(v.wka, now)
 
 
 def _ref(u):
@@ -125,7 +125,7 @@ def month_visits(wka, viewer, now=None) -> list[dict]:
 
 
 def can_schedule(user, wka, now=None) -> bool:
-    return s.is_executive(user) and w.is_member(user, wka) and w.is_editable(wka, now)
+    return not w.is_locked(wka) and s.is_executive(user) and w.is_member(user, wka) and w.is_editable(wka, now)
 
 
 # --- actions --------------------------------------------------------------------------------
@@ -150,6 +150,8 @@ def schedule(user, wka, *, at, mode: str, link: str = "", now=None) -> Superviso
         raise ValidationError({"at": "موعد الزيارة يكون في شهر التقييم نفسه."})
     if not w.is_editable(wka, now):
         raise s.Conflict("انتهت مدة تعديل تقييم هذا الشهر.")
+    if w.is_locked(wka):
+        raise s.Conflict(w.LOCKED)
     v = SupervisoryVisit(wka=wka, branch=wka.branch, scheduled_at=at, mode=mode, created_by=user)
     if mode == "remote" and link:
         v.link_enc = vault.seal_json({"url": link}, purpose="branch-visit-link", owner=v.id)

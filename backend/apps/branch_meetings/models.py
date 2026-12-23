@@ -500,3 +500,30 @@ class SupervisoryVisit(models.Model):
     class Meta:
         db_table = "branch_wka_visits"
         indexes = [models.Index(fields=["branch", "status", "scheduled_at"], name="idx_branch_visit")]
+
+
+class WkaSubmission(models.Model):
+    """«توقيع التعهد وتسليم التقييم» (WKA phase 3): after the month ends the branch
+    manager signs the template's pledge (password + saved signature) and the
+    month's evaluation goes, as a signed PDF, in a correspondence to the
+    executives (CC the regional managers). The month is then locked until an
+    executive reopens it with a reason; every version is kept."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    wka = models.ForeignKey(WkaMonth, on_delete=models.PROTECT, related_name="submissions")
+    version = models.PositiveSmallIntegerField()
+    file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    correspondence = models.ForeignKey("correspondence.Correspondence", on_delete=models.PROTECT, null=True,
+                                       blank=True, related_name="+")
+    final = models.FloatField(null=True, blank=True)  # the scores at signing (numbers only, for the overview)
+    departments = models.FloatField(null=True, blank=True)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    submitted_at = models.DateTimeField()
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    reopened_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    reopen_enc = models.BinaryField(null=True, blank=True)  # the executive's reason, sealed
+
+    class Meta:
+        db_table = "branch_wka_submissions"
+        constraints = [models.UniqueConstraint(fields=["wka", "version"], name="uq_branch_wka_submission")]

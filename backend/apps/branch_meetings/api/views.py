@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services, visits, weekly, wka, wka_spec
+from .. import services, visits, weekly, wka, wka_spec, wka_submit
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -649,8 +649,20 @@ class WkaDetailView(APIView):
 
 class WkaEditView(APIView):
     """PUT values {values: {key: number|null}} (the manager) | targets {targets:
-    {key: number|null}} | off {off: [keys]} (the executive)."""
+    {key: number|null}} | off {off: [keys]} (the executive).
+    POST submit {password} (the manager signs the pledge) | reopen {reason}
+    (the executive)."""
     permission_classes = [IsAuthenticated]
+
+    def post(self, request, wka_id, action):
+        w = wka.get_month(request.user, wka_id=wka_id)
+        if action == "submit":
+            wka_submit.submit(request.user, w, password=str(request.data.get("password") or ""))
+        elif action == "reopen":
+            wka_submit.reopen(request.user, w, reason=str(request.data.get("reason") or ""))
+        else:
+            return Response({"detail": "إجراء غير معروف."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(wka.payload(wka.get_month(request.user, wka_id=wka_id), request.user))
 
     def put(self, request, wka_id, action):
         w = wka.get_month(request.user, wka_id=wka_id)

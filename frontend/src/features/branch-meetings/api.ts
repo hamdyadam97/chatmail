@@ -365,6 +365,18 @@ export interface WkaVisit {
   can_cancel: boolean;
 }
 
+export interface WkaSubmission {
+  id: string;
+  version: number;
+  file: AttachmentMeta;
+  correspondence_id: string | null;
+  submitted_at: string;
+  submitted_by: UserRef | null;
+  reopened_at: string | null;
+  reopened_by: UserRef | null;
+  reopen_reason: string;
+}
+
 export interface WkaMonth extends WkaScores {
   id: string;
   branch: BranchRef;
@@ -373,6 +385,14 @@ export interface WkaMonth extends WkaScores {
   no_visit: boolean;
   visits: WkaVisit[];
   can_schedule: boolean;
+  submission: WkaSubmission | null;
+  versions: number;
+  locked: boolean;
+  month_over: boolean;
+  can_submit: boolean;
+  can_reopen: boolean;
+  submit_blockers: string[];
+  pledge: string;
   info: WkaNode;
   tree: WkaNode;
   proofs: Record<WkaSection, WkaProof[]>;
@@ -390,6 +410,7 @@ export interface WkaRow extends WkaScores {
   wka_id: string;
   filled: number;
   expected: number;
+  submitted: boolean;
 }
 
 export interface WkaConfig {
@@ -427,6 +448,8 @@ export const wkaApi = {
   respondVisit: (visitId: string, comment: string) =>
     apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/respond/`, { method: 'POST', body: { comment } }),
   cancelVisit: (visitId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/cancel/`, { method: 'POST', body: {} }),
+  submit: (id: string, password: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/submit/`, { method: 'POST', body: { password } }),
+  reopen: (id: string, reason: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/reopen/`, { method: 'POST', body: { reason } }),
   config: () => apiFetch<WkaConfig>('/branch-meetings/wka/config/'),
   saveConfig: (body: { overrides?: Record<string, number>; programs?: Array<{ key?: string; label: string }>; trial?: boolean }) =>
     apiFetch<WkaConfig>('/branch-meetings/wka/config/', { method: 'PUT', body }),

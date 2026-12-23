@@ -7,11 +7,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Paperclip, Plus, Printer, X } from 'lucide-react';
+import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, Mail, Paperclip, PenLine, Plus, Printer, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { downloadAttachment } from '../correspondence/content';
+import { SignatureManager } from '../approvals/SignaturePad';
 import { isWkaNode, wkaApi, type WkaConfig, type WkaLine, type WkaMonth, type WkaNode, type WkaProof, type WkaSection, type WkaVisit } from './api';
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -119,6 +120,12 @@ export function WkaOverview({ canConfig }: { canConfig: boolean }) {
                       {pctText(r.final)}
                     </span>
                     {r.visit === null && <span className="block text-[11px] text-gray-500">بدون زيارة إشرافية</span>}
+                    {r.submitted && (
+                      <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" data-testid="wka-row-submitted">
+                        <Lock className="h-3 w-3" />
+                        مسلَّم بالتعهد
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-center text-xs text-gray-600">
                     {r.filled} من {r.expected}
@@ -745,6 +752,152 @@ function VisitsCard({ w, onDone }: { w: WkaMonth; onDone: (next: WkaMonth) => vo
   );
 }
 
+const STAMP = new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+
+function SubmitCard({ w, onDone }: { w: WkaMonth; onDone: (next: WkaMonth) => void }) {
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
+  const [reopening, setReopening] = useState(false);
+  const [busyFile, setBusyFile] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = useMutation({
+    mutationFn: () => wkaApi.submit(w.id, password),
+    onSuccess: (next) => {
+      onDone(next);
+      setPassword('');
+      setError(null);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر التسليم')),
+  });
+  const reopen = useMutation({
+    mutationFn: () => wkaApi.reopen(w.id, reason),
+    onSuccess: (next) => {
+      onDone(next);
+      setReason('');
+      setReopening(false);
+      setError(null);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر إعادة الفتح')),
+  });
+  const sub = w.submission;
+  if (!sub && !w.can_submit && !(w.pledge && w.month_over === false)) return null;
+  return (
+    <Card className="space-y-3 p-4 print:hidden" data-testid="wka-submit">
+      <h3 className="flex items-center gap-2 font-semibold text-gray-900">
+        <PenLine className="h-4 w-4" />
+        تعهد مسؤول الفرع وتسليم التقييم
+      </h3>
+      {sub && (
+        <div className={cn('space-y-2 rounded-lg border p-3 text-sm', w.locked ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50')} data-testid="wka-submission" data-locked={String(w.locked)}>
+          <p className={w.locked ? 'text-emerald-800' : 'text-amber-900'}>
+            {w.locked
+              ? `مسلَّم بتوقيع التعهد — ${sub.submitted_by?.full_name ?? ''}، ${STAMP.format(new Date(sub.submitted_at))}${sub.version > 1 ? ` (نسخة ${sub.version})` : ''}. التقييم مقفول.`
+              : `أعاد ${sub.reopened_by?.full_name ?? 'المدير التنفيذي'} فتح التقييم للتعديل${sub.reopened_at ? ` — ${STAMP.format(new Date(sub.reopened_at))}` : ''}. بعد التعديل وقّع التعهد وسلّمه تاني.`}
+          </p>
+          {!w.locked && sub.reopen_reason && (
+            <p className="whitespace-pre-wrap text-amber-900" data-testid="wka-reopen-reason">
+              السبب: {sub.reopen_reason}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              loading={busyFile}
+              data-testid="wka-submission-pdf"
+              onClick={async () => {
+                setBusyFile(true);
+                try {
+                  await downloadAttachment(sub.file);
+                } catch (err) {
+                  setError(toUserMessage(err, 'تعذر التنزيل'));
+                } finally {
+                  setBusyFile(false);
+                }
+              }}
+            >
+              <Download className="h-4 w-4" />
+              {w.locked ? 'تقرير التقييم الموقّع (PDF)' : `النسخة ${sub.version} الموقّعة (PDF)`}
+            </Button>
+            {sub.correspondence_id && (
+              <Link to={`/correspondence/${sub.correspondence_id}`} className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" data-testid="wka-submission-mail">
+                <Mail className="h-4 w-4" />
+                المراسلة المرسلة
+              </Link>
+            )}
+            {w.can_reopen && !reopening && (
+              <Button size="sm" variant="ghost" onClick={() => setReopening(true)} data-testid="wka-reopen">
+                إعادة فتح للتعديل
+              </Button>
+            )}
+          </div>
+          {reopening && (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!reason.trim()) return setError('اكتب سبب إعادة الفتح.');
+                reopen.mutate();
+              }}
+            >
+              <Label htmlFor="wka-reopen-text">سبب إعادة الفتح (مدير الفرع هيشوفه)</Label>
+              <textarea id="wka-reopen-text" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} className={FIELD} data-testid="wka-reopen-text" />
+              <div className="flex gap-2">
+                <Button size="sm" type="submit" variant="danger" loading={reopen.isPending} data-testid="wka-reopen-save">
+                  إعادة الفتح وإبلاغ مدير الفرع
+                </Button>
+                <Button size="sm" type="button" variant="ghost" onClick={() => setReopening(false)}>
+                  رجوع
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+      {w.pledge && !w.locked && (
+        <>
+          <p className="rounded-lg bg-gray-50 p-3 text-sm leading-7 text-gray-800" data-testid="wka-pledge">
+            {w.pledge}
+          </p>
+          {!w.month_over ? (
+            <p className="text-sm text-gray-600">التعهد بيتوقّع وبيتسلّم بعد ما الشهر يخلص، ولحد {new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(`${w.editable_until}T12:00:00`))}.</p>
+          ) : w.can_submit ? (
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit.mutate();
+              }}
+            >
+              {w.submit_blockers.map((b) => (
+                <p key={b} className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900" data-testid="wka-submit-blocker">
+                  {b}
+                </p>
+              ))}
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-gray-700">توقيعك</p>
+                <SignatureManager compact />
+              </div>
+              <div className="max-w-xs space-y-1">
+                <Label htmlFor="wka-submit-password">كلمة المرور للتأكيد</Label>
+                <Input id="wka-submit-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="wka-submit-password" />
+              </div>
+              <Button type="submit" loading={submit.isPending} disabled={!password || w.submit_blockers.length > 0} data-testid="wka-submit-go">
+                <PenLine className="h-4 w-4" />
+                توقيع التعهد وتسليم التقييم
+              </Button>
+              <p className="text-xs text-gray-500">
+                هيتعمل ملف PDF بالتقييم كله والتعهد عليه توقيعك، ويتبعت مراسلة للمدير التنفيذي ونسخة للمدير الإقليمي. بعد التسليم التقييم بيتقفل، والتعديل بيبقى لو المدير التنفيذي أعاد فتحه.
+              </p>
+            </form>
+          ) : null}
+        </>
+      )}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+    </Card>
+  );
+}
+
 function cleanDraft(d: Record<string, string>): Record<string, string | null> {
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.trim() === '' ? null : v.trim()]));
 }
@@ -846,6 +999,12 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
         </Card>
       </div>
 
+      {w.locked && (
+        <Card className="flex items-center gap-2 border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800" data-testid="wka-locked">
+          <Lock className="h-4 w-4 shrink-0" />
+          التقييم مسلَّم بتوقيع تعهد مسؤول الفرع، ومقفول. {w.can_reopen ? 'تقدر تعيد فتحه للتعديل من آخر الصفحة.' : ''}
+        </Card>
+      )}
       <Card className="p-4 text-sm text-gray-700">
         {w.can_edit
           ? 'اكتب أرقام الشهر في الخانات، وارفق كشف الإثبات لكل قسم. الخانة الفاضية بتتحسب صفر. المتوقع بيحطه المدير التنفيذي.'
@@ -859,6 +1018,7 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
         <SectionCard key={sec.key} node={sec} section={sec.key as WkaSection} ctx={ctx} />
       ))}
       <VisitsCard w={w} onDone={apply} />
+      <SubmitCard w={w} onDone={apply} />
 
       {(dirty || error) && (
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-lg print:hidden" data-testid="wka-savebar">

@@ -96,6 +96,9 @@ TITLES = {
     "branch_visit_answered": "رد مدير الفرع على محضر الزيارة الإشرافية",
     "branch_visit_record_due": "لم يُسجَّل بعد محضر وتقييم زيارة إشرافية مضى موعدها",
     "branch_visit_overdue": "فرع بدون زيارة إشرافية مسجلة منذ شهرين",
+    "branch_wka_due": "وقّع التعهد وسلّم تقييم WKA لفرعك عن الشهر الماضي",
+    "branch_wka_submitted": "سلّم مدير الفرع تقييم WKA الشهري بتوقيع التعهد",
+    "branch_wka_reopened": "أعاد المدير التنفيذي فتح تقييم WKA لفرعك للتعديل",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }

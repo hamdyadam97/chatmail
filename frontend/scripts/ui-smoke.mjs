@@ -3113,6 +3113,60 @@ async function main() {
       check('معيار WKA: مدير الفرع يقرأ محضر الزيارة ويعلّق عليه مرة واحدة، والرابط والمحضر والتقييم والتعليق مختومين، والإشعارات بعناوين ثابتة',
         mgrMinutes.includes('ملتزم بالخطة') && commented && lockedForMgr && visitDb,
         `minutes=${mgrMinutes.slice(0, 20)} commented=${commented} locked=${lockedForMgr} db=${visitDb}`);
+
+      // تسليم التقييم: مدير الفرع يفتح الشهر اللي فات، يرسم توقيعه لو مش محفوظ، ويوقّع التعهد بكلمة المرور.
+      await mp.goto(`${UI}/branch-meetings?tab=wka`);
+      await mp.getByRole('button', { name: 'الشهر السابق' }).click({ timeout: 15000 }).catch(() => undefined);
+      await mp.locator('[data-testid="wka-row"][data-branch*="الرياض"]').first().getByTestId('wka-open').click({ timeout: 15000 }).catch(() => undefined);
+      await mp.waitForURL(/\/branch-meetings\/wka\/[0-9a-f-]{36}$/, { timeout: 15000 }).catch(() => undefined);
+      const prevId = mp.url().split('/').pop() ?? '';
+      const pledge = await mp.getByTestId('wka-pledge').innerText({ timeout: 15000 }).catch(() => '');
+      const pad = mp.locator('[data-testid="wka-submit"] [data-testid="signature-pad"]');
+      if (await pad.waitFor({ timeout: 5000 }).then(() => true).catch(() => false)) {
+        const box = await pad.boundingBox();
+        await mp.mouse.move(box.x + 30, box.y + 100);
+        await mp.mouse.down();
+        for (const [dx, dy] of [[90, 40], [160, 110], [260, 50], [340, 90]]) await mp.mouse.move(box.x + dx, box.y + dy, { steps: 6 });
+        await mp.mouse.up();
+        await mp.getByRole('button', { name: 'حفظ التوقيع' }).click().catch(() => undefined);
+        await mp.locator('[data-testid="wka-submit"] [data-testid="my-signature"]').waitFor({ timeout: 10000 }).catch(() => undefined);
+      }
+      await mp.getByTestId('wka-submit-password').fill('Riyadh#Branch2026', { timeout: 10000 }).catch(() => undefined);
+      await mp.getByTestId('wka-submit-go').click({ timeout: 10000 }).catch(() => undefined);
+      const submittedOk = await mp.locator('[data-testid="wka-submission"][data-locked="true"]').waitFor({ timeout: 30000 }).then(() => true).catch(() => false);
+      const mailLink = await mp.getByTestId('wka-submission-mail').isVisible().catch(() => false);
+      const lockedInputs = (await mp.locator('[data-testid^="wka-value-"]').count().catch(() => 1)) === 0;
+      const submitDb = await runPython(
+        'from apps.branch_meetings.models import WkaSubmission as S; from apps.notifications.models import Notification as N; ' +
+          `s = S.objects.get(wka_id=${JSON.stringify(prevId)}); ` +
+          'assert s.version == 1 and s.correspondence_id and s.reopened_at is None; ' +
+          'assert s.correspondence.participants.filter(user__username="archivist", kind="to").exists(); ' +
+          'assert N.objects.filter(kind="branch_wka_submitted", ref_id=s.wka_id, user__username="archivist").exists()',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!submittedOk) console.log(`    لقطة: ${await shot(manager, 'wka-submit')}`);
+      check('معيار WKA: مدير الفرع يوقّع تعهد مسؤول الفرع بكلمة المرور فيتعمل PDF ويتبعت مراسلة للمدير التنفيذي، والتقييم يتقفل',
+        pledge.includes('حجب المكافأة الشهرية') && submittedOk && mailLink && lockedInputs && submitDb,
+        `pledge=${pledge.length} submitted=${submittedOk} mail=${mailLink} locked=${lockedInputs} db=${submitDb}`);
+
+      // المدير التنفيذي يشوف «مسلَّم» في المقارنة، وينزّل التقرير الموقّع، ويعيد فتحه بسبب يوصل لمدير الفرع.
+      await xp.goto(`${UI}/branch-meetings?tab=wka`);
+      await xp.getByRole('button', { name: 'الشهر السابق' }).click({ timeout: 15000 }).catch(() => undefined);
+      const rowSubmitted = await xp.locator('[data-testid="wka-row"][data-branch*="الرياض"] [data-testid="wka-row-submitted"]').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await xp.goto(`${UI}/branch-meetings/wka/${prevId}`);
+      const dl = xp.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await xp.getByTestId('wka-submission-pdf').click({ timeout: 15000 }).catch(() => undefined);
+      const pdfName = (await dl)?.suggestedFilename() ?? '';
+      await xp.getByTestId('wka-reopen').click({ timeout: 10000 }).catch(() => undefined);
+      await xp.getByTestId('wka-reopen-text').fill('راجع أرقام التسويق قبل التسليم').catch(() => undefined);
+      await xp.getByTestId('wka-reopen-save').click({ timeout: 10000 }).catch(() => undefined);
+      const reopened = await xp.locator('[data-testid="wka-submission"][data-locked="false"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mp.goto(`${UI}/branch-meetings/wka/${prevId}`);
+      const reasonSeen = await mp.getByTestId('wka-reopen-reason').innerText({ timeout: 15000 }).catch(() => '');
+      const editableAgain = (await mp.locator('[data-testid^="wka-value-"]').count().catch(() => 0)) > 0;
+      if (!reopened) console.log(`    لقطة: ${await shot(archivist, 'wka-reopen')}`);
+      check('معيار WKA: التنفيذي يشوف «مسلَّم بالتعهد» وينزّل التقرير الموقّع PDF، ويعيد فتحه بسبب فيوصل لمدير الفرع ويرجع يعدّل',
+        rowSubmitted && pdfName.endsWith('.pdf') && reopened && reasonSeen.includes('أرقام التسويق') && editableAgain,
+        `row=${rowSubmitted} pdf=${pdfName} reopened=${reopened} reason=${reasonSeen.slice(0, 30)} editable=${editableAgain}`);
     }
 
     section('9) أخطاء الـConsole');

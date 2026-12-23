@@ -118,9 +118,10 @@ def purge(user: User) -> dict:
         kept |= set(BranchAuditEvent.files.through.objects.filter(storedfile__uploader=user)
                     .values_list("storedfile_id", flat=True))
         # A WKA month's «كشف إثبات» stays with the month.
-        from apps.branch_meetings.models import WkaProof
+        from apps.branch_meetings.models import WkaProof, WkaSubmission
 
         kept |= set(WkaProof.objects.filter(file__uploader=user).values_list("file_id", flat=True))
+        kept |= set(WkaSubmission.objects.filter(file__uploader=user).values_list("file_id", flat=True))
         # Execution receipts and their correction requests keep every version.
         from apps.approvals.models import ExecutionReceipt, ExecutionReceiptCorrection
 
