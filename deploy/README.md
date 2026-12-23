@@ -21,6 +21,7 @@
 | `scripts/gen-secrets.sh` | يولّد الأسرار (تُطبع ولا تُكتب على القرص) |
 | `scripts/install.sh` | التثبيت الأول |
 | `scripts/deploy.sh` | البناء والترحيل وإعادة التشغيل والفحوص — لكل تحديث |
+| `scripts/auto-deploy.sh` + `systemd/correspondence-autodeploy.{service,timer}` | ديبلوي تلقائي لما `main` يتحدّث على GitHub (مقفول لحد ما يتفعّل) |
 | `scripts/backup.sh` | نسخة احتياطية (قاعدة + مرفقات + SHA256SUMS، تشفير GPG اختياري) |
 | `scripts/restore-test.sh` | اختبار استرجاع في قاعدة منفصلة + `verify_integrity` |
 
@@ -92,6 +93,20 @@ sudo DOMAIN=mail.example.org bash deploy/scripts/deploy.sh          # RUN_TESTS=
 ```
 
 `deploy.sh` يرحّل بدور المالك ثم يعيد تطبيق `grants.sql`، يبني الواجهة بنفس الأصل (`https://<domain>/api/v1`)، يعيد التشغيل، ثم يفشل إن لم تنجح: `check --deploy`، `verify_integrity --skip-blobs`، والوصول إلى الـAPI عبر nginx.
+
+### الديبلوي التلقائي (اختياري)
+
+السيرفر يبص على GitHub كل دقيقتين، ولو `main` اتحرك يسحبه ويشغّل `deploy.sh`. السيرفر هو اللي بيسحب، فمفيش أي مفتاح للسيرفر على GitHub. يتفعّل مرة واحدة:
+
+```bash
+echo 'DOMAIN=mail.example.org' | sudo tee /etc/correspondence/autodeploy.env
+sudo systemctl enable --now correspondence-autodeploy.timer
+```
+
+- بيسحب fast-forward بس. لو فيه تعديل يدوي على ملفات السيرفر أو التاريخ مختلف، مبيعملش حاجة وبيكتب السبب في اللوج.
+- لو ديبلوي commit فشل، مبيعيدهوش كل دقيقتين؛ بيستنى commit جديد. آخر نسخة شغالة في `/var/lib/correspondence/deployed-commit`، والفاشلة في `failed-commit`.
+- ديبلوي واحد في نفس الوقت: `deploy.sh` اليدوي بيستنى نفس القفل.
+- اللوج: `journalctl -u correspondence-autodeploy -n 80`. الإيقاف: `sudo systemctl disable --now correspondence-autodeploy.timer`.
 
 ## 5. أول مسؤول
 

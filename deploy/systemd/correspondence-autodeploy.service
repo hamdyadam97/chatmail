@@ -1,0 +1,12 @@
+[Unit]
+Description=Correspondence System — deploy when main moves on GitHub (off until enabled)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/correspondence/autodeploy.env
+ExecStart=/bin/bash /opt/correspondence/deploy/scripts/auto-deploy.sh
+TimeoutStartSec=45min
+Nice=5

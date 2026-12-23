@@ -8,6 +8,10 @@
 #   ahmed / Ahmed@12345     mohamed / Mohamed@12345     sara / Sara@12345
 #   manager / Manager@12345 (branch manager - announcements, reports)
 #   admin / Admin@12345     (system admin - employees and org structure)
+# Branch follow-up (seed_branch_demo, password <Username>@12345, e.g. Executive@12345):
+#   manager (Riyadh) / manager2 (Jeddah) / manager3 (Dammam) - branch managers
+#   finance / training / marketing / office - Riyadh department heads; ahmed - witness
+#   regional - regional manager of the three; executive - executive director
 #
 # IMPORTANT: use a SEPARATE browser or browser profile per account (e.g. Chrome
 # for ahmed, Edge for mohamed). Each browser profile is one "device" holding
@@ -55,6 +59,8 @@ try {
         & $py manage.py seed_demo | Out-Null
         Write-Host 'Trial database created with demo accounts.'
     }
+    # Runs once per trial database (a later run does nothing), so older trial DBs get it too.
+    & $py manage.py seed_branch_demo
 } finally { Pop-Location }
 
 Write-Host 'Starting backend on http://localhost:8000 ...'

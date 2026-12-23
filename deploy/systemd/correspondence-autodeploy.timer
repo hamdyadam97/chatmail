@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for a new main every 2 minutes and deploy it
+
+[Timer]
+OnBootSec=5min
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

@@ -10,6 +10,10 @@ PY="$APP/.venv/bin/python"
 # Private Node.js from install.sh (system Node, if any, belongs to other apps).
 [ -x "$APP/.tools/node/bin/node" ] && export PATH="$APP/.tools/node/bin:$PATH"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+# One deploy at a time (auto-deploy.sh holds the same lock and says so).
+if [ -z "${CORR_DEPLOY_LOCK:-}" ]; then
+    exec env CORR_DEPLOY_LOCK=1 flock /run/lock/correspondence-deploy.lock bash "$0" "$@"
+fi
 
 # Content key (added with Outlook-style mail): created once if missing, never
 # replaced — every stored message and file is encrypted with it.
@@ -93,3 +97,8 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 [ "$code" = 401 ] && echo "API reachable through nginx (401 without a token, as expected)" \
                   || { echo "API not reachable through nginx (got $code)"; exit 1; }
+
+# What is live now (auto-deploy.sh compares GitHub with it).
+mkdir -p /var/lib/correspondence
+git -C "$APP" rev-parse HEAD > /var/lib/correspondence/deployed-commit
+rm -f /var/lib/correspondence/failed-commit
