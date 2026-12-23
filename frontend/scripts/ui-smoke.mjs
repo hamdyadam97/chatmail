@@ -3235,6 +3235,43 @@ async function main() {
       check('تحليل الأداء: المدير التنفيذي يفتحه من معيار WKA ويشوف الفرع بنسبته والإجماليات، والذكاء الاصطناعي «غير مفعّل»؛ مدير الفرع ما يشوفش الزرار',
         anaDepts.includes('%') && /month=\d{4}-\d{2}/.test(anaUrl) && anaTotals && aiOff && aiBtn === 0 && mgrBtn === 0,
         `depts=${anaDepts} url=${anaUrl.slice(-30)} totals=${anaTotals} aiOff=${aiOff} aiBtn=${aiBtn} mgrBtn=${mgrBtn}`);
+
+      // «زيارات الفصول»: مدير الفرع يضيف مدربين بالاسم، ويسجّل زيارة للمقترح النهارده (كل البنود 4 من 5 = 80%)،
+      // فتطلع 1 من 4 مطلوبة = 25% وتظهر كبند في قسم التدريب في معيار WKA؛ والتنفيذي يقرا من غير نموذج التسجيل.
+      await mp.goto(`${UI}/branch-meetings?tab=classes`);
+      await mp.getByTestId('cv-trainers').waitFor({ timeout: 15000 }).catch(() => undefined);
+      for (const name of ['مدرب الاختبار الأول', 'مدرب الاختبار التاني']) {
+        await mp.getByTestId('cv-trainer-name').fill(name).catch(() => undefined);
+        await mp.getByTestId('cv-trainer-add').click({ timeout: 10000 }).catch(() => undefined);
+        await mp.locator(`[data-testid="cv-trainer-row"][data-name="${name}"]`).waitFor({ timeout: 10000 }).catch(() => undefined);
+      }
+      const suggested = (await mp.getByTestId('cv-suggestion-name').innerText({ timeout: 10000 }).catch(() => '')).trim();
+      await mp.getByTestId('cv-suggestion-visit').click({ timeout: 10000 }).catch(() => undefined);
+      const pickedTrainer = await mp.getByTestId('cv-trainer').inputValue().catch(() => '');
+      for (const key of ['prep', 'clarity', 'engage', 'time', 'practice']) {
+        await mp.getByTestId(`cv-score-${key}`).selectOption('4').catch(() => undefined);
+      }
+      await mp.getByTestId('cv-course').fill('دبلوم المحاسبة').catch(() => undefined);
+      await mp.getByTestId('cv-notes').fill('شرح واضح ومحتاج أمثلة عملية أكتر').catch(() => undefined);
+      await mp.getByTestId('cv-save').click({ timeout: 10000 }).catch(() => undefined);
+      const cvScore = (await mp.getByTestId('cv-visit-score').first().innerText({ timeout: 15000 }).catch(() => '')).trim();
+      const cvProgress = await mp.getByTestId('cv-progress').innerText().catch(() => '');
+      await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      const cvLine = await mp.locator('[data-testid="wka-line"][data-key="class_visits"] [data-testid="wka-formula"]').innerText({ timeout: 15000 }).catch(() => '');
+      await xp.goto(`${UI}/branch-meetings?tab=classes`);
+      await xp.getByTestId('cv-tab').waitFor({ timeout: 15000 }).catch(() => undefined);
+      if (await xp.getByTestId('cv-branch').count().catch(() => 0)) {
+        const riyadh = await xp.locator('[data-testid="cv-branch"] option', { hasText: 'الرياض' }).first().getAttribute('value').catch(() => null);
+        if (riyadh) await xp.getByTestId('cv-branch').selectOption(riyadh).catch(() => undefined);
+      }
+      const execSees = await xp.locator('[data-testid="cv-visit"]', { hasText: suggested || '—' }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const execForm = await xp.getByTestId('cv-form').count().catch(() => 1);
+      const execConfig = await xp.getByTestId('cv-config-open').isVisible().catch(() => false);
+      if (!cvScore) console.log(`    لقطة: ${await shot(manager, 'class-visits')}`);
+      check('زيارات الفصول: مدير الفرع يضيف مدربين ويسجّل زيارة للمقترح (80%) فتبقى 25% من المطلوب وبند في قسم التدريب في WKA، والتنفيذي يقرا ويعدّل النموذج بس',
+        suggested.startsWith('مدرب الاختبار') && pickedTrainer !== '' && cvScore === '80%' && cvProgress.includes('25%')
+          && cvLine.includes('1 زيارة من 4') && execSees && execForm === 0 && execConfig,
+        `suggested=${suggested} picked=${Boolean(pickedTrainer)} score=${cvScore} progress=${cvProgress.slice(0, 40)} line=${cvLine} exec=${execSees}/${execForm}/${execConfig}`);
     }
 
     section('9) أخطاء الـConsole');

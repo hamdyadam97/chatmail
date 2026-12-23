@@ -23,6 +23,7 @@ export interface MeetingMeta {
   can_wka: boolean;
   can_wka_config: boolean;
   can_wka_analysis: boolean;
+  can_class_visits: boolean;
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
@@ -505,6 +506,52 @@ export type WkaAnalysisData = {
   rows: WkaAnalysisRow[];
   ai_enabled: boolean;
   analyses: WkaAi[];
+};
+
+export type ClassRubricItem = { key: string; label: string };
+export type ClassVisit = {
+  id: string;
+  date: string;
+  trainer: { id: string; name: string };
+  visitor: UserRef | null;
+  scores: Array<{ key: string; label: string; score: number; max: number }>;
+  score: number | null;
+  course: string;
+  present: number | null;
+  notes: string;
+  can_delete: boolean;
+};
+export type ClassVisitsPage = {
+  branch: { id: string; name: string; institute: string };
+  month: string;
+  role: string | null;
+  role_label: string;
+  can_write: boolean;
+  can_edit_trainers: boolean;
+  can_configure: boolean;
+  locked: boolean;
+  rubric: ClassRubricItem[];
+  max: number;
+  target: number;
+  today: string;
+  suggestion: { id: string; name: string } | null;
+  progress: { pct: number | null; detail: string };
+  trainers: Array<{ id: string; name: string; removed: boolean; visits: number; avg: number | null; last: string | null }>;
+  visits: ClassVisit[];
+};
+export type ClassVisitsData = { branches: Array<{ id: string; name: string; institute: string }>; page: ClassVisitsPage | null };
+
+export const classVisitsApi = {
+  get: (branch: string | null, month: string) =>
+    apiFetch<ClassVisitsData>(`/branch-meetings/class-visits/?month=${month}${branch ? `&branch=${branch}` : ''}`),
+  record: (body: { branch: string; trainer: string; date: string; scores: Record<string, number>; course: string; present: number | null; notes: string }) =>
+    apiFetch<ClassVisitsPage>('/branch-meetings/class-visits/', { method: 'POST', body }),
+  remove: (id: string) => apiFetch<ClassVisitsPage>(`/branch-meetings/class-visits/${id}/`, { method: 'DELETE' }),
+  addTrainer: (branch: string, name: string) =>
+    apiFetch<ClassVisitsPage>('/branch-meetings/class-visits/trainers/', { method: 'POST', body: { branch, name } }),
+  removeTrainer: (id: string) => apiFetch<ClassVisitsPage>(`/branch-meetings/class-visits/trainers/${id}/`, { method: 'DELETE' }),
+  saveConfig: (body: { items?: ClassRubricItem[] | Array<{ label: string; key?: string }>; target?: number }) =>
+    apiFetch<{ rubric: ClassRubricItem[]; target: number }>('/branch-meetings/class-visits/config/', { method: 'PUT', body }),
 };
 
 export const wkaApi = {

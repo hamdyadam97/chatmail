@@ -584,10 +584,12 @@ def _node(n, values, targets, off, auto) -> dict:
 def evaluate(wka, now=None) -> dict:
     info, final = model()
     values, targets, off = values_of(wka), targets_of(wka), set(wka.off or [])
+    from .class_visits import month_progress
     from .visits import month_score
 
     auto = autos(wka.branch, wka.month, now)
     auto["visit"] = month_score(wka)
+    auto["class_visits"] = month_progress(wka.branch, wka.month)
     result = {"info": _node(info, values, targets, off, auto), "final": _node(final, values, targets, off, auto)}
     wka_explain.annotate(result)
     return result

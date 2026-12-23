@@ -398,6 +398,10 @@ class WkaConfig(models.Model):
     # «مكتب المدير التنفيذي»: user ids who schedule visits and upload their minutes
     # and score on the executive's behalf (user decision 2026-12-23).
     office = models.JSONField(default=list, blank=True)
+    # «زيارات الفصول» (2026-12-23): the visit form's items ([{"key", "label"}], empty =
+    # the default ones) and the visits each trainer needs a month.
+    class_rubric = models.JSONField(default=list, blank=True)
+    class_target = models.PositiveSmallIntegerField(default=2)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -553,7 +557,7 @@ class WkaAnalysis(models.Model):
     status = models.CharField(max_length=8, choices=STATUSES, default="pending")
     branches = models.PositiveSmallIntegerField(default=0)
     model = models.CharField(max_length=60, blank=True)
-    result_enc = models.BinaryField(null=True, blank=True)  # {"text": …, "codes": {code: branch name}}, sealed
+    result_enc = models.BinaryField(null=True, blank=True)  # {summary, branches, recommendations, watch}, sealed
     error = models.CharField(max_length=200, blank=True)    # a fixed message — never content
     created_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
@@ -561,3 +565,40 @@ class WkaAnalysis(models.Model):
     class Meta:
         db_table = "branch_wka_analyses"
         indexes = [models.Index(fields=["requested_by", "month"], name="ix_branch_wka_analysis")]
+
+class Trainer(models.Model):
+    """«زيارات الفصول» (user decisions 2026-12-23): a branch's trainers are names
+    only — they have no accounts. The branch manager or its training head keeps
+    the list; a removed trainer stays for the visits already recorded."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    name_enc = models.BinaryField()  # {"name"}, sealed
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+
+    class Meta:
+        db_table = "branch_trainers"
+        indexes = [models.Index(fields=["branch", "removed_at"], name="ix_branch_trainer")]
+
+
+class ClassVisit(models.Model):
+    """A visit to a trainer's class by the branch manager or the training head:
+    a score for each item of the form, the course and notes — all sealed. The
+    month's visits against «N visits per trainer» are a line of WKA's training
+    section."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    trainer = models.ForeignKey(Trainer, on_delete=models.PROTECT, related_name="visits")
+    date = models.DateField()
+    visitor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    report_enc = models.BinaryField()  # {"scores": [{key, label, score, max}], "score", "course", "present", "notes"}
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_class_visits"
+        indexes = [models.Index(fields=["branch", "date"], name="ix_branch_class_visit")]

@@ -18,12 +18,13 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services, visits, weekly, wka, wka_analysis, wka_spec, wka_submit
+from .. import class_visits, services, visits, weekly, wka, wka_analysis, wka_spec, wka_submit
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
     REMOTE_REASONS,
     BranchSite,
+    ClassVisit,
     DepartmentHead,
     MeetingAttendance,
     MeetingHoliday,
@@ -212,6 +213,7 @@ class MetaView(APIView):
             "can_wka": wka.can_open_any(user),
             "can_wka_config": wka.can_configure(user),
             "can_wka_analysis": wka.can_analyze(user),
+            "can_class_visits": bool(class_visits.branches_for(user)),
             "window": {"start": cfg.window_start, "end": cfg.window_end, "remind_before": cfg.remind_before,
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
@@ -827,3 +829,74 @@ class WkaConfigView(APIView):
         wka.save_config(request.user, overrides=overrides, programs_=programs,
                         trial=None if trial is None else bool(trial), office_=office)
         return Response(wka_config_payload())
+
+
+
+# --- «زيارات الفصول» ----------------------------------------------------------------------
+
+def _class_page(request, branch, month=None):
+    return class_visits.page(request.user, branch, month or services.local_today())
+
+
+class ClassVisitsView(APIView):
+    """GET ?branch=&month=: the branches the viewer follows and one branch's month
+    (trainers, visits, today's suggestion, the progress WKA counts).
+    POST {branch, trainer, date, scores: {item: 1–5}, course?, present?, notes?}: a visit."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        branches = class_visits.branches_for(request.user)
+        listed = [{"id": str(b.id), "name": b.name, "institute": b.institute.name} for b in branches]
+        wanted = request.query_params.get("branch")
+        if wanted:
+            branch = class_visits.get_branch(request.user, wanted)
+        elif branches:
+            branch = branches[0]
+        else:
+            return Response({"branches": [], "page": None})
+        return Response({"branches": listed, "page": _class_page(request, branch, _month(request))})
+
+    def post(self, request):
+        d = request.data or {}
+        branch = class_visits.get_branch(request.user, d.get("branch"))
+        class_visits.record(request.user, branch, trainer_id=d.get("trainer"), day=d.get("date"),
+                            scores=d.get("scores"), course=d.get("course", ""), present=d.get("present"),
+                            notes=d.get("notes", ""))
+        return Response(_class_page(request, branch), status=status.HTTP_201_CREATED)
+
+
+class ClassVisitDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, visit_id):
+        v = ClassVisit.objects.select_related("branch").filter(id=visit_id).first()
+        class_visits.delete_visit(request.user, visit_id)
+        return Response(_class_page(request, v.branch))
+
+
+class TrainersView(APIView):
+    """POST {branch, name}: add a trainer to the branch's list."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        d = request.data or {}
+        branch = class_visits.get_branch(request.user, d.get("branch"))
+        class_visits.add_trainer(request.user, branch, d.get("name", ""))
+        return Response(_class_page(request, branch), status=status.HTTP_201_CREATED)
+
+
+class TrainerDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, trainer_id):
+        t = class_visits.remove_trainer(request.user, trainer_id)
+        return Response(_class_page(request, t.branch))
+
+
+class ClassVisitConfigView(APIView):
+    """PUT {items?: [{key?, label}], target?}: the visit form and the visits a trainer needs a month."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request):
+        d = request.data or {}
+        return Response(class_visits.save_config(request.user, items=d.get("items"), target_=d.get("target")))

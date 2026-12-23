@@ -40,7 +40,7 @@ class Line:
     std: float | None = None    # standard (std), maximum (score), penalty per day (late)
     of: str = ""                # share: the key of the whole
     unit: str = ""
-    auto: str = ""              # auto: meetings | weekly | follow_ups
+    auto: str = ""              # auto: meetings | weekly | follow_ups | visit | class_visits
 
 
 @dataclass(frozen=True)
@@ -123,7 +123,8 @@ TRAINING = N(
       L("sup_courses", "الدورات التي قدّمها المشرف لفريق العمل", "target"),
       L("sup_minutes", "محاضر اجتماعاته مع المدربين لرفع الأداء", "target"),
       L("sup_eval", "تقييم المدير للموظفين شهريًا", "score", std=100),
-      note="مجموع النسب ÷ 3."),
+      L("class_visits", "زيارات الفصول للمدربين", "auto", auto="class_visits"),
+      note="متوسط النسب المحسوبة (زيارات الفصول تُحسب لو الفرع له مدربين مسجلين)."),
     note="تقييم التدريب + بنود مهام المدربين الثلاثة + متابعة المشرف ÷ 5.",
 )
 
