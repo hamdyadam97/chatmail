@@ -122,7 +122,8 @@ export default function NotificationsScreen() {
     else if (n.ref_type === 'branch_audit' && n.ref_id) router.push(`/branch-audits/${n.ref_id}`);
     else if (n.ref_type === 'task_order' && n.ref_id) router.push(`/task-orders/${n.ref_id}`);
     else if (n.ref_type === 'branch_meeting') router.push(n.ref_id ? `/branch-meetings/${n.ref_id}` : '/branch-meetings');
-    else if (n.ref_type === 'branch_weekly' || n.ref_type === 'branch_wka') router.push('/branch-meetings');
+    else if (n.ref_type === 'branch_wka') router.push(n.ref_id ? `/branch-meetings/wka/${n.ref_id}` : '/branch-meetings/wka');
+    else if (n.ref_type === 'branch_weekly') router.push('/branch-meetings');
     else if (n.ref_type === 'announcement' && n.ref_id) router.push(`/announcements/${n.ref_id}`);
     else if (n.ref_type === 'external_message' && n.ref_id) router.push(`/external/${n.ref_id}`);
     else if (n.ref_type === 'reminder' && n.ref_id) router.push(`/reminders/${n.ref_id}`);

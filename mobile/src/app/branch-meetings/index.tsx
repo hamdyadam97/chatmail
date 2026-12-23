@@ -1,6 +1,6 @@
 /** «متابعة الفروع» — اليوم: بدء الاجتماع (مدير الفرع)، وتسجيل الحضور (رؤساء الأقسام والشاهد)، وحالة كل فرع. */
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CheckInPanel, MeetingStatusChip, StartPanel } from '@/components/branchMeetings';
@@ -9,6 +9,7 @@ import { Empty, Header, Loading, T } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { branchMeetingsApi, DEPT_LABEL, ROLE_LABEL, type TodayCard } from '@/lib/branchMeetings';
 import { colors, font, radius, row } from '@/lib/theme';
+import { wkaApi } from '@/lib/wka';
 
 function Card({ card, reload }: { card: TodayCard; reload: () => void }) {
   return (
@@ -53,6 +54,14 @@ export default function BranchMeetings() {
   const [data, setData] = useState<{ working_day: boolean; cards: TodayCard[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [canWka, setCanWka] = useState(false);
+
+  useEffect(() => {
+    wkaApi
+      .meta()
+      .then((m) => setCanWka(m.can_wka))
+      .catch(() => setCanWka(false));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -73,7 +82,17 @@ export default function BranchMeetings() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title="الاجتماع اليومي" back />
+      <Header
+        title="الاجتماع اليومي"
+        back
+        right={
+          canWka ? (
+            <Pressable hitSlop={10} onPress={() => router.push('/branch-meetings/wka')}>
+              <Text style={{ color: colors.navy, fontWeight: '700' }}>معيار WKA</Text>
+            </Pressable>
+          ) : null
+        }
+      />
       {data === null && !error ? (
         <Loading />
       ) : (

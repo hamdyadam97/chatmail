@@ -16,6 +16,7 @@ import {
   type TodayCard,
 } from '@/lib/branchMeetings';
 import { currentPosition, LocationError } from '@/lib/location';
+import { wkaApi } from '@/lib/wka';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 
 export function MeetingStatusChip({ status }: { status: CardStatus }) {
@@ -161,15 +162,38 @@ export function CheckInPanel({ meetingId, canRemote, onDone }: { meetingId: stri
 /** في الرئيسية: سطر الاجتماع اليومي لمن له فرع مفعّل (يختفي لغيرهم). */
 export function MeetingHomeCard() {
   const [card, setCard] = useState<TodayCard | null>(null);
+  const [canWka, setCanWka] = useState(false);
   useFocusEffect(
     useCallback(() => {
       branchMeetingsApi
         .today()
         .then((t) => setCard(t.cards.find((c) => c.role === 'manager' || c.role === 'head') ?? t.cards.find((c) => c.can_check_in) ?? null))
         .catch(() => setCard(null));
+      wkaApi
+        .meta()
+        .then((m) => setCanWka(m.can_wka))
+        .catch(() => setCanWka(false));
     }, []),
   );
-  if (!card) return null;
+  if (!card) {
+    if (!canWka) return null;
+    return (
+      <Pressable
+        onPress={() => {
+          tap();
+          router.push('/branch-meetings/wka');
+        }}
+        style={({ pressed }) => [styles.home, { flexDirection: row }, pressed && { opacity: 0.85 }]}
+      >
+        <Ionicons name="bar-chart-outline" size={24} color={colors.navy} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <T style={{ fontWeight: '700', fontSize: font.body }}>معيار WKA</T>
+          <T style={{ color: colors.textSoft, fontSize: font.small }}>تقييم الفروع الشهري</T>
+        </View>
+        <Ionicons name="chevron-back" size={18} color={colors.textMuted} />
+      </Pressable>
+    );
+  }
   const action = card.can_start ? 'ابدأ الاجتماع' : card.can_check_in ? 'سجّل حضورك بالكود' : '';
   return (
     <Pressable
