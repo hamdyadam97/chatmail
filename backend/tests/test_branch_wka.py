@@ -46,7 +46,7 @@ def test_who_opens_and_reads_it(api_client, org, clock):
     h = org["h"]
     assert api_client.get(f"{API}meta/", **h["bm_mgr"]).json()["can_wka"]
     assert not api_client.get(f"{API}meta/", **h["bm_fin"]).json()["can_wka"]
-    for who in ("bm_fin", "bm_clerk", "bm_out", "bm_admin"):
+    for who in ("bm_fin", "bm_clerk", "bm_out"):
         assert _open(api_client, org, who).status_code == 403, who
     r = _open(api_client, org, "bm_mgr")
     assert r.status_code == 200, r.content
@@ -54,7 +54,7 @@ def test_who_opens_and_reads_it(api_client, org, clock):
     assert body["trial"] and body["no_visit"] and body["can_edit"] and not body["can_target"]
     wid = body["id"]
     roles = dict(WkaMember.objects.filter(wka_id=wid).values_list("user__username", "role"))
-    assert roles == {"bm_mgr": "manager", "bm_rm": "regional", "bm_exec": "executive"}
+    assert roles == {"bm_mgr": "manager", "bm_rm": "regional", "bm_exec": "executive", "bm_admin": "admin"}
     assert api_client.get(f"{WKA}{wid}/", **h["bm_rm"]).status_code == 200
     assert api_client.get(f"{WKA}{wid}/", **h["bm_fin"]).status_code == 403
     assert api_client.get(f"{WKA}{wid}/", **h["bm_out"]).status_code == 403

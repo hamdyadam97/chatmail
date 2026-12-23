@@ -18,3 +18,4 @@ Pillow==11.0.0
 arabic-reshaper==3.0.0
 python-bidi==0.6.3
 uharfbuzz==0.51.1
+anthropic==2.25.0

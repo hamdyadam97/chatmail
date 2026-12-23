@@ -77,6 +77,23 @@ def is_office(user) -> bool:
     return str(user.id) in set(office_ids())
 
 
+def admin_ids() -> list[str]:
+    """The system administrators (sys_admin): members of every month for «تحليل
+    الأداء» (decision of 2026-12-23) — they read, they do not edit."""
+    from apps.branch_audits.services import _active_roles
+
+    return sorted({str(u) for u in _active_roles(role__code="sys_admin").values_list("user_id", flat=True)})
+
+
+def is_admin(user) -> bool:
+    return str(user.id) in set(admin_ids())
+
+
+def can_analyze(user) -> bool:
+    """«تحليل الأداء»: the executives and the system administrators."""
+    return s.is_executive(user) or is_admin(user)
+
+
 def can_visit(user) -> bool:
     """Schedules visits and records their minutes and score."""
     return s.is_executive(user) or is_office(user)
@@ -177,11 +194,13 @@ def opener_role(user, branch) -> str | None:
         return "executive"
     if is_office(user):
         return "office"
+    if is_admin(user):
+        return "admin"
     return None
 
 
 def can_open_any(user) -> bool:
-    if s.is_executive(user) or is_office(user):
+    if s.is_executive(user) or is_office(user) or is_admin(user):
         return True
     mine = s.managed_branch_ids(user) | s.regional_branch_ids(user)
     return bool(mine) and s.enabled_sites().filter(branch_id__in=list(mine)).exists()
@@ -219,6 +238,7 @@ def _seed(wka) -> None:
     rows += [(uid, "regional") for uid in s.regional_ids(wka.branch)]
     rows += [(uid, "executive") for uid in executive_ids()]
     rows += [(uid, "office") for uid in office_ids()]
+    rows += [(uid, "admin") for uid in admin_ids()]
     for uid, role in rows:
         WkaMember.objects.get_or_create(wka=wka, user_id=uid, defaults={"role": role})
 

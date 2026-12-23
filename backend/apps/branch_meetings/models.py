@@ -430,13 +430,15 @@ class WkaMonth(models.Model):
 
 class WkaMember(models.Model):
     """Who reads a branch's WKA of a month — added when it is opened: the branch's
-    managers, its regional managers and the executives."""
+    managers, its regional managers, the executives, the executive's office and
+    the system administrators (for «تحليل الأداء», decision of 2026-12-23)."""
 
     ROLES = [
         ("manager", "مدير الفرع"),
         ("regional", "المدير الإقليمي"),
         ("executive", "المدير التنفيذي"),
         ("office", "مكتب المدير التنفيذي"),
+        ("admin", "مدير النظام"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -534,3 +536,28 @@ class WkaSubmission(models.Model):
     class Meta:
         db_table = "branch_wka_submissions"
         constraints = [models.UniqueConstraint(fields=["wka", "version"], name="uq_branch_wka_submission")]
+
+
+class WkaAnalysis(models.Model):
+    """«حلّل بالذكاء الاصطناعي» (2026-12-23): a written analysis of a month's
+    branches, asked for by an executive or a system administrator. What goes to
+    the model is percentages and item names only, each branch under a code
+    ([B1]…); the answer comes back with the codes and is stored sealed, for the
+    one who asked only. It runs in the background: pending → done | failed."""
+
+    STATUSES = [("pending", "جارٍ"), ("done", "تم"), ("failed", "تعذر")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    month = models.DateField()
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    status = models.CharField(max_length=8, choices=STATUSES, default="pending")
+    branches = models.PositiveSmallIntegerField(default=0)
+    model = models.CharField(max_length=60, blank=True)
+    result_enc = models.BinaryField(null=True, blank=True)  # {"text": …, "codes": {code: branch name}}, sealed
+    error = models.CharField(max_length=200, blank=True)    # a fixed message — never content
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "branch_wka_analyses"
+        indexes = [models.Index(fields=["requested_by", "month"], name="ix_branch_wka_analysis")]

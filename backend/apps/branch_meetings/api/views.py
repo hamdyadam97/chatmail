@@ -18,7 +18,7 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import services, visits, weekly, wka, wka_spec, wka_submit
+from .. import services, visits, weekly, wka, wka_analysis, wka_spec, wka_submit
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -211,6 +211,7 @@ class MetaView(APIView):
             "can_report": services.can_report(user),
             "can_wka": wka.can_open_any(user),
             "can_wka_config": wka.can_configure(user),
+            "can_wka_analysis": wka.can_analyze(user),
             "window": {"start": cfg.window_start, "end": cfg.window_end, "remind_before": cfg.remind_before,
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
@@ -628,6 +629,42 @@ class WkaOverviewView(APIView):
         month = _month(request)
         return Response({"month": month.strftime("%Y-%m"), "trial": wka.config().trial,
                          "rows": wka.overview(request.user, month=month)})
+
+
+class WkaAnalysisView(APIView):
+    """GET ?month=YYYY-MM: «تحليل الأداء» — every branch beside its previous months,
+    for the executives and the system administrators; with their AI analyses."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        month = _month(request)
+        if month > services.next_month(services.local_today()):
+            raise ValidationError({"month": "لا يُحلَّل شهر بعد الشهر القادم."})
+        data = wka_analysis.analyse(request.user, month)
+        return Response({**data, "ai_enabled": wka_analysis.ai_enabled(),
+                         "analyses": wka_analysis.my_analyses(request.user, month)})
+
+
+class WkaAiView(APIView):
+    """POST {month: "YYYY-MM"}: «حلّل بالذكاء الاصطناعي» — starts it (in the
+    background) and returns it pending; GET <id> while it runs."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        raw = str((request.data or {}).get("month") or "")
+        try:
+            month = date.fromisoformat(f"{raw}-01")
+        except ValueError:
+            raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
+        row = wka_analysis.start(request.user, month)
+        return Response(wka_analysis.analysis_dict(row), status=status.HTTP_201_CREATED)
+
+
+class WkaAiDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, analysis_id):
+        return Response(wka_analysis.analysis_dict(wka_analysis.get_analysis(request.user, analysis_id)))
 
 
 class WkaView(APIView):

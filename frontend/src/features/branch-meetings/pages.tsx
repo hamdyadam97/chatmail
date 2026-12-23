@@ -35,6 +35,7 @@ import {
   type TodayCard,
 } from './api';
 import { BranchWkaPage, WkaOverview } from './wka';
+import { WkaAnalysisPage } from './wka-analysis';
 
 export function useBranchMeetingsMeta(enabled = true) {
   return useQuery({ queryKey: ['branch-meetings', 'meta'], queryFn: branchMeetingsApi.meta, staleTime: 5 * 60_000, enabled });
@@ -828,7 +829,7 @@ export function BranchMeetingsPage() {
       {tab === 'history' && <History />}
       {tab === 'weekly' && <WeeklyOverview />}
       {tab === 'report' && <Report />}
-      {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} />}
+      {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} canAnalyze={Boolean(meta?.can_wka_analysis)} />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );
@@ -1702,4 +1703,4 @@ export function BranchWeeklyPage() {
   return id ? <WeeklyPage key={id} id={id} /> : null;
 }
 
-export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage };
+export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage, WkaAnalysis: WkaAnalysisPage };

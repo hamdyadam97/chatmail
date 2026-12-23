@@ -177,6 +177,10 @@ ENCRYPTED_ATTACHMENT_MAX_BYTES = int(os.environ.get("ENCRYPTED_ATTACHMENT_MAX_BY
 # arrives through the local Postfix; outbound leaves through Brevo's API.
 EXTERNAL_MAIL_DOMAIN = os.environ.get("EXTERNAL_MAIL_DOMAIN", "")
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+# «تحليل الأداء» بالذكاء الاصطناعي (optional): without a key the button says it is not enabled.
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+WKA_AI_MODEL = os.environ.get("WKA_AI_MODEL", "claude-opus-5-5")
+WKA_AI_SYNC = False  # tests run the analysis in the request instead of a background thread
 BREVO_API_BASE = os.environ.get("BREVO_API_BASE", "https://api.brevo.com")
 EXTERNAL_MAIL_MAX_BYTES = int(os.environ.get("EXTERNAL_MAIL_MAX_BYTES", 25 * 1024 * 1024))
 EXTERNAL_MAIL_MAX_SEND_BYTES = int(os.environ.get("EXTERNAL_MAIL_MAX_SEND_BYTES", 10 * 1024 * 1024))

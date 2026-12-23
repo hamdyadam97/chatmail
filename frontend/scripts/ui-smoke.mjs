@@ -3216,6 +3216,25 @@ async function main() {
       check('معيار WKA: التنفيذي يشوف «مسلَّم بالتعهد» وينزّل التقرير الموقّع PDF، ويعيد فتحه بسبب فيوصل لمدير الفرع ويرجع يعدّل',
         rowSubmitted && pdfName.endsWith('.pdf') && reopened && reasonSeen.includes('أرقام التسويق') && editableAgain,
         `row=${rowSubmitted} pdf=${pdfName} reopened=${reopened} reason=${reasonSeen.slice(0, 30)} editable=${editableAgain}`);
+
+      // «تحليل الأداء»: للمدير التنفيذي بس — صف لكل فرع بالنسبة والفرق عن الشهر اللي قبله، والذكاء الاصطناعي
+      // مش مفعّل في الاختبار (مفيش مفتاح) فبيقول كده بدل الزرار. مدير الفرع ما يشوفش الزرار (والـ403 في اختبار الباك).
+      await xp.goto(`${UI}/branch-meetings?tab=wka`);
+      await xp.getByRole('button', { name: 'الشهر السابق' }).click({ timeout: 15000 }).catch(() => undefined);
+      await xp.getByTestId('wka-analysis-open').click({ timeout: 15000 }).catch(() => undefined);
+      const anaRow = xp.locator('[data-testid="wka-analysis-row"][data-branch*="الرياض"]').first();
+      const anaDepts = await anaRow.getByTestId('wka-analysis-depts').innerText({ timeout: 15000 }).catch(() => '');
+      const anaUrl = xp.url();
+      const anaTotals = await xp.getByTestId('wka-analysis-totals').isVisible().catch(() => false);
+      const aiOff = await xp.getByTestId('wka-ai-disabled').isVisible().catch(() => false);
+      const aiBtn = await xp.getByTestId('wka-ai-start').count().catch(() => 1);
+      await mp.goto(`${UI}/branch-meetings?tab=wka`);
+      await mp.getByTestId('wka-overview').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const mgrBtn = await mp.getByTestId('wka-analysis-open').count().catch(() => 1);
+      if (!anaDepts) console.log(`    لقطة: ${await shot(archivist, 'wka-analysis')}`);
+      check('تحليل الأداء: المدير التنفيذي يفتحه من معيار WKA ويشوف الفرع بنسبته والإجماليات، والذكاء الاصطناعي «غير مفعّل»؛ مدير الفرع ما يشوفش الزرار',
+        anaDepts.includes('%') && /month=\d{4}-\d{2}/.test(anaUrl) && anaTotals && aiOff && aiBtn === 0 && mgrBtn === 0,
+        `depts=${anaDepts} url=${anaUrl.slice(-30)} totals=${anaTotals} aiOff=${aiOff} aiBtn=${aiBtn} mgrBtn=${mgrBtn}`);
     }
 
     section('9) أخطاء الـConsole');

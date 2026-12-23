@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, Mail, Paperclip, PenLine, Plus, Printer, X } from 'lucide-react';
+import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, Mail, Paperclip, PenLine, Plus, Printer, TrendingUp, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
@@ -18,12 +18,12 @@ import { isWkaNode, wkaApi, type WkaConfig, type WkaLine, type WkaMonth, type Wk
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
-function thisMonth(): string {
+export function thisMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function shiftMonth(ym: string, n: number): string {
+export function shiftMonth(ym: string, n: number): string {
   const [y, m] = ym.split('-').map(Number);
   const d = new Date(y, m - 1 + n, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -34,12 +34,12 @@ export function monthLabel(ym: string): string {
   return new Intl.DateTimeFormat('ar', { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 15));
 }
 
-function pctText(v: number | null): string {
+export function pctText(v: number | null): string {
   if (v === null) return '—';
   return `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
 }
 
-function tone(v: number | null): string {
+export function tone(v: number | null): string {
   if (v === null) return 'text-gray-400';
   if (v >= 85) return 'text-emerald-700';
   if (v >= 60) return 'text-amber-700';
@@ -68,7 +68,7 @@ const STATUS_NOTE: Partial<Record<WkaLine['status'], string>> = {
   off: 'text-gray-400',
 };
 
-function TrialBadge() {
+export function TrialBadge() {
   return (
     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800" data-testid="wka-trial">
       تجريبي
@@ -78,7 +78,7 @@ function TrialBadge() {
 
 // --- the overview tab -------------------------------------------------------------------------
 
-export function WkaOverview({ canConfig }: { canConfig: boolean }) {
+export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; canAnalyze: boolean }) {
   const [month, setMonth] = useState(thisMonth);
   const { data, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'wka-overview', month], queryFn: () => wkaApi.overview(month) });
   return (
@@ -94,6 +94,16 @@ export function WkaOverview({ canConfig }: { canConfig: boolean }) {
           <ChevronLeft className="h-4 w-4" />
         </Button>
         {data?.trial && <TrialBadge />}
+        {canAnalyze && (
+          <Link
+            to={`/branch-meetings/wka/analysis?month=${month}`}
+            className="ms-auto inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-primary-700 hover:bg-primary-50"
+            data-testid="wka-analysis-open"
+          >
+            <TrendingUp className="h-4 w-4" />
+            تحليل الأداء
+          </Link>
+        )}
       </div>
       {isLoading ? (
         <Spinner />

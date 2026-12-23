@@ -22,6 +22,7 @@ export interface MeetingMeta {
   can_report: boolean;
   can_wka: boolean;
   can_wka_config: boolean;
+  can_wka_analysis: boolean;
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
@@ -458,7 +459,58 @@ async function postWkaForm(path: string, form: FormData): Promise<WkaMonth> {
   return data as WkaMonth;
 }
 
+export type WkaItemChange = { key: string; label: string; where: string; pct: number; prev_pct: number; change: number };
+export type WkaAnalysisRow = WkaScores & {
+  branch: { id: string; name: string; institute: string };
+  wka_id: string;
+  submitted: boolean;
+  filled: number;
+  expected: number;
+  prev: (WkaScores & { month: string }) | null;
+  avg: { final: number | null; departments: number | null; months: number };
+  delta: { final: number | null; departments: number | null; sections: WkaScores['sections'] };
+  trend: 'up' | 'down' | 'flat' | 'new';
+  drops: WkaItemChange[];
+  rises: WkaItemChange[];
+  weak: Array<{ key: string; label: string; where: string; pct: number }>;
+  no_visit_months: number;
+  reasons: Array<{ label: string; where: string; pct: number | null; loss: number }>;
+  rank: number | null;
+  prev_rank: number | null;
+};
+export type WkaAiResult = {
+  summary: string;
+  branches: Array<{ branch: string; headline: string; points: string[]; actions: string[] }>;
+  recommendations: string[];
+  watch: string[];
+};
+export type WkaAi = {
+  id: string;
+  month: string;
+  status: 'pending' | 'done' | 'failed';
+  error: string;
+  branches: number;
+  model: string;
+  created_at: string;
+  finished_at: string | null;
+  result: WkaAiResult | null;
+};
+export type WkaAnalysisData = {
+  month: string;
+  trial: boolean;
+  totals: {
+    branches: number; final: number | null; departments: number | null; up: number; down: number; flat: number;
+    no_visit: number; submitted: number; best: string | null; worst: string | null;
+  };
+  rows: WkaAnalysisRow[];
+  ai_enabled: boolean;
+  analyses: WkaAi[];
+};
+
 export const wkaApi = {
+  analysis: (month: string) => apiFetch<WkaAnalysisData>(`/branch-meetings/wka/analysis/?month=${month}`),
+  startAi: (month: string) => apiFetch<WkaAi>('/branch-meetings/wka/analysis/ai/', { method: 'POST', body: { month } }),
+  getAi: (id: string) => apiFetch<WkaAi>(`/branch-meetings/wka/analysis/ai/${id}/`),
   overview: (month: string) => apiFetch<{ month: string; trial: boolean; rows: WkaRow[] }>(`/branch-meetings/wka/overview/?month=${month}`),
   get: (id: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/`),
   open: (branchId: string, month: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/?branch=${branchId}&month=${month}`),
