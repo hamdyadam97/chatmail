@@ -66,6 +66,7 @@ const INVALIDATES: Record<string, string[][]> = {
   branch_visit_answered: [['branch-meetings']],
   branch_visit_record_due: [['branch-meetings']],
   branch_visit_overdue: [['branch-meetings']],
+  branch_visit_logged: [['branch-meetings']],
   branch_wka_due: [['branch-meetings']],
   branch_wka_submitted: [['branch-meetings']],
   branch_wka_reopened: [['branch-meetings']],

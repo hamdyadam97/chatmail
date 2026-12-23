@@ -356,6 +356,8 @@ export interface WkaVisit {
   score: number | null;
   recorded_at: string | null;
   recorded_by: UserRef | null;
+  minutes_file: AttachmentMeta | null;
+  on_behalf: boolean;
   response: '' | 'confirmed' | 'commented';
   response_text: string;
   responded_at: string | null;
@@ -418,6 +420,7 @@ export interface WkaConfig {
   programs: Array<{ key: string; label: string }>;
   tunable: Array<{ key: string; label: string; what: 'std' | 'weight'; value: number }>;
   defaults: Record<string, number>;
+  office: UserRef[];
 }
 
 async function postWkaForm(path: string, form: FormData): Promise<WkaMonth> {
@@ -443,15 +446,20 @@ export const wkaApi = {
   removeProof: (id: string, proofId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/proofs/${proofId}/`, { method: 'DELETE' }),
   scheduleVisit: (id: string, body: { at: string; mode: WkaVisit['mode']; link: string }) =>
     apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/visits/`, { method: 'POST', body }),
-  recordVisit: (visitId: string, body: { minutes: string; score: string }) =>
-    apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/record/`, { method: 'POST', body }),
+  recordVisit: (visitId: string, body: { minutes: string; score: string; files: File[] }) => {
+    const form = new FormData();
+    form.append('minutes', body.minutes);
+    form.append('score', body.score);
+    for (const f of body.files) form.append('file', f, f.name);
+    return postWkaForm(`/branch-meetings/wka/visits/${visitId}/record/`, form);
+  },
   respondVisit: (visitId: string, comment: string) =>
     apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/respond/`, { method: 'POST', body: { comment } }),
   cancelVisit: (visitId: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/cancel/`, { method: 'POST', body: {} }),
   submit: (id: string, password: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/submit/`, { method: 'POST', body: { password } }),
   reopen: (id: string, reason: string) => apiFetch<WkaMonth>(`/branch-meetings/wka/${id}/reopen/`, { method: 'POST', body: { reason } }),
   config: () => apiFetch<WkaConfig>('/branch-meetings/wka/config/'),
-  saveConfig: (body: { overrides?: Record<string, number>; programs?: Array<{ key?: string; label: string }>; trial?: boolean }) =>
+  saveConfig: (body: { overrides?: Record<string, number>; programs?: Array<{ key?: string; label: string }>; trial?: boolean; office?: string[] }) =>
     apiFetch<WkaConfig>('/branch-meetings/wka/config/', { method: 'PUT', body }),
 };
 

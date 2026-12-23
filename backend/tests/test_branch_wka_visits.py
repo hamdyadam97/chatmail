@@ -79,20 +79,24 @@ def test_schedule_record_confirm_and_the_final_score(api_client, org, clock):
     assert _act(api_client, org, "bm_exec", v["id"], "record", {"minutes": "محضر معدل", "score": 90}).status_code == 200
     assert Notification.objects.filter(kind="branch_visit_recorded").count() == 1
     assert _act(api_client, org, "bm_exec", v["id"], "cancel").status_code == 403  # recorded: no cancel
-    # The manager confirms; then it is locked.
+    # The manager confirms; then only an executive may correct it.
     assert _act(api_client, org, "bm_rm", v["id"], "respond").status_code == 403
     r = _act(api_client, org, "bm_mgr", v["id"], "respond")
     assert r.status_code == 200, r.content
     assert r.json()["visits"][0]["response"] == "confirmed"
     assert _kinds("branch_visit_answered") == {"bm_exec"}
     assert _act(api_client, org, "bm_mgr", v["id"], "respond", {"comment": "تعليق"}).status_code == 403
-    assert _act(api_client, org, "bm_exec", v["id"], "record", {"minutes": "x", "score": 10}).status_code == 403
+    # An executive's correction after the answer: the manager is asked again.
+    r = _act(api_client, org, "bm_exec", v["id"], "record", {"minutes": "محضر بعد التصحيح", "score": 85})
+    assert r.status_code == 200, r.content
+    assert r.json()["visits"][0]["response"] == "" and r.json()["visits"][0]["can_respond"] is False
+    assert Notification.objects.filter(kind="branch_visit_recorded", user__username="bm_mgr").count() == 2
     # «لا ينطبق» cannot hide the visit.
     r = api_client.put(f"{WKA}{wid}/off/", {"off": ["visit_score"]}, format="json", **h["bm_exec"])
     assert r.status_code == 400
     # The audit log has flags only.
     meta = list(AuditLog.objects.filter(action__startswith="branch_visit_").values_list("metadata", flat=True))
-    assert len(meta) == 4 and all("score" not in m and "minutes" not in m for m in meta)
+    assert len(meta) == 5 and all("score" not in m and "minutes" not in m for m in meta)
 
 
 def test_two_visits_average_comment_and_cancel(api_client, org, clock):

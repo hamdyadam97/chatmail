@@ -13,6 +13,7 @@ import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui
 import { toUserMessage } from '../../shared/api';
 import { downloadAttachment } from '../correspondence/content';
 import { SignatureManager } from '../approvals/SignaturePad';
+import { RecipientPicker } from '../correspondence/components';
 import { isWkaNode, wkaApi, type WkaConfig, type WkaLine, type WkaMonth, type WkaNode, type WkaProof, type WkaSection, type WkaVisit } from './api';
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -158,6 +159,7 @@ function WkaConfigCard() {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [programs, setPrograms] = useState<WkaConfig['programs'] | null>(null);
   const [trial, setTrial] = useState<boolean | null>(null);
+  const [office, setOffice] = useState<string[] | null>(null);
   const [newProgram, setNewProgram] = useState('');
   const [error, setError] = useState<string | null>(null);
   const save = useMutation({
@@ -168,7 +170,7 @@ function WkaConfigCard() {
         const v = Number(draft[t.key] ?? t.value);
         if (Number.isFinite(v) && v !== cfg.defaults[t.key]) overrides[t.key] = v;
       }
-      return wkaApi.saveConfig({ overrides, programs: programs ?? cfg.programs, trial: trial ?? cfg.trial });
+      return wkaApi.saveConfig({ overrides, programs: programs ?? cfg.programs, trial: trial ?? cfg.trial, office: office ?? cfg.office.map((u) => u.id) });
     },
     onSuccess: (cfg) => {
       queryClient.setQueryData(['branch-meetings', 'wka-config'], cfg);
@@ -177,12 +179,13 @@ function WkaConfigCard() {
       setDraft({});
       setPrograms(null);
       setTrial(null);
+      setOffice(null);
       setError(null);
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
   });
   const list = programs ?? data?.programs ?? [];
-  const dirty = Object.keys(draft).length > 0 || programs !== null || trial !== null;
+  const dirty = Object.keys(draft).length > 0 || programs !== null || trial !== null || office !== null;
   return (
     <Card className="space-y-3 p-4" data-testid="wka-config">
       <div className="flex items-center justify-between gap-2">
@@ -219,6 +222,15 @@ function WkaConfigCard() {
                 />
               </div>
             ))}
+          </div>
+          <div className="space-y-1" data-testid="wka-config-office">
+            <RecipientPicker
+              id="wka-office"
+              label="مكتب المدير التنفيذي (يحدد الزيارات ويرفع محضرها وتقييمها نيابةً عنه)"
+              value={office ?? data.office.map((u) => u.id)}
+              onChange={(v) => setOffice(v.slice(0, 10))}
+            />
+            <p className="text-xs text-gray-500">بيشوفوا تقييمات الفروع زي المدير التنفيذي، وما يقدروش يغيّروا الأرقام ولا المتوقع.</p>
           </div>
           <div className="space-y-2">
             <h4 className="text-sm font-medium text-gray-800">برامج «التنوع في التسجيل»</h4>
@@ -590,6 +602,8 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
   const [panel, setPanel] = useState<'' | 'record' | 'comment' | 'cancel'>('');
   const [minutes, setMinutes] = useState(v.minutes);
   const [score, setScore] = useState(v.score === null ? '' : String(v.score));
+  const [files, setFiles] = useState<File[]>([]);
+  const [busyFile, setBusyFile] = useState(false);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
   const done = (next: WkaMonth) => {
@@ -598,7 +612,14 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
     setError(null);
   };
   const fail = (fallback: string) => (err: unknown) => setError(toUserMessage(err, fallback));
-  const record = useMutation({ mutationFn: () => wkaApi.recordVisit(v.id, { minutes, score }), onSuccess: done, onError: fail('تعذر حفظ المحضر') });
+  const record = useMutation({
+    mutationFn: () => wkaApi.recordVisit(v.id, { minutes, score, files }),
+    onSuccess: (next) => {
+      setFiles([]);
+      done(next);
+    },
+    onError: fail('تعذر حفظ المحضر'),
+  });
   const respond = useMutation({ mutationFn: (text: string) => wkaApi.respondVisit(v.id, text), onSuccess: done, onError: fail('تعذر إرسال الرد') });
   const cancel = useMutation({ mutationFn: () => wkaApi.cancelVisit(v.id), onSuccess: done, onError: fail('تعذر الإلغاء') });
   const recorded = v.status === 'recorded';
@@ -615,7 +636,11 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
                 فتح رابط الاجتماع
               </a>
             )}
-            <span>{recorded ? `سجّل المحضر ${v.recorded_by?.full_name ?? ''}` : 'مجدولة — لسه محضرها متكتبش'}</span>
+            <span data-testid="wka-visit-by">
+              {recorded
+                ? `سجّل المحضر ${v.recorded_by?.full_name ?? ''}${v.on_behalf ? ' نيابةً عن المدير التنفيذي' : ''}`
+                : 'مجدولة — لسه محضرها ما اتسجلش'}
+            </span>
           </p>
         </div>
         {recorded && (
@@ -624,7 +649,27 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
           </span>
         )}
       </div>
-      {recorded && <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-2 text-sm text-gray-800" data-testid="wka-visit-minutes-text">{v.minutes}</p>}
+      {recorded && v.minutes_file && (
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-sm text-primary-700 hover:bg-gray-50"
+          data-testid="wka-visit-minutes-file"
+          onClick={async () => {
+            setBusyFile(true);
+            try {
+              await downloadAttachment(v.minutes_file!);
+            } catch (err) {
+              setError(toUserMessage(err, 'تعذر التنزيل'));
+            } finally {
+              setBusyFile(false);
+            }
+          }}
+        >
+          {busyFile ? <Spinner size="sm" /> : <Download className="h-4 w-4" />}
+          {v.minutes_file.name}
+        </button>
+      )}
+      {recorded && v.minutes && <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-2 text-sm text-gray-800" data-testid="wka-visit-minutes-text">{v.minutes}</p>}
       {v.response === 'confirmed' && <p className="text-xs text-emerald-700">أكّد مدير الفرع المحضر{v.responded_by ? ` — ${v.responded_by.full_name}` : ''}.</p>}
       {v.response === 'commented' && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
@@ -638,7 +683,7 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
         <div className="flex flex-wrap gap-2 print:hidden">
           {v.can_record && (
             <Button size="sm" variant={recorded ? 'outline' : 'primary'} onClick={() => setPanel('record')} data-testid="wka-visit-record">
-              {recorded ? 'تعديل المحضر' : 'تسجيل المحضر والتقييم'}
+              {recorded ? (v.response ? 'تصحيح المحضر والتقييم' : 'تعديل المحضر') : 'تسجيل المحضر والتقييم'}
             </Button>
           )}
           {v.can_respond && (
@@ -666,8 +711,37 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
             record.mutate();
           }}
         >
-          <Label htmlFor={`wka-visit-minutes-${v.id}`}>محضر الزيارة</Label>
-          <textarea id={`wka-visit-minutes-${v.id}`} rows={5} maxLength={6000} value={minutes} onChange={(e) => setMinutes(e.target.value)} className={FIELD} data-testid="wka-visit-minutes" />
+          <div className="space-y-1">
+            <Label htmlFor={`wka-visit-file-${v.id}`}>ملف المحضر (PDF أو صور الورق — تتجمع في ملف واحد)</Label>
+            <input
+              id={`wka-visit-file-${v.id}`}
+              type="file"
+              multiple
+              accept="application/pdf,image/jpeg,image/png"
+              className="block text-sm"
+              data-testid="wka-visit-file"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (picked.length) setFiles((f) => [...f, ...picked].slice(0, 10));
+              }}
+            />
+            {files.length > 0 && (
+              <ul className="flex flex-wrap gap-1.5" data-testid="wka-visit-file-list">
+                {files.map((f, i) => (
+                  <li key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-800">
+                    {f.name}
+                    <button type="button" aria-label={`إزالة ${f.name}`} className="text-gray-500 hover:text-red-600" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {v.minutes_file && !files.length && <p className="text-xs text-gray-500">الملف الحالي «{v.minutes_file.name}» هيفضل لو ما رفعتش ملف جديد.</p>}
+          </div>
+          <Label htmlFor={`wka-visit-minutes-${v.id}`}>أو اكتب المحضر / ملاحظات (اختياري لو رفعت ملف)</Label>
+          <textarea id={`wka-visit-minutes-${v.id}`} rows={4} maxLength={6000} value={minutes} onChange={(e) => setMinutes(e.target.value)} className={FIELD} data-testid="wka-visit-minutes" />
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-32 space-y-1">
               <Label htmlFor={`wka-visit-score-${v.id}`}>التقييم من 100</Label>
@@ -680,7 +754,11 @@ function VisitRow({ v, onDone }: { v: WkaVisit; onDone: (next: WkaMonth) => void
               رجوع
             </Button>
           </div>
-          <p className="text-xs text-gray-500">مدير الفرع بيوصله إشعار يراجع المحضر ويأكده أو يعلّق. بعد رده المحضر بيتقفل.</p>
+          <p className="text-xs text-gray-500">
+            {v.response
+              ? 'مدير الفرع رد على المحضر. التصحيح هيرجّعه له يراجعه تاني.'
+              : 'مدير الفرع بيوصله إشعار يراجع المحضر ويأكده أو يعلّق. بعد رده التصحيح بيبقى للمدير التنفيذي بس.'}
+          </p>
         </form>
       )}
       {panel === 'comment' && (

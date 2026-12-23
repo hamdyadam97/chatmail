@@ -303,6 +303,8 @@ async function main() {
     check('ahmed: الجلسة تصمد بعد إعادة التحميل', afterReload === null, afterReload ?? '');
 
     // زر الدعم على واتساب: في عمود الأقسام (أو الرأس على الموبايل)، والرقم من إعدادات الخادم بصيغة دولية.
+    // الرقم بييجي من طلب منفصل (/auth/support/) بعد إعادة التحميل: نستنى الزر يظهر قبل ما نقرا الروابط.
+    await ahmed.page.locator('[data-testid="whatsapp-support"]').first().waitFor({ state: 'attached', timeout: 15000 }).catch(() => undefined);
     const waLinks = await ahmed.page.locator('[data-testid="whatsapp-support"]').evaluateAll((els) => els.map((a) => a.getAttribute('href') || ''));
     check('زر واتساب للدعم ظاهر ويفتح رقم الدعم الدولي', waLinks.length > 0 && waLinks.every((h) => h.startsWith('https://wa.me/966500000001?text=')), waLinks.join(' '));
 
@@ -3113,6 +3115,39 @@ async function main() {
       check('معيار WKA: مدير الفرع يقرأ محضر الزيارة ويعلّق عليه مرة واحدة، والرابط والمحضر والتقييم والتعليق مختومين، والإشعارات بعناوين ثابتة',
         mgrMinutes.includes('ملتزم بالخطة') && commented && lockedForMgr && visitDb,
         `minutes=${mgrMinutes.slice(0, 20)} commented=${commented} locked=${lockedForMgr} db=${visitDb}`);
+
+      // مكتب المدير التنفيذي: التنفيذي يضيف سارة من «المعايير والأوزان»، وهي تحدد زيارة وترفع ملف المحضر والتقييم نيابةً عنه.
+      await xp.goto(`${UI}/branch-meetings?tab=wka`);
+      await xp.getByTestId('wka-config-toggle').click({ timeout: 15000 }).catch(() => undefined);
+      await xp.fill('#wka-office', 'سارة', { timeout: 15000 }).catch(() => undefined);
+      await xp.locator('[role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await xp.locator('[data-testid="wka-config"] h3').first().click().catch(() => undefined);
+      await xp.getByTestId('wka-config-save').click({ timeout: 10000 }).catch(() => undefined);
+      await xp.getByTestId('wka-config-save').waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
+      await xp.locator('[data-testid="wka-config-save"]:disabled').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const sp = sara.page;
+      await sp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
+      await sp.getByTestId('wka-visit-new').click({ timeout: 15000 }).catch(() => undefined);
+      await sp.getByTestId('wka-visit-at').fill(`${visitDay}T00:10`, { timeout: 10000 }).catch(() => undefined);
+      await sp.getByTestId('wka-visit-submit').click({ timeout: 10000 }).catch(() => undefined);
+      const officeRow = sp.locator('[data-testid="wka-visit-row"][data-status="scheduled"]').first();
+      await officeRow.getByTestId('wka-visit-record').click({ timeout: 15000 }).catch(() => undefined);
+      await officeRow.getByTestId('wka-visit-file').setInputFiles(reqPdf).catch(() => undefined);
+      await officeRow.getByTestId('wka-visit-score').fill('70').catch(() => undefined);
+      await officeRow.getByTestId('wka-visit-record-save').click({ timeout: 10000 }).catch(() => undefined);
+      const officeBy = await sp.locator('[data-testid="wka-visit-row"][data-status="recorded"] [data-testid="wka-visit-by"]:has-text("نيابةً عن")').first()
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const officeFile = await sp.locator('[data-testid="wka-visit-minutes-file"]:has-text(".pdf")').first().isVisible().catch(() => false);
+      const avgPct = (await sp.getByTestId('wka-visit-pct').innerText({ timeout: 10000 }).catch(() => '')).trim();
+      const officeDb = await runPython(
+        'from apps.branch_meetings.models import SupervisoryVisit as V; from apps.notifications.models import Notification as N; ' +
+          `v = V.objects.get(wka_id=${JSON.stringify(wkaId)}, recorded_by__username="sara"); ` +
+          'assert v.minutes_file_id and v.created_by.username == "sara"; ' +
+          'assert N.objects.filter(kind="branch_visit_logged", ref_id=v.wka_id, user__username="archivist").exists()',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!officeBy) console.log(`    لقطة: ${await shot(sara, 'wka-office')}`);
+      check('معيار WKA: مكتب المدير التنفيذي (سارة) يحدد زيارة ويرفع ملف المحضر والتقييم نيابةً عنه، والدرجة متوسط الزيارتين، والتنفيذي يوصله إشعار',
+        officeBy && officeFile && avgPct === '80%' && officeDb, `by=${officeBy} file=${officeFile} visit=${avgPct} db=${officeDb}`);
 
       // تسليم التقييم: مدير الفرع يفتح الشهر اللي فات، يرسم توقيعه لو مش محفوظ، ويوقّع التعهد بكلمة المرور.
       await mp.goto(`${UI}/branch-meetings?tab=wka`);

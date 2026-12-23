@@ -95,6 +95,7 @@ class Notification(models.Model):
         ("branch_visit_answered", "رد مدير الفرع على محضر زيارة"),
         ("branch_visit_record_due", "زيارة إشرافية بلا محضر"),
         ("branch_visit_overdue", "فرع بدون زيارة إشرافية منذ شهرين"),
+        ("branch_visit_logged", "مكتب المدير التنفيذي سجّل محضر زيارة إشرافية"),
         ("branch_wka_due", "تذكير بتسليم تقييم WKA"),
         ("branch_wka_submitted", "تسليم تقييم WKA بتوقيع التعهد"),
         ("branch_wka_reopened", "إعادة فتح تقييم WKA للتعديل"),

@@ -4,11 +4,16 @@ models.SupervisoryVisit).
 * The executive director schedules a visit to a branch (date and time, in
   person or remote with an outside meeting link) — the branch's managers and
   regional managers are told. A scheduled visit may be cancelled.
-* From its day on, an executive writes the minutes and a score out of 100.
-  Only a recorded visit counts; the month's score is the average of its
-  recorded visits, and it is half of the final WKA score.
-* The branch manager confirms the minutes or comments on them; after that the
-  record is locked. The month's edit window applies too.
+* From its day on, the minutes and a score out of 100 are recorded — the
+  minutes typed, or uploaded as a file (a PDF, or photos of the paper joined
+  into one PDF), or both. Only a recorded visit counts; the month's score is
+  the average of its recorded visits, and it is half of the final WKA score.
+* «مكتب المدير التنفيذي» (WkaConfig.office, user decision 2026-12-23) may do all
+  of this on the executive's behalf; the record shows who did it, and the
+  executives are told. The score counts at once; an executive may correct it.
+* The branch manager confirms the minutes or comments on them. After that only
+  an executive may correct the record — the manager is then asked again. The
+  month's edit window and its submission lock apply too.
 * The sweep reminds the executive who scheduled a visit a day after it if no
   minutes were written, and tells the executives once a month about a branch
   without a recorded visit for two months.
@@ -78,7 +83,8 @@ def local_day(v):
 
 
 def can_record(user, v, now=None) -> bool:
-    return (not w.is_locked(v.wka) and v.status in ("scheduled", "recorded") and v.response == "" and s.is_executive(user)
+    return (not w.is_locked(v.wka) and v.status in ("scheduled", "recorded") and w.can_visit(user)
+            and (v.response == "" or s.is_executive(user))
             and w.is_member(user, v.wka) and s.local_today(now) >= local_day(v) and w.is_editable(v.wka, now))
 
 
@@ -88,7 +94,8 @@ def can_respond(user, v, now=None) -> bool:
 
 
 def can_cancel(user, v, now=None) -> bool:
-    return not w.is_locked(v.wka) and v.status == "scheduled" and s.is_executive(user) and w.is_member(user, v.wka) and w.is_editable(v.wka, now)
+    return (not w.is_locked(v.wka) and v.status == "scheduled" and w.can_visit(user) and w.is_member(user, v.wka)
+            and w.is_editable(v.wka, now))
 
 
 def _ref(u):
@@ -96,6 +103,8 @@ def _ref(u):
 
 
 def visit_dict(v, viewer, now=None) -> dict:
+    from apps.correspondence.services import file_meta
+
     report = report_of(v) if v.status == "recorded" else {}
     return {
         "id": str(v.id),
@@ -108,6 +117,8 @@ def visit_dict(v, viewer, now=None) -> dict:
         "score": report.get("score"),
         "recorded_at": v.recorded_at.isoformat() if v.recorded_at else None,
         "recorded_by": _ref(v.recorded_by),
+        "minutes_file": file_meta(v.minutes_file) if v.status == "recorded" and v.minutes_file_id else None,
+        "on_behalf": bool(v.recorded_by_id) and str(v.recorded_by_id) not in set(executive_ids()),
         "response": v.response,
         "response_text": response_text(v),
         "responded_at": v.responded_at.isoformat() if v.responded_at else None,
@@ -120,12 +131,12 @@ def visit_dict(v, viewer, now=None) -> dict:
 
 def month_visits(wka, viewer, now=None) -> list[dict]:
     rows = (SupervisoryVisit.objects.filter(wka=wka).exclude(status="cancelled")
-            .select_related("created_by", "recorded_by", "responded_by").order_by("scheduled_at"))
+            .select_related("created_by", "recorded_by", "responded_by", "minutes_file").order_by("scheduled_at"))
     return [visit_dict(v, viewer, now) for v in rows]
 
 
 def can_schedule(user, wka, now=None) -> bool:
-    return not w.is_locked(wka) and s.is_executive(user) and w.is_member(user, wka) and w.is_editable(wka, now)
+    return not w.is_locked(wka) and w.can_visit(user) and w.is_member(user, wka) and w.is_editable(wka, now)
 
 
 # --- actions --------------------------------------------------------------------------------
@@ -136,8 +147,8 @@ def _branch_people(branch) -> list[str]:
 
 def schedule(user, wka, *, at, mode: str, link: str = "", now=None) -> SupervisoryVisit:
     """A visit of `wka`'s branch on a day of `wka`'s month."""
-    if not s.is_executive(user) or not w.is_member(user, wka):
-        raise PermissionDenied("المدير التنفيذي يحدد الزيارة الإشرافية.")
+    if not w.can_visit(user) or not w.is_member(user, wka):
+        raise PermissionDenied("المدير التنفيذي أو مكتبه يحدد الزيارة الإشرافية.")
     if mode not in MODES:
         raise ValidationError({"mode": "حضوري أو عن بُعد."})
     link = str(link or "").strip()
@@ -166,10 +177,16 @@ def _locked(v) -> SupervisoryVisit:
     return SupervisoryVisit.objects.select_for_update().select_related("wka", "branch").get(pk=v.pk)
 
 
-def record(user, v, *, minutes: str, score, now=None) -> SupervisoryVisit:
+def record(user, v, *, minutes: str, score, files=None, now=None) -> SupervisoryVisit:
+    """`files` = [(data, name)]: the minutes as uploaded (several are joined
+    into one PDF); without new files an earlier upload is kept."""
+    from apps.approvals import receipts
+    from apps.correspondence.services import store_blob
+
     minutes = s._clean(minutes, MAX_MINUTES)
-    if not minutes:
-        raise ValidationError({"minutes": "اكتب محضر الزيارة."})
+    built = receipts.build(files, noun="محضر الزيارة", merged_name="محضر الزيارة الإشرافية")
+    if not minutes and built is None and not v.minutes_file_id:
+        raise ValidationError({"minutes": "ارفع ملف المحضر أو اكتبه."})
     try:
         score = float(str(score).translate(s._ARABIC_DIGITS).strip())
     except (TypeError, ValueError):
@@ -181,16 +198,33 @@ def record(user, v, *, minutes: str, score, now=None) -> SupervisoryVisit:
         v = _locked(v)
         if not can_record(user, v, now):
             if v.status == "scheduled" and s.local_today(now) < local_day(v):
-                raise ValidationError({"detail": "المحضر يُكتب من يوم الزيارة."})
-            raise PermissionDenied("المدير التنفيذي يكتب المحضر قبل رد مدير الفرع.")
+                raise ValidationError({"detail": "المحضر يُسجَّل من يوم الزيارة."})
+            raise PermissionDenied("المدير التنفيذي أو مكتبه يسجّل المحضر، وبعد رد مدير الفرع يصححه المدير التنفيذي فقط.")
+        if not minutes and built is None and not v.minutes_file_id:
+            raise ValidationError({"minutes": "ارفع ملف المحضر أو اكتبه."})
         first = v.status == "scheduled"
+        answered = v.response != ""
+        fields = ["report_enc", "status", "recorded_at", "recorded_by"]
+        if built is not None:
+            data, name, mime, _count = built
+            v.minutes_file = store_blob(user, data, name=name, mime=mime)
+            fields.append("minutes_file")
         v.report_enc = vault.seal_json({"minutes": minutes, "score": score}, purpose="branch-visit-report", owner=v.id)
         v.status, v.recorded_at, v.recorded_by = "recorded", now or s._now(), user
-        v.save(update_fields=["report_enc", "status", "recorded_at", "recorded_by"])
-    if first:
-        notify([u for u in branch_manager_ids(v.branch) if u != str(user.id)], "branch_visit_recorded",
+        if answered:  # an executive's correction after the manager's answer: the manager reviews it again
+            v.response, v.response_enc, v.responded_at, v.responded_by = "", None, None, None
+            fields += ["response", "response_enc", "responded_at", "responded_by"]
+        v.save(update_fields=fields)
+    me = str(user.id)
+    if first or answered:
+        notify([u for u in branch_manager_ids(v.branch) if u != me], "branch_visit_recorded",
                ref_type=REF, ref_id=v.wka_id, actor=user)
-    log(actor=user, action="branch_visit_recorded", target_type=REF, target_id=v.wka_id, metadata={"first": first})
+    office = not s.is_executive(user)
+    if office:
+        notify([u for u in executive_ids() if u != me], "branch_visit_logged", ref_type=REF, ref_id=v.wka_id,
+               actor=user)
+    log(actor=user, action="branch_visit_recorded", target_type=REF, target_id=v.wka_id,
+        metadata={"first": first, "file": built is not None, "office": office, "reopened": answered})
     return v
 
 
@@ -204,7 +238,7 @@ def respond(user, v, *, comment: str = "", now=None) -> SupervisoryVisit:
         v.response_enc = vault.seal_json({"text": comment}, purpose="branch-visit-response", owner=v.id) if comment else None
         v.responded_at, v.responded_by = now or s._now(), user
         v.save(update_fields=["response", "response_enc", "responded_at", "responded_by"])
-    to = {str(v.recorded_by_id)} if v.recorded_by_id else set()
+    to = {str(u) for u in (v.recorded_by_id, v.created_by_id) if u}
     notify(sorted(to - {str(user.id)}), "branch_visit_answered", ref_type=REF, ref_id=v.wka_id, actor=user)
     log(actor=user, action="branch_visit_answered", target_type=REF, target_id=v.wka_id,
         metadata={"response": v.response})
@@ -215,7 +249,7 @@ def cancel(user, v, now=None) -> SupervisoryVisit:
     with transaction.atomic():
         v = _locked(v)
         if not can_cancel(user, v, now):
-            raise PermissionDenied("المدير التنفيذي يلغي الزيارة قبل تسجيل محضرها.")
+            raise PermissionDenied("المدير التنفيذي أو مكتبه يلغي الزيارة قبل تسجيل محضرها.")
         v.status, v.cancelled_at, v.cancelled_by = "cancelled", now or s._now(), user
         v.save(update_fields=["status", "cancelled_at", "cancelled_by"])
     notify(_branch_people(v.branch), "branch_visit_cancelled", ref_type=REF, ref_id=v.wka_id, actor=user)
@@ -237,7 +271,7 @@ def sweep(now=None) -> dict:
     overdue = 0
     if now >= s.window(today)["start"]:
         since = today - timedelta(days=OVERDUE_DAYS)
-        executives = executive_ids()
+        executives = sorted(set(executive_ids()) | set(w.office_ids()))
         for site in s.enabled_sites():
             if not executives or site.enabled_since is None or site.enabled_since > since:
                 continue

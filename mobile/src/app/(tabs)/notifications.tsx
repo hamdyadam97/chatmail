@@ -63,6 +63,7 @@ const ICONS: Record<string, IconName> = {
   branch_visit_answered: 'chatbox-ellipses-outline',
   branch_visit_record_due: 'timer-outline',
   branch_visit_overdue: 'alarm-outline',
+  branch_visit_logged: 'document-attach-outline',
   branch_wka_due: 'create-outline',
   branch_wka_submitted: 'ribbon-outline',
   branch_wka_reopened: 'lock-open-outline',

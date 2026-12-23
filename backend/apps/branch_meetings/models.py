@@ -395,6 +395,9 @@ class WkaConfig(models.Model):
     overrides = models.JSONField(default=dict, blank=True)
     programs = models.JSONField(default=list, blank=True)  # [{"key", "label"}]
     trial = models.BooleanField(default=True)
+    # «مكتب المدير التنفيذي»: user ids who schedule visits and upload their minutes
+    # and score on the executive's behalf (user decision 2026-12-23).
+    office = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -433,6 +436,7 @@ class WkaMember(models.Model):
         ("manager", "مدير الفرع"),
         ("regional", "المدير الإقليمي"),
         ("executive", "المدير التنفيذي"),
+        ("office", "مكتب المدير التنفيذي"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -483,7 +487,10 @@ class SupervisoryVisit(models.Model):
     status = models.CharField(max_length=10, choices=STATUSES, default="scheduled")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
-    report_enc = models.BinaryField(null=True, blank=True)  # {"minutes", "score"}
+    report_enc = models.BinaryField(null=True, blank=True)
+    # The minutes as uploaded (a PDF, or photos of the paper joined into one PDF).
+    minutes_file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, null=True, blank=True,
+                                     related_name="+")  # {"minutes", "score"}
     recorded_at = models.DateTimeField(null=True, blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                     related_name="+")

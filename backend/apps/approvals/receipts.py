@@ -78,20 +78,22 @@ def _merge(parts: list[tuple[bytes, str, str]]) -> bytes:
     return out.getvalue()
 
 
-def build(files) -> tuple[bytes, str, str, int] | None:
-    """[(data, filename)] → (data, name, mime, how many files) or None for none."""
-    files = [(d, (n or "إيصال")[:200]) for d, n in (files or []) if d]
+def build(files, *, noun: str = "الإيصال", merged_name: str = "إيصالات التنفيذ") -> tuple[bytes, str, str, int] | None:
+    """[(data, filename)] → (data, name, mime, how many files) or None for none.
+    `noun`/`merged_name` word the messages and the joined file's name (the
+    execution receipt by default; also a supervisory visit's minutes)."""
+    files = [(d, (n or noun)[:200]) for d, n in (files or []) if d]
     if not files:
         return None
     if len(files) > MAX_FILES:
-        raise ValidationError({"file": f"حتى {MAX_FILES} ملفات للإيصال."})
+        raise ValidationError({"file": f"حتى {MAX_FILES} ملفات في {noun}."})
     if sum(len(d) for d, _ in files) > MAX_TOTAL_BYTES:
         raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
     parts = []
     for data, name in files:
         mime = sniff(data)
         if mime is None:
-            raise ValidationError({"file": f"«{name}»: الإيصال PDF أو صورة (JPG/PNG)."})
+            raise ValidationError({"file": f"«{name}»: {noun} PDF أو صورة (JPG/PNG)."})
         parts.append((data, name, mime))
     if len(parts) == 1:
         data, name, mime = parts[0]
@@ -99,4 +101,4 @@ def build(files) -> tuple[bytes, str, str, int] | None:
     merged = _merge(parts)
     if len(merged) > MAX_TOTAL_BYTES:
         raise ValidationError({"file": "الملف المجمّع أكبر من 25 م.ب. — قلّل عدد الصور أو حجمها."})
-    return merged, f"إيصالات التنفيذ ({len(parts)} ملفات).pdf", "application/pdf", len(parts)
+    return merged, f"{merged_name} ({len(parts)} ملفات).pdf", "application/pdf", len(parts)

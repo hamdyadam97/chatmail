@@ -206,7 +206,7 @@ class MetaView(APIView):
         cfg = services.config()
         cards = services.today_cards(user)
         return Response({
-            "has_any": bool(cards) or services.can_manage(user),
+            "has_any": bool(cards) or services.can_manage(user) or wka.can_open_any(user),
             "can_manage": services.can_manage(user),
             "can_report": services.can_report(user),
             "can_wka": wka.can_open_any(user),
@@ -734,15 +734,22 @@ class WkaVisitsView(APIView):
 
 
 class WkaVisitActionView(APIView):
-    """POST record {minutes, score} (the executive) | respond {comment?} (the
-    branch manager) | cancel (the executive)."""
+    """POST record {minutes?, score, file?[]} (json or multipart — the executive
+    or their office) | respond {comment?} (the branch manager) | cancel."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, visit_id, action):
+        from apps.approvals import receipts
+
         v = visits.get_visit(request.user, visit_id)
         if action == "record":
+            uploads = [*request.FILES.getlist("file"), *request.FILES.getlist("files")]
+            if len(uploads) > receipts.MAX_FILES:
+                raise ValidationError({"file": f"حتى {receipts.MAX_FILES} ملفات للمحضر."})
+            if sum(u.size for u in uploads) > receipts.MAX_TOTAL_BYTES:
+                raise ValidationError({"file": "مجموع الملفات أكبر من 25 م.ب."})
             visits.record(request.user, v, minutes=str(request.data.get("minutes") or ""),
-                          score=request.data.get("score"))
+                          score=request.data.get("score"), files=[(u.read(), u.name or "") for u in uploads])
         elif action == "respond":
             visits.respond(request.user, v, comment=str(request.data.get("comment") or ""))
         elif action == "cancel":
@@ -754,7 +761,9 @@ class WkaVisitActionView(APIView):
 
 def wka_config_payload() -> dict:
     cfg = wka.config()
+    office = User.objects.filter(id__in=wka.office_ids(cfg)).order_by("full_name")
     return {"trial": cfg.trial, "programs": wka.programs(cfg), "tunable": wka_spec.tunable(*wka.model(cfg)),
+            "office": [_user_ref(u) for u in office],
             "defaults": {t["key"]: t["value"] for t in wka_spec.tunable(*wka_spec.tree(wka.programs(cfg)))}}
 
 
@@ -775,6 +784,9 @@ class WkaConfigView(APIView):
         if programs is not None and not isinstance(programs, list):
             raise ValidationError({"programs": "قائمة غير صالحة."})
         trial = request.data.get("trial")
+        office = request.data.get("office")
+        if office is not None and not isinstance(office, list):
+            raise ValidationError({"office": "قائمة غير صالحة."})
         wka.save_config(request.user, overrides=overrides, programs_=programs,
-                        trial=None if trial is None else bool(trial))
+                        trial=None if trial is None else bool(trial), office_=office)
         return Response(wka_config_payload())

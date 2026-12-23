@@ -17,6 +17,7 @@ the items and formulas are in wka_spec.py).
 import secrets
 from datetime import date, timedelta
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -35,6 +36,7 @@ MAX_PROOFS = 10
 MAX_LATE_DAYS = 365
 MAX_PROGRAMS = 40
 MAX_LABEL = 120
+MAX_OFFICE = 10
 
 
 # --- settings --------------------------------------------------------------------------
@@ -58,7 +60,40 @@ def can_configure(user) -> bool:
     return s.can_manage(user)
 
 
-def save_config(actor, *, overrides=None, programs_=None, trial=None) -> WkaConfig:
+def office_ids(cfg=None) -> list[str]:
+    """«مكتب المدير التنفيذي» (active accounts): they schedule visits and upload
+    the minutes and the score on the executive's behalf."""
+    from apps.accounts.models import User
+
+    cfg = cfg or config()
+    ids = [str(i) for i in (cfg.office or [])]
+    if not ids:
+        return []
+    return sorted(str(u) for u in User.objects.filter(id__in=ids, is_active=True).values_list("id", flat=True))
+
+
+def is_office(user) -> bool:
+    return str(user.id) in set(office_ids())
+
+
+def can_visit(user) -> bool:
+    """Schedules visits and records their minutes and score."""
+    return s.is_executive(user) or is_office(user)
+
+
+def _sync_office(cfg) -> None:
+    """The months that can still change get the office as members (and lose
+    whoever left it); closed months keep who read them."""
+    today = s.local_today()
+    keep = set(office_ids(cfg))
+    for wka in WkaMonth.objects.filter(month__gte=s.month_start(s.month_start(today) - timedelta(days=1))):
+        if not is_editable(wka):
+            continue
+        WkaMember.objects.filter(wka=wka, role="office").exclude(user_id__in=list(keep)).delete()
+        _seed(wka)
+
+
+def save_config(actor, *, overrides=None, programs_=None, trial=None, office_=None) -> WkaConfig:
     """`overrides`: {key: number} for the keys `spec.tunable` lists;
     `programs_`: [{"key"?, "label"}] — a programme keeps its key (and so its
     figures) as long as it stays on the list."""
@@ -105,10 +140,27 @@ def save_config(actor, *, overrides=None, programs_=None, trial=None) -> WkaConf
     if trial is not None:
         cfg.trial = bool(trial)
         fields.append("trial")
+    if office_ is not None:
+        from apps.accounts.models import User
+
+        ids = list(dict.fromkeys(str(i) for i in office_))
+        if len(ids) > MAX_OFFICE:
+            raise ValidationError({"office": f"حتى {MAX_OFFICE} أشخاص."})
+        try:
+            found = {str(u) for u in User.objects.filter(id__in=ids, is_active=True).values_list("id", flat=True)}
+        except (ValueError, DjangoValidationError):
+            found = set()
+        if found != set(ids):
+            raise ValidationError({"office": "اختر موظفين نشطين."})
+        cfg.office = ids
+        fields.append("office")
     if fields:
         cfg.save(update_fields=[*fields, "updated_at"])
+    if office_ is not None:
+        _sync_office(cfg)
     log(actor=actor, action="branch_wka_config", target_type="branch_wka_config", target_id=None,
-        metadata={"overrides": len(cfg.overrides or {}), "programs": len(programs(cfg)), "trial": cfg.trial})
+        metadata={"overrides": len(cfg.overrides or {}), "programs": len(programs(cfg)), "trial": cfg.trial,
+                  "office": len(cfg.office or [])})
     return cfg
 
 
@@ -122,11 +174,13 @@ def opener_role(user, branch) -> str | None:
         return "regional"
     if s.is_executive(user):
         return "executive"
+    if is_office(user):
+        return "office"
     return None
 
 
 def can_open_any(user) -> bool:
-    if s.is_executive(user):
+    if s.is_executive(user) or is_office(user):
         return True
     mine = s.managed_branch_ids(user) | s.regional_branch_ids(user)
     return bool(mine) and s.enabled_sites().filter(branch_id__in=list(mine)).exists()
@@ -163,6 +217,7 @@ def _seed(wka) -> None:
     rows = [(uid, "manager") for uid in branch_manager_ids(wka.branch)]
     rows += [(uid, "regional") for uid in s.regional_ids(wka.branch)]
     rows += [(uid, "executive") for uid in executive_ids()]
+    rows += [(uid, "office") for uid in office_ids()]
     for uid, role in rows:
         WkaMember.objects.get_or_create(wka=wka, user_id=uid, defaults={"role": role})
 
@@ -356,9 +411,12 @@ def remove_proof(user, wka, proof_id, now=None) -> None:
 
 
 def can_download_proof(user, stored_file) -> bool:
-    """A «كشف إثبات» or a signed report of a month: its members."""
+    """A «كشف إثبات», a signed report or a visit's minutes of a month: its members."""
+    from .models import SupervisoryVisit
+
     return (WkaProof.objects.filter(file=stored_file, wka__members__user=user).exists()
-            or WkaSubmission.objects.filter(file=stored_file, wka__members__user=user).exists())
+            or WkaSubmission.objects.filter(file=stored_file, wka__members__user=user).exists()
+            or SupervisoryVisit.objects.filter(minutes_file=stored_file, wka__members__user=user).exists())
 
 
 # --- what the system computes ------------------------------------------------------------------
