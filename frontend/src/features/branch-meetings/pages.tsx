@@ -42,7 +42,7 @@ import { History } from './history';
 import { WeeklyOverview } from './weekly-view';
 import { Report } from './month-view';
 import { AnimatedNumber, Bar, Ring, SectionNav, STATUS_MARK, Timeline, TipLayer, toneHex, useBranchColor, type TimelineEvent } from './viz';
-import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel } from './time';
+import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel, weekday } from './time';
 import { WkaAnalysisPage } from './wka-analysis';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
@@ -153,7 +153,7 @@ function TodayLane({ card, window: w, now, working }: { card: TodayCard; window:
   const mark = STATUS_MARK[card.status];
   const color = useBranchColor()(card.branch.id);
   const started = card.started_at ? riyadhMinutes(new Date(card.started_at)) : null;
-  const silent = working && w && card.status === 'not_started' && now >= w.end && !card.manager_on_leave;
+  const silent = working && w && card.status === 'not_started' && now >= w.end && !card.manager_on_leave && !card.starts_on;
   return (
     <li className="space-y-3 px-4 py-4" data-testid="bm-card" data-branch={card.branch.name}>
       <div className="grid items-center gap-x-6 gap-y-3 md:grid-cols-[14rem_minmax(0,1fr)_17rem]">
@@ -184,7 +184,11 @@ function TodayLane({ card, window: w, now, working }: { card: TodayCard; window:
             {started !== null && `بدأ ${timeLabel(card.started_at)}`}
             {card.mode === 'remote' && ' · عن بُعد'}
           </span>
-          <StatusPill status={card.status} />
+          {card.starts_on && card.status === 'not_started' ? (
+            <span className="whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700" data-testid="bm-starts-on">يبدأ {weekday(card.starts_on)}</span>
+          ) : (
+            <StatusPill status={card.status} />
+          )}
           {card.meeting_id && (
             <Link to={`/branch-meetings/${card.meeting_id}`} className="whitespace-nowrap text-sm font-medium text-primary-700 hover:underline" data-testid="bm-open">
               فتح المحضر
@@ -193,6 +197,7 @@ function TodayLane({ card, window: w, now, working }: { card: TodayCard; window:
         </div>
       </div>
       {!card.has_manager && <p className="text-sm text-amber-800">لا مدير مسجَّل لهذا الفرع.</p>}
+      {card.starts_on && card.status === 'not_started' && <p className="text-sm text-gray-600">الفرع اتفعّل بعد ميعاد اجتماع النهارده — أول اجتماع يتحسب عليه {dayLabel(card.starts_on)}.</p>}
       {card.manager_on_leave && card.status === 'not_started' && <p className="text-sm text-gray-600">المدير في إجازة اليوم — اليوم معفى.</p>}
       {silent && <p className="text-sm text-red-700">عدّى آخر موعد للبدء ومفيش اجتماع متسجل.</p>}
       {card.can_start && <RemoteStart card={card} />}

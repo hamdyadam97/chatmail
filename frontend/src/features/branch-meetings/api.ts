@@ -43,6 +43,8 @@ export interface TodayCard {
   manager_on_leave: boolean;
   has_manager: boolean;
   can_start: boolean;
+  /** اتفعّل بعد ميعاد اجتماع النهارده: أول يوم يتحسب عليه. */
+  starts_on: string | null;
   attended: '' | 'in_branch' | 'remote';
   can_check_in: boolean;
   check_in_id: string | null;

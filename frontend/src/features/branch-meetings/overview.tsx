@@ -152,7 +152,7 @@ function Lane({ f, history, alerts, open, onOpen, canWka }: { f: Facts; history:
           </p>
           <span className={cn('mt-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium', mark.soft)}>
             <mark.icon className="h-3 w-3" />
-            النهارده: {f.card.status === 'exempt' ? 'معفى' : STATUS_LABEL[f.card.status]}
+            {f.card.starts_on && f.card.status === 'not_started' ? `يبدأ ${weekday(f.card.starts_on)}` : `النهارده: ${f.card.status === 'exempt' ? 'معفى' : STATUS_LABEL[f.card.status]}`}
           </span>
         </div>
         <div className="col-span-2 md:col-span-1">

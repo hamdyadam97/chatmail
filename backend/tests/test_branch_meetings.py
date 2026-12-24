@@ -613,3 +613,48 @@ def test_task_order_from_a_follow_up(api_client, org, clock):
     # A settled item takes no new orders.
     api_client.post(f"{API}actions/{action.id}/", {"status": "done"}, format="json", **h["bm_mgr"])
     assert api_client.post(url, {"assignee_id": str(org["clerk"].id)}, format="json", **h["bm_mgr"]).status_code == 400
+
+
+def test_switched_on_after_the_window_starts_next_day(api_client, org, clock, user_factory):
+    """Switching a branch on at noon must not record today as «لم يُعقد»; the
+    clean-up command undoes rows written that way before the fix."""
+    from apps.branch_meetings.models import BranchSite
+
+    other = org["branch"].institute.branches.exclude(id=org["branch"].id).first()
+    clock["now"] = at(12, 0)
+    r = api_client.put(f"{API}settings/", {"sites": {str(other.id): {"enabled": True, "latitude": SITE[0], "longitude": SITE[1]}}},
+                       format="json", **org["h"]["bm_admin"])
+    assert r.status_code == 200, r.content
+    assert BranchSite.objects.get(branch=other).enabled_since == DAY + timedelta(days=1)
+    mgr2 = make_employee(user_factory, "bm_mgr2", other)
+    assign_role(mgr2, "branch_manager", institute=other.institute, branch=other)
+    services.sweep(now=at(12, 1))
+    assert not BranchMeeting.objects.filter(branch=other, date=DAY).exists()
+    card = next(c for c in api_client.get(f"{API}today/", **org["h"]["bm_admin"]).json()["cards"] if c["branch"]["id"] == str(other.id))
+    assert card["status"] == "not_started" and card["starts_on"] == (DAY + timedelta(days=1)).isoformat()
+
+
+def test_fix_late_enable_misses(api_client, org, clock, user_factory):
+    from apps.branch_meetings.models import BranchSite
+
+    # The old behaviour: switched on today at noon, the next sweep wrote «لم يُعقد».
+    site = BranchSite.objects.get(branch=org["branch"])
+    services.sweep(now=at(9, 1))
+    m = BranchMeeting.objects.create(branch=org["branch"], date=DAY, status="missed", closed_at=at(12, 1), closed_by_system=True)
+    services.notify([org["mgr"].id], "branch_meeting_missed", ref_type=services.REF, ref_id=m.id)
+    site.enabled_since = DAY
+    site.save()
+    call_command("fix_late_enable_misses")  # list only
+    assert BranchMeeting.objects.filter(id=m.id).exists()
+    call_command("fix_late_enable_misses", "--apply")
+    assert not BranchMeeting.objects.filter(id=m.id).exists()
+    assert not Notification.objects.filter(kind="branch_meeting_missed", ref_id=m.id).exists()
+    site.refresh_from_db()
+    assert site.enabled_since == DAY + timedelta(days=1)
+    call_command("fix_late_enable_misses", "--apply")  # idempotent
+    # A miss written on time (10:01) is a real one: untouched.
+    nxt = DAY + timedelta(days=1)
+    services.sweep(now=at(10, 1, nxt))
+    real = BranchMeeting.objects.get(branch=org["branch"], date=nxt)
+    call_command("fix_late_enable_misses", "--apply")
+    assert BranchMeeting.objects.filter(id=real.id, status="missed").exists()

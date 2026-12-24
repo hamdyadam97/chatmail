@@ -166,6 +166,15 @@ def window(day: date, cfg=None) -> dict:
     }
 
 
+def first_counted_day(now=None, cfg=None) -> date:
+    """The first day a branch switched on now is held to: today while its
+    manager can still start the meeting, otherwise the next day — switching on
+    at noon must not record today as «لم يُعقد»."""
+    now = now or _now()
+    today = local_today(now)
+    return today if now < window(today, cfg)["end"] else today + timedelta(days=1)
+
+
 def is_working_day(day: date, cfg=None) -> bool:
     cfg = cfg or config()
     return day.weekday() not in set(cfg.off_days or []) and not MeetingHoliday.objects.filter(date=day).exists()
@@ -772,6 +781,8 @@ def sweep(now=None) -> dict:
     if not is_working_day(day, cfg) or now < w["start"]:
         return counts
     for site in enabled_sites():
+        if site.enabled_since and site.enabled_since > day:
+            continue  # switched on after today's window: starts next time
         branch = site.branch
         managers = branch_manager_ids(branch)
         if not managers:
@@ -867,7 +878,7 @@ def save_settings(actor, *, values=None, sites=None, heads=None, quality=None, w
             if enabled and lat is None:
                 raise ValidationError({"sites": f"حدّد موقع {branch.name} قبل تفعيل الاجتماع اليومي."})
             if enabled and (not site.enabled or site.enabled_since is None):
-                site.enabled_since = local_today()
+                site.enabled_since = first_counted_day(cfg=cfg)
             site.enabled, site.latitude, site.longitude = enabled, (float(lat) if lat is not None else None), \
                 (float(lng) if lng is not None else None)
             site.radius_m = int(radius) if radius is not None else None
@@ -1077,6 +1088,7 @@ def today_cards(user, now=None) -> list[dict]:
         managers = branch_manager_ids(b)
         manager_on_leave = bool(managers) and on_leave_ids(managers, day) == set(managers)
         is_open_now = m is not None and is_open(m, now)
+        starts_on = sites[bid].enabled_since if sites[bid].enabled_since and sites[bid].enabled_since > day else None
         can_check_in = bool(is_open_now and m.manager_id != user.id and (bid in headed or bid in employee)
                             and m.id not in attended)
         out.append({
@@ -1089,7 +1101,8 @@ def today_cards(user, now=None) -> list[dict]:
             "started_at": m.started_at.isoformat() if m and m.started_at else None,
             "manager_on_leave": manager_on_leave,
             "has_manager": bool(managers),
-            "can_start": role == "manager" and working and m is None and w["start"] <= now < w["end"],
+            "can_start": role == "manager" and working and m is None and starts_on is None and w["start"] <= now < w["end"],
+            "starts_on": starts_on.isoformat() if starts_on else None,
             "attended": attended.get(m.id, "") if m else "",
             "can_check_in": can_check_in,
             "check_in_id": str(m.id) if can_check_in else None,
