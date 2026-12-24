@@ -9,8 +9,13 @@ import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+/** `EXPO_PUBLIC_API_BASE` (start-trial.ps1 -Mobile) works in development only: an OTA
+ * update is a production bundle, so it always talks to the real server. */
+const DEV_API_BASE = __DEV__ ? process.env.EXPO_PUBLIC_API_BASE : undefined;
+
 export const API_BASE: string =
-  (Constants.expoConfig?.extra as { apiBase?: string } | undefined)?.apiBase ??
+  DEV_API_BASE ||
+  (Constants.expoConfig?.extra as { apiBase?: string } | undefined)?.apiBase ||
   'https://mail.m3had-system.cloud/api/v1';
 
 const KEY_REFRESH = 'corr.refresh';

@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly cleanup of unused uploaded files (after the 02:30 backup)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

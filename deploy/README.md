@@ -17,6 +17,7 @@
 | `systemd/correspondence-web.service` | Daphne خلف nginx، بتقييد systemd (ProtectSystem=strict…) |
 | `systemd/correspondence-reminders.{service,timer}` | `send_announcement_reminders` كل ساعة |
 | `systemd/correspondence-backup.{service,timer}` | نسخ احتياطي ليلي |
+| `systemd/correspondence-cleanup.{service,timer}` | `purge_unbound_files` الساعة 4 الفجر: الملفات المرفوعة اللي محدش استخدمها من أكتر من أسبوع (بعد النسخ الاحتياطي) |
 | `nginx/correspondence.conf` | TLS، CSP صارمة (بلا سكربتات خارجية أو مضمّنة)، تمرير ‎/api و‎/ws، سجلات بلا query string |
 | `scripts/gen-secrets.sh` | يولّد الأسرار (تُطبع ولا تُكتب على القرص) |
 | `scripts/install.sh` | التثبيت الأول |
