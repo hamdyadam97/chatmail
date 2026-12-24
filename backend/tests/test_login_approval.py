@@ -150,10 +150,15 @@ def test_double_submit_reuses_the_pending_approval(people):
     رمز الآخر (على PG بطيء تعاكس الاستجابتان) فتفشل «الكود غير صحيح»."""
     first = login(APIClient(), "la_admin")
     second = login(APIClient(), "la_admin")
-    assert first.json()["approval_token"] == second.json()["approval_token"]
+    # Same approval behind both answers (each token is signed with its own iat,
+    # so two submits a second apart give different strings for the same request).
+    from apps.accounts.tokens import decode_login_approval_token
+
+    aid = decode_login_approval_token(first.json()["approval_token"])["aid"]
+    assert decode_login_approval_token(second.json()["approval_token"])["aid"] == aid
     assert LoginApproval.objects.filter(user__username="la_admin", status="pending").count() == 1
     r = APIClient().post(f"{AUTH}login/code/", {
-        "approval_token": first.json()["approval_token"], "code": _code_for("la_admin"),
+        "approval_token": second.json()["approval_token"], "code": _code_for("la_admin"),
     }, format="json")
     assert r.status_code == 200, r.content
     assert LoginApproval.objects.filter(user__username="la_admin", status="pending").count() == 0

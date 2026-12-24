@@ -19,6 +19,7 @@ export interface WkaLine {
   pct: number | null;
   status: WkaStatus;
   formula: string;
+  weight?: number;
   loss?: number | null;
 }
 
@@ -26,6 +27,7 @@ export interface WkaNode {
   key: string;
   label: string;
   note: string;
+  weight?: number;
   children: Array<WkaNode | WkaLine>;
   pct: number | null;
   status: WkaStatus;
@@ -56,7 +58,9 @@ export interface WkaVisit {
   on_behalf: boolean;
   response: '' | 'confirmed' | 'commented';
   response_text: string;
+  can_record: boolean;
   can_respond: boolean;
+  can_cancel: boolean;
 }
 
 export type WkaProof = AttachmentMeta & { proof_id: string };
@@ -80,6 +84,8 @@ export interface WkaMonth extends WkaScores {
   };
   marketers: Record<string, number>;
   visits: WkaVisit[];
+  can_schedule: boolean;
+  can_reopen: boolean;
   submission: { version: number; file: AttachmentMeta; submitted_at: string; submitted_by: MeetingUserRef | null; reopen_reason: string } | null;
   locked: boolean;
   can_submit: boolean;
@@ -134,13 +140,13 @@ export interface WkaAnalysis {
   analyses: WkaAi[];
 }
 
-/** رفع كشوف الإثبات (multipart، المفتاح files يتكرر). */
-async function addProofs(id: string, section: WkaSection, files: LocalFile[]): Promise<WkaMonth> {
+/** POST multipart يرجّع الشهر (كشوف الإثبات، ومحضر الزيارة): المفتاح files يتكرر. */
+async function postFiles(path: string, fields: Record<string, string>, files: LocalFile[]): Promise<WkaMonth> {
   const send = async () => {
     const form = new FormData();
-    form.append('section', section);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     for (const f of files) form.append('files', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
-    return fetch(`${API_BASE}/branch-meetings/wka/${id}/proofs/`, { method: 'POST', headers: await authHeaders(), body: form });
+    return fetch(`${API_BASE}${path}`, { method: 'POST', headers: await authHeaders(), body: form });
   };
   let res: Response;
   try {
@@ -154,6 +160,8 @@ async function addProofs(id: string, section: WkaSection, files: LocalFile[]): P
   return data as WkaMonth;
 }
 
+const addProofs = (id: string, section: WkaSection, files: LocalFile[]) => postFiles(`/branch-meetings/wka/${id}/proofs/`, { section }, files);
+
 export const wkaApi = {
   meta: () => api<{ can_wka: boolean; can_wka_analysis: boolean; can_class_visits: boolean; can_marketers: boolean }>('/branch-meetings/meta/'),
   overview: (month: string) => api<{ month: string; trial: boolean; rows: WkaRow[] }>(`/branch-meetings/wka/overview/?month=${month}`),
@@ -164,6 +172,13 @@ export const wkaApi = {
   removeProof: (id: string, proofId: string) => api<WkaMonth>(`/branch-meetings/wka/${id}/proofs/${proofId}/`, { method: 'DELETE' }),
   respondVisit: (visitId: string, comment: string) =>
     api<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/respond/`, { method: 'POST', body: { comment } }),
+  scheduleVisit: (id: string, body: { at: string; mode: WkaVisit['mode']; link: string }) =>
+    api<WkaMonth>(`/branch-meetings/wka/${id}/visits/`, { method: 'POST', body }),
+  recordVisit: (visitId: string, minutes: string, score: string, files: LocalFile[]) =>
+    postFiles(`/branch-meetings/wka/visits/${visitId}/record/`, { minutes, score }, files),
+  cancelVisit: (visitId: string) => api<WkaMonth>(`/branch-meetings/wka/visits/${visitId}/cancel/`, { method: 'POST', body: {} }),
+  setOff: (id: string, keys: string[]) => api<WkaMonth>(`/branch-meetings/wka/${id}/off/`, { method: 'PUT', body: { off: keys } }),
+  reopen: (id: string, reason: string) => api<WkaMonth>(`/branch-meetings/wka/${id}/reopen/`, { method: 'POST', body: { reason } }),
   submit: (id: string, password: string) => api<WkaMonth>(`/branch-meetings/wka/${id}/submit/`, { method: 'POST', body: { password } }),
   analysis: (month: string) => api<WkaAnalysis>(`/branch-meetings/wka/analysis/?month=${month}`),
   startAi: (month: string) => api<WkaAi>('/branch-meetings/wka/analysis/ai/', { method: 'POST', body: { month } }),
