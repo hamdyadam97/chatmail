@@ -9,6 +9,9 @@ import { ChevronLeft, ChevronRight, GraduationCap, Plus, Trash2, X } from 'lucid
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
+import { PdfButton, PrintHeading } from './report-tools';
+import { AnimatedNumber, Ring, toneHex, useTip } from './viz';
+import { monthDays } from './time';
 import { classVisitsApi, type ClassVisit, type ClassVisitsPage } from './api';
 import { monthLabel, pctText, shiftMonth, thisMonth, tone } from './wka';
 
@@ -100,7 +103,7 @@ function VisitForm({ page, trainerId, onTrainer, onSaved }: {
               id={`cv-score-${i.key}`}
               value={scores[i.key] ?? ''}
               onChange={(e) => setScores((s) => ({ ...s, [i.key]: Number(e.target.value) }))}
-              className={cn(FIELD, 'w-40')}
+              className="w-40 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
               data-testid={`cv-score-${i.key}`}
             >
               {LEVELS.map((label, n) => (
@@ -136,6 +139,38 @@ function VisitForm({ page, trainerId, onTrainer, onSaved }: {
   );
 }
 
+/** المطلوب لكل مدرب خانات: المليانة زيارة اتعملت. الزيادة عن المطلوب بتتكتب رقم. */
+function Pips({ done, target }: { done: number; target: number }) {
+  return (
+    <span className="flex items-center gap-1" aria-hidden="true">
+      {Array.from({ length: target }, (_, i) => <span key={i} className={cn('h-3 w-5 rounded', i < done ? 'bf-grow bg-emerald-600' : 'bg-gray-200')} />)}
+      {done > target && <bdi className="text-xs font-medium text-emerald-700">+{done - target}</bdi>}
+    </span>
+  );
+}
+
+/** أيام الشهر، وعلى كل يوم زياراته بلون درجتها. */
+function VisitStrip({ page }: { page: ClassVisitsPage }) {
+  const tip = useTip();
+  const days = monthDays(page.month.slice(0, 7));
+  return (
+    <div className="flex items-end gap-1 overflow-x-auto pb-1" role="group" aria-label="زيارات الشهر يوم بيوم">
+      {days.map((d) => {
+        const list = page.visits.filter((v) => v.date === d);
+        return (
+          <div key={d} className="flex min-w-[1.35rem] flex-1 flex-col items-center gap-1">
+            {list.map((v) => (
+              <a key={v.id} href={`#cv-visit-${v.id}`} aria-label={`${v.trainer.name}، ${dayLabel(d)}: ${pctText(v.score)}`} className="bf-rise h-6 w-full rounded transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600" style={{ background: toneHex(v.score) }} {...tip(<><b className="block">{pctText(v.score)}</b>{v.trainer.name} · {dayLabel(d)}</>)} />
+            ))}
+            {!list.length && <span className="h-1 w-full rounded bg-gray-200" />}
+            <bdi className={cn('text-[10px]', d === page.today ? 'font-semibold text-primary-700' : 'text-gray-500')}>{Number(d.slice(8))}</bdi>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Trainers({ page, onDone, onVisit }: { page: ClassVisitsPage; onDone: (p: ClassVisitsPage) => void; onVisit: (id: string) => void }) {
   const [name, setName] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -157,7 +192,8 @@ function Trainers({ page, onDone, onVisit }: { page: ClassVisitsPage; onDone: (p
           {page.trainers.map((t) => (
             <li key={t.id} className="flex flex-wrap items-center gap-2 py-2 text-sm" data-testid="cv-trainer-row" data-name={t.name}>
               <span className={cn('min-w-0 flex-1 font-medium', t.removed ? 'text-gray-400 line-through' : 'text-gray-900')}>{t.name}</span>
-              <span className={cn('text-xs', t.visits >= page.target ? 'text-emerald-700' : 'text-gray-600')} data-testid="cv-trainer-visits">
+              <Pips done={t.visits} target={page.target} />
+              <span className={cn('w-20 text-xs', t.visits >= page.target ? 'text-emerald-700' : 'text-gray-600')} data-testid="cv-trainer-visits">
                 {t.visits} من {page.target} زيارة
               </span>
               <span className="w-24 text-xs text-gray-500">
@@ -220,7 +256,7 @@ function VisitRow({ v, onDone }: { v: ClassVisit; onDone: (p: ClassVisitsPage) =
   const [confirm, setConfirm] = useState(false);
   const remove = useMutation({ mutationFn: () => classVisitsApi.remove(v.id), onSuccess: onDone });
   return (
-    <li className="py-2" data-testid="cv-visit">
+    <li id={`cv-visit-${v.id}`} className="scroll-mt-4 rounded-lg px-2 py-2 transition-colors target:bg-primary-50" data-testid="cv-visit">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           <span className="font-medium text-gray-900">{v.trainer.name}</span>
@@ -248,7 +284,11 @@ function VisitRow({ v, onDone }: { v: ClassVisit; onDone: (p: ClassVisitsPage) =
         <div className="mt-2 space-y-1 rounded bg-gray-50 p-2 text-xs text-gray-700">
           {v.scores.map((x) => (
             <p key={x.key}>
-              {x.label}: <span dir="ltr">{x.score} / {x.max}</span>
+              <span className="flex items-center gap-3">
+                <span className="min-w-0 flex-1">{x.label}</span>
+                <span className="flex gap-0.5" aria-hidden="true">{Array.from({ length: x.max }, (_, i) => <span key={i} className={cn('h-2 w-4 rounded-sm', i < x.score ? 'bg-primary-500' : 'bg-gray-200')} />)}</span>
+                <span dir="ltr">{x.score} / {x.max}</span>
+              </span>
             </p>
           ))}
           {v.notes && <p className="whitespace-pre-line pt-1 text-gray-800">{v.notes}</p>}
@@ -329,13 +369,16 @@ export function ClassVisitsTab() {
   });
   const setPage = useSetPage(branch, month);
   const page = data?.page ?? null;
+  const title = `زيارات الفصول - ${page?.branch.name ?? ''} - ${monthLabel(month)}`;
+  const writes = Boolean(page?.can_write && page.trainers.some((t) => !t.removed));
   const pick = (id: string) => {
     setTrainerId(id);
     document.getElementById('cv-trainer')?.scrollIntoView({ block: 'center' });
   };
   return (
-    <div className="space-y-3" data-testid="cv-tab">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-6" data-testid="cv-tab">
+      <PrintHeading title={title} />
+      <div className="flex flex-wrap items-center gap-2 print:hidden">
         {data && data.branches.length > 1 && (
           <select
             aria-label="الفرع"
@@ -344,7 +387,7 @@ export function ClassVisitsTab() {
               setBranch(e.target.value);
               setTrainerId('');
             }}
-            className={cn(FIELD, 'w-auto')}
+            className="max-w-full rounded-lg border border-gray-300 bg-white py-2 pe-8 ps-3 text-sm"
             data-testid="cv-branch"
           >
             {data.branches.map((b) => (
@@ -361,6 +404,9 @@ export function ClassVisitsTab() {
         <Button size="sm" variant="ghost" aria-label="الشهر التالي" disabled={month >= thisMonth()} onClick={() => setMonth((m) => shiftMonth(m, 1))}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
+        <span className="ms-auto">
+          <PdfButton title={title} disabled={!page} />
+        </span>
       </div>
       {isLoading ? (
         <Spinner />
@@ -370,52 +416,62 @@ export function ClassVisitsTab() {
         <EmptyState icon={GraduationCap} title="لا فروع تتابع زيارات فصولها" />
       ) : (
         <>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Card className="p-3" data-testid="cv-progress">
-              <p className="text-xs text-gray-500">الزيارات من المطلوب ({page.target} لكل مدرب) — بند في قسم التدريب في معيار WKA</p>
-              <p className={cn('mt-1 text-xl font-semibold', tone(page.progress.pct))} dir="ltr">
-                {pctText(page.progress.pct)}
-              </p>
-              <p className="text-[11px] text-gray-500">{page.progress.detail}</p>
-            </Card>
-            <Card className="p-3" data-testid="cv-suggestion">
-              <p className="text-xs text-gray-500">مقترح النهارده</p>
-              {page.suggestion ? (
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <span className="text-lg font-semibold text-gray-900" data-testid="cv-suggestion-name">
-                    {page.suggestion.name}
+          <section className="grid items-center gap-x-8 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">
+            <div className="flex items-center gap-4" data-testid="cv-progress">
+              <Ring value={page.progress.pct} color={toneHex(page.progress.pct)} size={96}>
+                <span className="text-lg font-semibold text-gray-900"><AnimatedNumber value={page.progress.pct} format={pctText} /></span>
+              </Ring>
+              <div className="max-w-[15rem] text-sm">
+                <p className="font-semibold text-gray-900">الزيارات من المطلوب</p>
+                <p className="text-gray-600">{page.progress.detail}</p>
+                <p className="text-xs text-gray-500">{page.target} لكل مدرب، وبيدخل في قسم التدريب في WKA</p>
+              </div>
+            </div>
+            <div className="min-w-0 space-y-3">
+              <VisitStrip page={page} />
+              <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="cv-suggestion">
+                <span className="text-gray-600">مقترح النهارده:</span>
+                {page.suggestion ? (
+                  <>
+                    <span className="font-semibold text-gray-900" data-testid="cv-suggestion-name">{page.suggestion.name}</span>
+                    {page.can_write && (
+                      <Button size="sm" variant="outline" onClick={() => pick(page.suggestion!.id)} data-testid="cv-suggestion-visit">
+                        سجّل زيارته
+                      </Button>
+                    )}
+                    <span className="text-xs text-gray-500">الأقل زيارات الشهر ده. تقدر تزور أي مدرب تاني عادي.</span>
+                  </>
+                ) : (
+                  <span className="text-gray-700">
+                    {page.month !== thisMonth() ? 'الاقتراح للشهر الحالي بس.' : page.trainers.length ? 'كل المدربين خدوا زياراتهم الشهر ده.' : 'ضيف المدربين الأول.'}
                   </span>
-                  {page.can_write && (
-                    <Button size="sm" variant="outline" onClick={() => pick(page.suggestion!.id)} data-testid="cv-suggestion-visit">
-                      سجّل زيارته
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <p className="mt-1 text-sm text-gray-600">
-                  {page.month !== thisMonth() ? 'الاقتراح للشهر الحالي بس.' : page.trainers.length ? 'كل المدربين خدوا زياراتهم الشهر ده.' : 'ضيف المدربين الأول.'}
-                </p>
-              )}
-              <p className="mt-1 text-[11px] text-gray-500">الأقل زيارات الشهر ده. تقدر تزور أي مدرب تاني عادي.</p>
-            </Card>
-          </div>
+                )}
+              </div>
+            </div>
+          </section>
           {page.locked && <p className="rounded bg-amber-50 p-2 text-sm text-amber-800">تقييم WKA للشهر ده اتسلّم بالتعهد — الزيارات للقراءة بس.</p>}
-          {page.can_write && page.trainers.some((t) => !t.removed) && (
-            <VisitForm page={page} trainerId={trainerId} onTrainer={setTrainerId} onSaved={(p) => { setTrainerId(''); setPage(p); }} />
-          )}
-          <Trainers page={page} onDone={setPage} onVisit={pick} />
-          <Card className="p-4" data-testid="cv-visits">
-            <h3 className="font-semibold text-gray-900">زيارات الشهر ({page.visits.length})</h3>
-            {page.visits.length === 0 ? (
-              <p className="mt-1 text-sm text-gray-500">لا زيارات مسجلة الشهر ده.</p>
-            ) : (
-              <ul className="divide-y divide-gray-100">
-                {page.visits.map((v) => (
-                  <VisitRow key={v.id} v={v} onDone={setPage} />
-                ))}
-              </ul>
+          <div className={cn('grid items-start gap-6', writes && 'xl:grid-cols-[minmax(0,1fr)_26rem]')}>
+            {writes && (
+              <div className="xl:sticky xl:top-0 xl:order-2 print:hidden">
+                <VisitForm page={page} trainerId={trainerId} onTrainer={setTrainerId} onSaved={(p) => { setTrainerId(''); setPage(p); }} />
+              </div>
             )}
-          </Card>
+            <div className={cn('grid min-w-0 items-start gap-6', !writes && 'lg:grid-cols-2')}>
+              <Trainers page={page} onDone={setPage} onVisit={pick} />
+              <Card className="p-4" data-testid="cv-visits">
+                <h3 className="font-semibold text-gray-900">زيارات الشهر ({page.visits.length})</h3>
+                {page.visits.length === 0 ? (
+                  <p className="mt-1 text-sm text-gray-600">لا زيارات مسجلة الشهر ده.</p>
+                ) : (
+                  <ul className="mt-1 divide-y divide-gray-100">
+                    {page.visits.map((v) => (
+                      <VisitRow key={v.id} v={v} onDone={setPage} />
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            </div>
+          </div>
           {page.can_configure && <FormConfig page={page} onSaved={() => qc.invalidateQueries({ queryKey: ['branch-meetings', 'class-visits'] })} />}
         </>
       )}

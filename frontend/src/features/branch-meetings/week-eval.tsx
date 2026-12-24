@@ -48,8 +48,13 @@ export function WeekEvalCard({ ev }: { ev: WeekEvaluation }) {
             <tr key={p.key} className={cn(p.pct === null || p.weight === 0 ? 'text-gray-400' : 'text-gray-800')} data-testid="bm-week-eval-part" data-key={p.key}>
               <td className="py-1.5">{p.label}</td>
               <td className="py-1.5 text-center" dir="ltr">{p.weight}</td>
-              <td className={cn('py-1.5 text-center font-medium', p.pct !== null && p.weight > 0 && scoreTone(p.pct, ev.line))} dir="ltr">
-                {scoreText(p.pct)}
+              <td className="py-1.5">
+                <div className="mx-auto flex w-40 items-center gap-2">
+                  <span className={cn('w-12 text-end font-medium', p.pct !== null && p.weight > 0 && scoreTone(p.pct, ev.line))} dir="ltr">{scoreText(p.pct)}</span>
+                  <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100" aria-hidden="true">
+                    {p.pct !== null && p.weight > 0 && <span className={cn('bf-grow block h-full rounded-full', p.pct < ev.line ? 'bg-red-600' : p.pct >= 85 ? 'bg-emerald-600' : 'bg-amber-500')} style={{ width: `${p.pct}%` }} />}
+                  </span>
+                </div>
               </td>
               <td className="py-1.5 text-xs">{p.weight === 0 ? 'وزنه صفر' : p.detail}</td>
             </tr>

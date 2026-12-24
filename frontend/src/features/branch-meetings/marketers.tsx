@@ -9,11 +9,12 @@ import { ChevronLeft, ChevronRight, Megaphone, Plus, Trash2, X } from 'lucide-re
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
+import { PdfButton, PrintHeading } from './report-tools';
+import { AnimatedNumber, Segmented, toneHex, useTip } from './viz';
 import { marketersApi, type MarketerFigures, type MarketersPage } from './api';
 import { monthLabel, pctText, tone } from './wka';
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-const FIELD = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm';
 type Mode = 'week' | 'target' | 'month';
 
 function isoDay(d: Date): string {
@@ -41,6 +42,47 @@ function draftOf(f: MarketerFigures): Record<string, string> {
   return Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v == null ? '' : String(v)]));
 }
 
+/** لوحة المنافسة: رقم واحد في المرة، وكل مسوّق شريطه قصاد المتوقع منه. */
+function Leaderboard({ page, mode }: { page: MarketersPage; mode: 'week' | 'month' }) {
+  const [metric, setMetric] = useState('score');
+  const tip = useTip();
+  const chosen = metric === 'score' || page.metrics.some((x) => x.key === metric) ? metric : 'score';
+  const rows = page.marketers
+    .filter((m) => !m.removed)
+    .map((m) => {
+      if (chosen === 'score') return { m, value: mode === 'week' ? m.week_score : m.month_score, goal: null as number | null };
+      const t = m.target[chosen] ?? null;
+      return { m, value: m[mode][chosen] ?? null, goal: t === null ? null : mode === 'week' ? t / 4 : t };
+    })
+    .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  const max = chosen === 'score' ? 100 : Math.max(1, ...rows.map((r) => Math.max(r.value ?? 0, r.goal ?? 0)));
+  return (
+    <section className="space-y-4 print:hidden" data-testid="mk-board">
+      <Segmented label="الرقم" value={chosen} onChange={setMetric} options={[['score', 'التقييم'], ...page.metrics.map((x) => [x.key, x.label] as [string, string])]} />
+      <ol key={`${chosen}-${mode}`} className="space-y-3">
+        {rows.map(({ m, value, goal }, i) => {
+          const share = chosen === 'score' ? value : goal ? ((value ?? 0) / goal) * 100 : null;
+          return (
+            <li key={m.id} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[1.5rem_10rem_minmax(0,1fr)_9rem]">
+              <span className="text-lg font-semibold text-gray-400">{i + 1}</span>
+              <span className="truncate text-sm font-medium text-gray-900">{m.name}</span>
+              <span className="relative order-last col-span-3 block h-6 rounded-md bg-gray-100 sm:order-none sm:col-span-1" {...tip(<><b className="block">{chosen === 'score' ? pctText(value) : shown(value)}</b>{m.name}{goal !== null && <span className="block">المتوقع {NUM.format(goal)}</span>}</>)}>
+                <span className="bf-grow block h-full rounded-md" style={{ width: `${Math.min(100, ((value ?? 0) / max) * 100)}%`, background: share === null ? '#57529a' : toneHex(share) }} />
+                {goal !== null && <span className="absolute -inset-y-1 w-0.5 rounded bg-gray-900" style={{ insetInlineStart: `calc(${Math.min(100, (goal / max) * 100)}% - 1px)` }} />}
+              </span>
+              <span className="text-sm">
+                <b className="font-semibold text-gray-900"><AnimatedNumber value={value} format={(v) => (chosen === 'score' ? pctText(v) : shown(v))} /></b>
+                {goal !== null && <span className="text-xs text-gray-600"> من <bdi>{NUM.format(goal)}</bdi></span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {chosen !== 'score' && <p className="text-xs text-gray-500">الخط الرأسي = المتوقع {mode === 'week' ? 'في الأسبوع (ربع المستهدف الشهري)' : 'في الشهر'}.</p>}
+    </section>
+  );
+}
+
 function FigureRow({ page, m, mode, onDone }: { page: MarketersPage; m: MarketersPage['marketers'][number]; mode: Mode; onDone: (p: MarketersPage) => void }) {
   const source = mode === 'target' ? m.target : mode === 'month' ? m.month : m.week;
   const editable = !m.removed && (mode === 'week' ? page.can_write : mode === 'target' ? page.can_target : false);
@@ -61,15 +103,15 @@ function FigureRow({ page, m, mode, onDone }: { page: MarketersPage; m: Marketer
       {page.metrics.map((x) => (
         <td key={x.key} className="px-1 py-1 text-center">
           {editable ? (
-            <Input
+            <span className="mx-auto block w-20"><Input
               aria-label={`${x.label} — ${m.name}`}
-              className="h-8 w-20 text-center"
+              className="px-1 text-center"
               dir="ltr"
               inputMode="decimal"
               value={draft[x.key] ?? ''}
               onChange={(e) => setDraft((d) => ({ ...d, [x.key]: e.target.value }))}
               data-testid={`mk-${mode}-${x.key}`}
-            />
+            /></span>
           ) : (
             <span dir="ltr">{shown(source[x.key])}</span>
           )}
@@ -153,11 +195,13 @@ export function MarketersTab() {
   const add = useMutation({ mutationFn: () => marketersApi.add(page!.branch.id, name), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['branch-meetings', 'marketers'] }); } });
   const remove = useMutation({ mutationFn: (id: string) => marketersApi.remove(id), onSuccess: () => { setConfirm(null); qc.invalidateQueries({ queryKey: ['branch-meetings', 'marketers'] }); } });
   const thisWeek = saturdayOf(new Date());
+  const title = `أرقام المسوقين - ${page?.branch.name ?? ''} - ${mode === 'week' ? `أسبوع ${week}` : monthLabel(page?.month ?? week.slice(0, 7))}`;
   return (
-    <div className="space-y-3" data-testid="mk-tab">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-6" data-testid="mk-tab">
+      <PrintHeading title={title} />
+      <div className="flex flex-wrap items-center gap-2 print:hidden">
         {data && data.branches.length > 1 && (
-          <select aria-label="الفرع" value={page?.branch.id ?? ''} onChange={(e) => setBranch(e.target.value)} className={cn(FIELD, 'w-auto')} data-testid="mk-branch">
+          <select aria-label="الفرع" value={page?.branch.id ?? ''} onChange={(e) => setBranch(e.target.value)} className="max-w-full rounded-lg border border-gray-300 bg-white py-2 pe-8 ps-3 text-sm" data-testid="mk-branch">
             {data.branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.institute} — {b.name}
@@ -189,6 +233,7 @@ export function MarketersTab() {
             </button>
           ))}
         </div>
+        <PdfButton title={title} disabled={!page?.marketers.length} />
       </div>
       {isLoading ? (
         <Spinner />
@@ -205,6 +250,8 @@ export function MarketersTab() {
           {page.marketers.length === 0 ? (
             <Card className="p-4 text-sm text-gray-500">لسه مفيش مسوقين. ضيف أسماء المسوقين الأول.</Card>
           ) : (
+            <>
+            {mode !== 'target' && page.marketers.some((m) => !m.removed) && <Leaderboard page={page} mode={mode} />}
             <Card className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 text-xs text-gray-600">
@@ -245,9 +292,10 @@ export function MarketersTab() {
                 {page.metrics.some((x) => x.wka) && ' العروض والمسجلين منها بيظهر مجموعهم جنب بندهم في معيار WKA.'}
               </p>
             </Card>
+            </>
           )}
           {page.can_edit_marketers && (
-            <Card className="space-y-2 p-4" data-testid="mk-list">
+            <Card className="space-y-2 p-4 print:hidden" data-testid="mk-list">
               <h3 className="font-semibold text-gray-900">قائمة المسوقين</h3>
               <ul className="flex flex-wrap gap-2">
                 {page.marketers.filter((m) => !m.removed).map((m) => (

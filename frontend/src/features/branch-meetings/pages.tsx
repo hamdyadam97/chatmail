@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, BadgeCheck, CalendarCheck2, CheckCircle2, ChevronLeft, ChevronRight, MapPin, Plus, Printer, Smartphone, Users, X } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarCheck2, CheckCircle2, MapPin, Plus, Smartphone, Users, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
@@ -29,16 +29,24 @@ import {
   type Meeting,
   type MeetingAction,
   type MeetingItem,
+  type MeetingMeta,
   type MeetingSettings,
   type WeeklyReport,
   type RemoteReason,
   type TodayCard,
 } from './api';
+import { PdfButton, SAMPLE_ID, sampleWeekly, useAutoPrint } from './report-tools';
 import { BranchWkaPage, WkaOverview } from './wka';
+import { Overview } from './overview';
+import { History } from './history';
+import { WeeklyOverview } from './weekly-view';
+import { Report } from './month-view';
+import { AnimatedNumber, Bar, Ring, SectionNav, STATUS_MARK, Timeline, TipLayer, toneHex, useBranchColor, type TimelineEvent } from './viz';
+import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel } from './time';
 import { WkaAnalysisPage } from './wka-analysis';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
-import { scoreText, scoreTone, WeekEvalCard, WeekEvalConfig } from './week-eval';
+import { scoreText, WeekEvalCard } from './week-eval';
 
 export function useBranchMeetingsMeta(enabled = true) {
   return useQuery({ queryKey: ['branch-meetings', 'meta'], queryFn: branchMeetingsApi.meta, staleTime: 5 * 60_000, enabled });
@@ -56,7 +64,7 @@ const STATUS_TONE: Record<CardStatus, string> = {
 
 export function StatusPill({ status }: { status: CardStatus }) {
   return (
-    <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', STATUS_TONE[status])} data-testid="bm-status" data-status={status}>
+    <span className={cn('whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', STATUS_TONE[status])} data-testid="bm-status" data-status={status}>
       {STATUS_LABEL[status]}
     </span>
   );
@@ -73,20 +81,6 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       {children}
     </button>
   );
-}
-
-function thisMonth(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function dayLabel(iso: string): string {
-  return new Intl.DateTimeFormat('ar', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00`));
-}
-
-function timeLabel(iso: string | null): string {
-  if (!iso) return '—';
-  return new Intl.DateTimeFormat('ar', { timeStyle: 'short' }).format(new Date(iso));
 }
 
 // --- «اليوم» ----------------------------------------------------------------------
@@ -133,12 +127,39 @@ function RemoteStart({ card }: { card: TodayCard }) {
   );
 }
 
-function TodayCardView({ card }: { card: TodayCard }) {
+/** مكان الدقيقة على خط الاجتماع (من فتح البداية لقفل المحضر). */
+function railAt(minute: number, w: MeetingMeta['window']): number {
+  const end = w.end + w.close_grace;
+  return Math.max(0, Math.min(100, ((minute - w.start) / Math.max(1, end - w.start)) * 100));
+}
+
+function useClock(): number {
+  const [now, setNow] = useState(() => riyadhMinutes(new Date()));
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(riyadhMinutes(new Date())), 15_000);
+    return () => window.clearInterval(t);
+  }, []);
+  return now;
+}
+
+function phaseText(now: number, w: MeetingMeta['window']): string {
+  if (now < w.start) return `الاجتماع يفتح ${clock(w.start)}`;
+  if (now < w.end) return `باقي ${w.end - now} دقيقة على آخر موعد للبدء`;
+  if (now < w.end + w.close_grace) return `انتهى وقت البدء، والمحاضر المفتوحة تُقفل ${clock(w.end + w.close_grace)}`;
+  return 'اجتماعات النهارده انتهت، والمحاضر اتقفلت';
+}
+
+function TodayLane({ card, window: w, now, working }: { card: TodayCard; window: MeetingMeta['window'] | undefined; now: number; working: boolean }) {
+  const mark = STATUS_MARK[card.status];
+  const color = useBranchColor()(card.branch.id);
+  const started = card.started_at ? riyadhMinutes(new Date(card.started_at)) : null;
+  const silent = working && w && card.status === 'not_started' && now >= w.end && !card.manager_on_leave;
   return (
-    <Card className="space-y-3 p-4" data-testid="bm-card" data-branch={card.branch.name}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <li className="space-y-3 px-4 py-4" data-testid="bm-card" data-branch={card.branch.name}>
+      <div className="grid items-center gap-x-6 gap-y-3 md:grid-cols-[14rem_minmax(0,1fr)_17rem]">
         <div>
-          <p className="font-semibold text-gray-900">
+          <p className="flex items-center gap-2 font-semibold text-gray-900">
+            <span className="h-4 w-1 rounded-full" style={{ background: color }} />
             {card.branch.institute} — {card.branch.name}
           </p>
           <p className="text-xs text-gray-500">
@@ -146,13 +167,34 @@ function TodayCardView({ card }: { card: TodayCard }) {
             {card.departments.length > 0 && ` · ${card.departments.map((d) => DEPT_LABEL[d]).join('، ')}`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {card.mode === 'remote' && <span className="text-xs text-gray-500">عن بُعد</span>}
+        {w && (
+          <div className="relative h-8" aria-hidden="true">
+            <span className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-gray-200" />
+            {started !== null && <span className={cn('bf-grow absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full', mark.fill)} style={{ insetInlineStart: `${railAt(started, w)}%`, width: `${100 - railAt(started, w) - (card.status === 'open' ? 100 - railAt(now, w) : 0)}%` }} />}
+            <span className="absolute inset-y-1 w-px bg-gray-400" style={{ insetInlineStart: `${railAt(w.end, w)}%` }} />
+            {(started !== null || card.status !== 'not_started') && (
+              <span className={cn('absolute top-1/2 flex h-7 w-7 -translate-y-1/2 translate-x-1/2 items-center justify-center rounded-full text-white ring-4 ring-white', mark.fill)} style={{ insetInlineStart: `${railAt(started ?? w.end, w)}%` }}>
+                <mark.icon className="h-3.5 w-3.5" />
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex items-center gap-3 md:justify-end">
+          <span className="text-xs text-gray-600">
+            {started !== null && `بدأ ${timeLabel(card.started_at)}`}
+            {card.mode === 'remote' && ' · عن بُعد'}
+          </span>
           <StatusPill status={card.status} />
+          {card.meeting_id && (
+            <Link to={`/branch-meetings/${card.meeting_id}`} className="whitespace-nowrap text-sm font-medium text-primary-700 hover:underline" data-testid="bm-open">
+              فتح المحضر
+            </Link>
+          )}
         </div>
       </div>
-      {!card.has_manager && <p className="text-xs text-amber-700">لا مدير مسجَّل لهذا الفرع.</p>}
-      {card.manager_on_leave && card.status === 'not_started' && <p className="text-xs text-gray-600">المدير في إجازة اليوم — اليوم معفى.</p>}
+      {!card.has_manager && <p className="text-sm text-amber-800">لا مدير مسجَّل لهذا الفرع.</p>}
+      {card.manager_on_leave && card.status === 'not_started' && <p className="text-sm text-gray-600">المدير في إجازة اليوم — اليوم معفى.</p>}
+      {silent && <p className="text-sm text-red-700">عدّى آخر موعد للبدء ومفيش اجتماع متسجل.</p>}
       {card.can_start && <RemoteStart card={card} />}
       {card.can_check_in && (
         <p className="flex items-center gap-1.5 rounded-lg bg-sky-50 p-2 text-sm text-sky-900" data-testid="bm-check-in-hint">
@@ -161,136 +203,62 @@ function TodayCardView({ card }: { card: TodayCard }) {
         </p>
       )}
       {card.attended && <p className="text-xs text-emerald-700">سجّلت حضورك {card.attended === 'remote' ? 'عن بُعد' : 'من داخل الفرع'}.</p>}
-      {card.meeting_id && (
-        <Link to={`/branch-meetings/${card.meeting_id}`} className="inline-block text-sm font-medium text-primary-700 hover:underline" data-testid="bm-open">
-          فتح المحضر
-        </Link>
-      )}
-    </Card>
+    </li>
   );
 }
 
+/** «اليوم» لوحة تشغيل: ساعة الاجتماع فوق، وكل فرع خط بيبان عليه بدأ إمتى ووصل لفين. */
 function Today() {
   const { data, isLoading } = useQuery({ queryKey: ['branch-meetings', 'today'], queryFn: branchMeetingsApi.today, refetchInterval: 30_000 });
   const { data: meta } = useBranchMeetingsMeta();
+  const now = useClock();
+  const [only, setOnly] = useState<CardStatus | null>(null);
   if (isLoading) return <Spinner />;
+  const cards = data?.cards ?? [];
+  const w = meta?.window;
+  const kinds = [...new Set(cards.map((c) => c.status))];
+  const end = w ? w.end + w.close_grace : 0;
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-gray-600">
-        {data ? dayLabel(data.date) : ''}
-        {meta && ` · الاجتماع من ${clock(meta.window.start)} إلى ${clock(meta.window.end)}، والمحضر يُقفل ${clock(meta.window.end + meta.window.close_grace)}`}
-      </p>
-      {data && !data.working_day && <p className="text-sm text-gray-500">اليوم ليس يوم عمل.</p>}
-      {!data?.cards.length ? (
+    <div className="space-y-4" data-testid="bm-today">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-lg font-semibold text-gray-900">{data ? dayLabel(data.date) : ''}</p>
+          <p className="text-sm text-gray-600">{data && !data.working_day ? 'اليوم ليس يوم عمل.' : w ? phaseText(now, w) : ''}</p>
+        </div>
+        {cards.length > 1 && kinds.length > 1 && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="فلتر الحالة">
+            {kinds.map((k) => (
+              <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(only === k ? null : k)} className={cn('rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors', only === k ? 'border-gray-900 bg-white text-gray-900' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400')}>
+                {STATUS_LABEL[k]} <bdi className="text-gray-500">{cards.filter((c) => c.status === k).length}</bdi>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!cards.length ? (
         <EmptyState icon={CalendarCheck2} title="لا فروع مفعّل لها الاجتماع اليومي" />
       ) : (
-        data.cards.map((c) => <TodayCardView key={c.branch.id} card={c} />)
-      )}
-    </div>
-  );
-}
-
-// --- السجل والتقرير ---------------------------------------------------------------------
-
-function History() {
-  const [month, setMonth] = useState(thisMonth);
-  const { data, isLoading } = useQuery({ queryKey: ['branch-meetings', 'history', month], queryFn: () => branchMeetingsApi.history(month) });
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Label htmlFor="bm-history-month">الشهر</Label>
-        <input id="bm-history-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="rounded-lg border border-gray-300 px-2 py-1 text-sm" />
-      </div>
-      {isLoading ? (
-        <Spinner />
-      ) : !data?.length ? (
-        <EmptyState icon={CalendarCheck2} title="لا اجتماعات في هذا الشهر" />
-      ) : (
-        <Card className="divide-y divide-gray-100 overflow-hidden">
-          {data.map((r) => (
-            <Link key={r.id} to={`/branch-meetings/${r.id}`} className="block px-4 py-3 hover:bg-gray-50" data-testid="bm-history-row">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-gray-900">
-                  {dayLabel(r.date)} — {r.branch.name}
-                </span>
-                <StatusPill status={r.status} />
+        <Card className="overflow-hidden">
+          {w && (
+            <div className="hidden gap-x-6 border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-600 md:grid md:grid-cols-[14rem_minmax(0,1fr)_17rem]">
+              <span>الفرع</span>
+              <div className="relative h-9">
+                {([[w.start, 'فتح البدء'], [w.end, 'آخر موعد'], [end, 'قفل المحضر']] as Array<[number, string]>).map(([m, label], i) => (
+                  <span key={label} className={cn('absolute top-0 whitespace-nowrap leading-4', i === 1 && 'translate-x-1/2 text-center', i === 2 && 'translate-x-full text-end')} style={{ insetInlineStart: `${railAt(m, w)}%` }}>
+                    <b className="block font-semibold text-gray-900"><bdi>{clock(m)}</bdi></b>
+                    {label}
+                  </span>
+                ))}
+                {data?.working_day && now >= w.start && now <= end && <span className="absolute inset-y-0 w-0.5 bg-primary-600" style={{ insetInlineStart: `${railAt(now, w)}%` }} title={`الساعة ${clock(now)}`} />}
               </div>
-              <div className="mt-1 flex flex-wrap gap-x-4 text-xs text-gray-500">
-                {r.manager && <span>{r.manager.full_name}</span>}
-                {r.mode === 'remote' && <span>عن بُعد{r.remote_reason ? ` (${REASON_LABEL[r.remote_reason]})` : ''}</span>}
-                {r.over_remote_limit && <span className="text-amber-700">بعد حد أيام «عن بُعد»</span>}
-                {r.absent > 0 && <span className="text-red-700">غياب: {r.absent}</span>}
-                {r.closed_by_system && r.status !== 'missed' && r.status !== 'exempt' && <span>قفله النظام</span>}
-              </div>
-            </Link>
-          ))}
-        </Card>
-      )}
-    </div>
-  );
-}
-
-function Report() {
-  const [month, setMonth] = useState(thisMonth);
-  const { data, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'report', month], queryFn: () => branchMeetingsApi.report(month) });
-  return (
-    <div className="space-y-3" data-testid="bm-report">
-      <div className="flex items-center gap-2">
-        <Label htmlFor="bm-month">الشهر</Label>
-        <input id="bm-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="rounded-lg border border-gray-300 px-2 py-1 text-sm" />
-      </div>
-      {isLoading ? (
-        <Spinner />
-      ) : error ? (
-        <p className="text-sm text-red-600">{toUserMessage(error, 'تعذر تحميل التقرير')}</p>
-      ) : !data?.rows.length ? (
-        <EmptyState icon={CalendarCheck2} title="لا فروع مفعّل لها الاجتماع اليومي" />
-      ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-xs text-gray-600">
-              <tr>
-                <th className="px-3 py-2 text-start">الفرع</th>
-                <th className="px-3 py-2">أيام العمل</th>
-                <th className="px-3 py-2">تم</th>
-                <th className="px-3 py-2">ناقص</th>
-                <th className="px-3 py-2">إثبات ضعيف</th>
-                <th className="px-3 py-2">لم يُعقد</th>
-                <th className="px-3 py-2">معفى</th>
-                <th className="px-3 py-2">عن بُعد</th>
-                <th className="px-3 py-2">غياب رؤساء الأقسام</th>
-                <th className="px-3 py-2">إنذارات</th>
-                <th className="px-3 py-2">النسبة</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {data.rows.map((r) => (
-                <tr key={r.branch.id} data-testid="bm-report-row">
-                  <td className="px-3 py-2">
-                    {r.branch.institute} — {r.branch.name}
-                  </td>
-                  <td className="px-3 py-2 text-center">{r.working_days}</td>
-                  <td className="px-3 py-2 text-center">{r.held}</td>
-                  <td className="px-3 py-2 text-center">{r.partial}</td>
-                  <td className="px-3 py-2 text-center">{r.weak}</td>
-                  <td className={cn('px-3 py-2 text-center', r.missed ? 'font-semibold text-red-700' : '')} data-testid="bm-report-missed">
-                    {r.missed}
-                  </td>
-                  <td className="px-3 py-2 text-center">{r.exempt}</td>
-                  <td className="px-3 py-2 text-center">
-                    {r.remote}
-                    {r.over_remote_limit > 0 && <span className="text-amber-700"> ({r.over_remote_limit} فوق الحد)</span>}
-                  </td>
-                  <td className="px-3 py-2 text-center">{r.head_absences}</td>
-                  <td className={cn('px-3 py-2 text-center', r.warnings ? 'font-semibold text-red-700' : '')}>{r.warnings}</td>
-                  <td className="px-3 py-2 text-center" dir="ltr">
-                    {r.rate === null ? '—' : `${r.rate}%`}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="p-3 text-xs text-gray-500">النسبة = الاجتماعات المنعقدة (تم + ناقص + إثبات ضعيف) ÷ أيام العمل بدون الأيام المعفاة.</p>
+              <span className="text-end">الحالة</span>
+            </div>
+          )}
+          <ul className="divide-y divide-gray-200">
+            {cards.filter((c) => !only || c.status === only).map((c) => (
+              <TodayLane key={c.branch.id} card={c} window={w} now={now} working={Boolean(data?.working_day)} />
+            ))}
+          </ul>
         </Card>
       )}
     </div>
@@ -536,8 +504,19 @@ function SettingsPanel() {
   const draftOf = (b: MeetingSettings['branches'][number]): SiteDraft =>
     sites[b.id] ?? { enabled: b.enabled, coords: b.latitude !== null && b.longitude !== null ? `${b.latitude}, ${b.longitude}` : '', radius: b.radius_m ? String(b.radius_m) : '' };
   return (
-    <div className="space-y-4" data-testid="bm-settings">
-      <Card className="space-y-3 p-4">
+    <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]" data-testid="bm-settings">
+      <SectionNav
+        label="أقسام الإعدادات"
+        items={[
+          { id: 'set-times', label: 'المواعيد والحدود' },
+          { id: 'set-branches', label: 'الفروع ورؤساء الأقسام', end: <bdi className="text-xs text-gray-500">{data.branches.length}</bdi> },
+          { id: 'set-fields', label: 'خانات التقارير', end: <bdi className="text-xs text-gray-500">{data.fields.length}</bdi> },
+          { id: 'set-leaves', label: 'الإجازات', end: <bdi className="text-xs text-gray-500">{data.leaves.length}</bdi> },
+          { id: 'set-holidays', label: 'الإجازات الرسمية', end: <bdi className="text-xs text-gray-500">{data.holidays.length}</bdi> },
+        ]}
+      />
+      <div className="min-w-0 space-y-6">
+      <Card id="set-times" className="scroll-mt-14 space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">المواعيد والحدود</h3>
         <div className="grid gap-3 sm:grid-cols-4">
           <div>
@@ -586,7 +565,7 @@ function SettingsPanel() {
         </fieldset>
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card id="set-branches" className="scroll-mt-14">
         <div className="border-b border-gray-100 p-4">
           <h3 className="font-semibold text-gray-900">الفروع ورؤساء الأقسام</h3>
           <p className="mt-1 text-xs text-gray-500">
@@ -623,19 +602,20 @@ function SettingsPanel() {
         </div>
       </Card>
       {error && <p className="text-sm text-red-600">{error}</p>}
-      <div className="flex items-center justify-end gap-2">
+      <div className={cn('flex items-center justify-end gap-2', dirty && 'bf-rise sticky bottom-3 z-10 rounded-xl border border-gray-200 bg-white p-3 shadow-lg')}>
+        {dirty && <span className="me-auto text-sm text-gray-700">عندك تعديلات لسه متحفظتش.</span>}
         {message && <span className="text-xs text-emerald-700" data-testid="bm-settings-msg">{message}</span>}
         <Button size="sm" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()} data-testid="bm-settings-save">
           حفظ الإعدادات
         </Button>
       </div>
 
-      <SharedFieldsCard data={data} />
+      <div id="set-fields" className="scroll-mt-14"><SharedFieldsCard data={data} /></div>
 
-      <Card className="space-y-3 p-4">
+      <Card id="set-leaves" className="scroll-mt-14 space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">الإجازات</h3>
         <p className="text-xs text-gray-500">إجازة المدير تعفي يومه من الاجتماع، وإجازة رئيس القسم لا تُحسب غيابًا.</p>
-        <div className="grid items-end gap-2 sm:grid-cols-[1fr_10rem_10rem_auto]">
+        <div className="grid items-end gap-2 xl:grid-cols-[minmax(0,1fr)_10rem_10rem_auto]">
           <RecipientPicker id="bm-leave-user" label="الموظف" value={leaveUser} onChange={(v) => setLeaveUser(v.length ? [v[v.length - 1]] : [])} />
           <div>
             <Label htmlFor="bm-leave-start">من</Label>
@@ -665,7 +645,7 @@ function SettingsPanel() {
         )}
       </Card>
 
-      <Card className="space-y-3 p-4">
+      <Card id="set-holidays" className="scroll-mt-14 space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">الإجازات الرسمية</h3>
         <div className="grid items-end gap-2 sm:grid-cols-[10rem_1fr_auto]">
           <div>
@@ -696,154 +676,76 @@ function SettingsPanel() {
           </ul>
         )}
       </Card>
-    </div>
-  );
-}
-
-// --- التقرير الشامل الأسبوعي -----------------------------------------------------------------
-
-function isoDay(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** السبت اللي بيبدأ به الأسبوع. */
-function saturdayOf(d: Date): string {
-  const out = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 1) % 7));
-  return isoDay(out);
-}
-
-function shiftWeek(iso: string, weeks: number): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  return isoDay(new Date(y, m - 1, d + 7 * weeks));
-}
-
-function shortDay(iso: string): string {
-  return new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00`));
-}
-
-function pct(v: number | null): string {
-  return v === null ? '—' : `${v}%`;
-}
-
-function WeeklyOverview() {
-  const [week, setWeek] = useState(() => saturdayOf(new Date()));
-  const { data, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'weekly-overview', week], queryFn: () => branchMeetingsApi.weeklyOverview(week) });
-  return (
-    <div className="space-y-3" data-testid="bm-weekly">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" aria-label="الأسبوع السابق" onClick={() => setWeek((w) => shiftWeek(w, -1))}>
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-        <span className="text-sm font-medium text-gray-800" data-testid="bm-weekly-range">
-          {data ? `${shortDay(data.week_start)} – ${shortDay(data.week_end)}` : '…'}
-        </span>
-        <Button size="sm" variant="ghost" aria-label="الأسبوع التالي" onClick={() => setWeek((w) => shiftWeek(w, 1))}>
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
       </div>
-      {isLoading ? (
-        <Spinner />
-      ) : error ? (
-        <p className="text-sm text-red-600">{toUserMessage(error, 'تعذر تحميل التقرير')}</p>
-      ) : !data?.rows.length ? (
-        <EmptyState icon={CalendarCheck2} title="لا اجتماعات في هذا الأسبوع" />
-      ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-xs text-gray-600">
-              <tr>
-                <th className="px-3 py-2 text-start">الفرع</th>
-                <th className="px-3 py-2">الاجتماعات</th>
-                <th className="px-3 py-2">التوصيات المنجزة</th>
-                <th className="px-3 py-2">نسبة الإنجاز</th>
-                <th className="px-3 py-2">التسليم</th>
-                <th className="px-3 py-2">تقييم الأسبوع</th>
-                <th className="px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {data.rows.map((r) => (
-                <tr key={r.branch.id} data-testid="bm-weekly-row" data-branch={r.branch.name}>
-                  <td className="px-3 py-2">
-                    {r.branch.institute} — {r.branch.name}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    {r.held} / {r.working_days} <span className="text-xs text-gray-500" dir="ltr">({pct(r.meetings_rate)})</span>
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    {r.actions_done} / {r.actions_total}
-                  </td>
-                  <td className="px-3 py-2 text-center font-semibold" dir="ltr">
-                    {pct(r.achievement)}
-                  </td>
-                  <td className={cn('px-3 py-2 text-center text-xs', r.submitted_at ? (r.late ? 'text-amber-700' : 'text-emerald-700') : r.late ? 'text-red-700' : 'text-gray-500')}>
-                    {r.submitted_at ? (r.late ? 'سُلّم متأخرًا' : 'سُلّم') : r.late ? 'متأخر — لم يُسلّم' : 'لم يُسلّم بعد'}
-                  </td>
-                  <td className={cn('px-3 py-2 text-center font-semibold', scoreTone(r.score, data.evaluation.alert))} dir="ltr" data-testid="bm-weekly-score">
-                    {scoreText(r.score)}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    {r.report_id && (
-                      <Link to={`/branch-meetings/weekly/${r.report_id}`} className="text-sm font-medium text-primary-700 hover:underline" data-testid="bm-weekly-open">
-                        فتح
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="p-3 text-xs text-gray-500">نسبة الإنجاز = التوصيات اللي تمت لحد آخر الأسبوع ÷ توصيات الأسبوع (ومعها المفتوح من قبله)، من غير الملغاة. تقييم الأسبوع من الاجتماعات وتقارير الأقسام والتوصيات والتقرير الأسبوعي وزيارات الفصول — افتح التقرير تشوف التفاصيل.</p>
-        </Card>
-      )}
-      {data?.evaluation.can_edit && <WeekEvalConfig settings={data.evaluation} />}
     </div>
   );
 }
 
-type Tab = 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'marketers' | 'settings';
-const TABS: Tab[] = ['today', 'history', 'report', 'weekly', 'wka', 'classes', 'marketers', 'settings'];
+type Tab = 'overview' | 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'marketers' | 'settings';
+const TABS: Tab[] = ['overview', 'today', 'history', 'report', 'weekly', 'wka', 'classes', 'marketers', 'settings'];
 
 export function BranchMeetingsPage() {
   const { data: meta } = useBranchMeetingsMeta();
   const [params, setParams] = useSearchParams();
   const asked = params.get('tab') as Tab | null;
-  const tab: Tab = asked && TABS.includes(asked) ? asked : 'today';
-  const setTab = (k: Tab) => setParams(k === 'today' ? {} : { tab: k }, { replace: true });
+  // المدير التنفيذي والإقليمي والجودة بيبدأوا من «نظرة عامة»، ومدير الفرع ورؤساء الأقسام من «اليوم».
+  const { data: today } = useQuery({ queryKey: ['branch-meetings', 'today'], queryFn: branchMeetingsApi.today });
+  const watches = Boolean(meta?.can_report) && (today?.cards ?? []).some((c) => c.role === 'executive' || c.role === 'regional' || c.role === 'quality');
+  const home: Tab | null = asked && TABS.includes(asked) ? asked : !meta || !today ? null : watches ? 'overview' : 'today';
+  const tab = home;
+  const setTab = (k: Tab) => setParams({ tab: k });
   const tabs: Array<[Tab, string]> = [
+    ...(meta?.can_report ? ([['overview', 'نظرة عامة']] as Array<[Tab, string]>) : []),
     ['today', 'اليوم'],
     ['history', 'السجل'],
     ...(meta?.can_report ? ([['weekly', 'التقرير الأسبوعي'], ['report', 'تقرير الشهر']] as Array<[Tab, string]>) : []),
-    ...(meta?.can_wka ? ([['wka', 'معيار WKA']] as Array<[Tab, string]>) : []),
+    ...(meta?.can_wka ? ([['wka', 'تقييم الفروع (WKA)']] as Array<[Tab, string]>) : []),
     ...(meta?.can_class_visits ? ([['classes', 'زيارات الفصول']] as Array<[Tab, string]>) : []),
     ...(meta?.can_marketers ? ([['marketers', 'المسوقين']] as Array<[Tab, string]>) : []),
     ...(meta?.can_manage ? ([['settings', 'الإعدادات']] as Array<[Tab, string]>) : []),
   ];
+  // على الموبايل: التبويب المفتوح يفضل ظاهر في الشريط.
+  useEffect(() => {
+    if (tab) document.querySelector('[data-testid="bm-tabs"] [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab, tabs.length]);
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <div>
+    <TipLayer>
+    <div className="mx-auto max-w-7xl space-y-5">
+      <div className="print:hidden">
         <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
           <Users className="h-5 w-5 text-primary-700" />
-          متابعة الفروع — الاجتماع اليومي
+          متابعة الفروع
         </h2>
-        <p className="text-sm text-gray-500">النظام هو اللي بيحدد إن الاجتماع اتعمل: كود متغير كل دقيقة، وموقع موبايل كل حاضر، وتأكيد اتنين على الأقل غير المدير.</p>
+        {tab === 'today' && <p className="text-sm text-gray-500">الاجتماع بيتحسب لما الحاضرين يسجلوا بالكود من موبايلاتهم، واتنين على الأقل غير المدير يأكدوه.</p>}
       </div>
-      <div className="flex flex-wrap gap-1.5" data-testid="bm-tabs">
+      <div className="relative flex gap-1 overflow-x-auto border-b border-gray-200 print:hidden" data-testid="bm-tabs">
         {tabs.map(([k, label]) => (
-          <Chip key={k} active={tab === k} onClick={() => setTab(k)}>
+          <button
+            key={k}
+            type="button"
+            aria-pressed={tab === k}
+            onClick={() => setTab(k)}
+            className={cn('shrink-0 border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-600 hover:text-gray-900')}
+          >
             {label}
-          </Chip>
+          </button>
         ))}
       </div>
-      {tab === 'today' && <Today />}
-      {tab === 'history' && <History />}
-      {tab === 'weekly' && <WeeklyOverview />}
-      {tab === 'report' && <Report />}
-      {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} canAnalyze={Boolean(meta?.can_wka_analysis)} />}
-      {tab === 'classes' && <ClassVisitsTab />}
-      {tab === 'marketers' && <MarketersTab />}
-      {tab === 'settings' && <SettingsPanel />}
+      {tab === null ? <Spinner /> : (
+        <div key={tab} className="bf-rise">
+          {tab === 'overview' && meta?.can_report && <Overview meta={meta} />}
+          {tab === 'today' && <Today />}
+          {tab === 'history' && <History />}
+          {tab === 'weekly' && <WeeklyOverview />}
+          {tab === 'report' && <Report />}
+          {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} canAnalyze={Boolean(meta?.can_wka_analysis)} />}
+          {tab === 'classes' && <ClassVisitsTab />}
+          {tab === 'marketers' && <MarketersTab />}
+          {tab === 'settings' && <SettingsPanel />}
+        </div>
+      )}
     </div>
+    </TipLayer>
   );
 }
 
@@ -1007,6 +909,11 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
   const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // نسخة محفوظة جديدة: المسودة بتترمي زي الأول، بس «خانة جديدة» المفتوحة ما بتتقفلش.
+  useEffect(() => {
+    setDraft(null);
+    setError(null);
+  }, [item.updated_at]);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'meeting', meeting.id] });
   const save = useMutation({
     mutationFn: () => branchMeetingsApi.item(meeting.id, { department: item.department, values: draft ?? {} }),
@@ -1341,6 +1248,20 @@ function ConfirmBox({ meeting }: { meeting: Meeting }) {
   );
 }
 
+/** أحداث المحضر بمواعيدها المسجلة: البدء، الحضور، الاعتماد، التأكيد، والقفل. */
+function meetingEvents(m: Meeting): TimelineEvent[] {
+  const out: Array<TimelineEvent & { at: string }> = [];
+  const add = (at: string | null, e: Omit<TimelineEvent, 'when'>) => at && out.push({ ...e, at, when: timeLabel(at) });
+  add(m.started_at, { key: 'start', title: `${m.manager?.full_name ?? 'المدير'} بدأ الاجتماع`, note: m.mode === 'remote' ? 'عن بُعد' : 'من داخل الفرع', dot: 'bg-primary-600', icon: MapPin });
+  for (const a of m.attendance) {
+    add(a.checked_at, { key: `in-${a.user.id}`, title: `${a.user.full_name} سجّل حضوره`, note: a.kind === 'in_branch' ? 'داخل الفرع' : 'عن بُعد', dot: a.kind === 'in_branch' ? 'bg-emerald-600' : 'bg-sky-600', icon: Smartphone });
+    add(a.confirmed_at, { key: `ok-${a.user.id}`, title: `${a.user.full_name} أكّد المحضر`, note: a.objection ? 'مع ملاحظة' : undefined, dot: a.objection ? 'bg-amber-500' : 'bg-emerald-600', icon: CheckCircle2 });
+  }
+  for (const i of m.items) add(i.approved_at, { key: `ap-${i.department}`, title: `اعتماد تقرير ${i.label}`, note: i.approved_by?.full_name, dot: 'bg-emerald-600', icon: BadgeCheck });
+  add(m.closed_at, { key: 'close', title: m.status === 'missed' ? 'سُجّل «لم يُعقد»' : m.status === 'exempt' ? 'سُجّل «معفى»' : m.closed_by_system ? 'النظام قفل المحضر' : 'المدير قفل المحضر', note: STATUS_LABEL[m.status], dot: STATUS_MARK[m.status].fill, icon: STATUS_MARK[m.status].icon });
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
 function MeetingDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { data: m, isLoading, error } = useQuery({
@@ -1363,8 +1284,8 @@ function MeetingDetail({ id }: { id: string }) {
   if (error || !m) return <p className="text-sm text-red-600">{toUserMessage(error, 'تعذر فتح المحضر')}</p>;
   const unconfirmed = m.attendance.filter((a) => !a.confirmed_at).length;
   return (
-    <div className="mx-auto max-w-4xl space-y-4" data-testid="bm-meeting">
-      <div className="flex items-center gap-2">
+    <div className="mx-auto max-w-7xl space-y-4" data-testid="bm-meeting">
+      <div className="flex flex-wrap items-center gap-2">
         <Link to="/branch-meetings" className="text-gray-500 hover:text-gray-800" aria-label="متابعة الفروع">
           <ArrowRight className="h-5 w-5" />
         </Link>
@@ -1372,6 +1293,9 @@ function MeetingDetail({ id }: { id: string }) {
           اجتماع {m.branch.name} — {dayLabel(m.date)}
         </h2>
         <StatusPill status={m.status} />
+        <span className="ms-auto">
+          <PdfButton title={`محضر ${m.branch.name} - ${m.date}`} />
+        </span>
       </div>
       <Card className="flex flex-wrap gap-x-6 gap-y-1 p-4 text-sm text-gray-700">
         <span>المدير: {m.manager?.full_name ?? '—'}</span>
@@ -1402,7 +1326,8 @@ function MeetingDetail({ id }: { id: string }) {
       {m.is_manager && m.open && <CodePanel id={m.id} />}
 
       {m.status !== 'missed' && m.status !== 'exempt' && (
-        <>
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <aside className="space-y-6 lg:order-2 lg:sticky lg:top-0">
           <Card className="overflow-hidden">
             <h3 className="border-b border-gray-100 p-4 font-semibold text-gray-900">الحضور</h3>
             <ul className="divide-y divide-gray-100 text-sm" data-testid="bm-attendance">
@@ -1438,10 +1363,16 @@ function MeetingDetail({ id }: { id: string }) {
               ))}
             </ul>
           </Card>
+          <section>
+            <h3 className="mb-3 font-semibold text-gray-900">سير الاجتماع</h3>
+            <Timeline events={meetingEvents(m)} />
+          </section>
+          </aside>
+          <div className="min-w-0 space-y-4">
 
           <Card className="divide-y divide-gray-100 overflow-hidden">
             {m.items.map((item) => (
-              <ItemBox key={`${item.department}-${item.updated_at ?? ''}`} meeting={m} item={item} />
+              <ItemBox key={item.department} meeting={m} item={item} />
             ))}
           </Card>
           <Decisions key={m.decisions} meeting={m} />
@@ -1471,8 +1402,9 @@ function MeetingDetail({ id }: { id: string }) {
               {m.excused.length > 0 && <p className="text-gray-600">في إجازة: {m.excused.map((u) => u.full_name).join('، ')}</p>}
             </Card>
           )}
-          {m.started_at && <p className="text-xs text-gray-400">أُنشئ {formatDate(m.started_at)}</p>}
-        </>
+          {m.started_at && <p className="text-xs text-gray-500">أُنشئ {formatDate(m.started_at)}</p>}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1561,55 +1493,169 @@ function WeeklyNotes({ report }: { report: WeeklyReport }) {
   );
 }
 
+const DAY_TONE: Partial<Record<WeeklyReport['days'][number]['status'], string>> = {
+  ...STATUS_TONE,
+  none: 'bg-red-100 text-red-700',
+};
+
+/** اللي محتاج متابعة، مستخرج من بيانات التقرير نفسها. */
+function weekIssues(r: WeeklyReport): string[] {
+  const out: string[] = [];
+  const names = (days: WeeklyReport['days']) => days.map((d) => shortDay(d.date)).join('، ');
+  const missed = r.days.filter((d) => d.status === 'missed' || d.status === 'none');
+  const weak = r.days.filter((d) => d.status === 'weak');
+  const absent = r.days.filter((d) => d.absent > 0);
+  if (missed.length) out.push(`اجتماعات لم تُعقد: ${names(missed)}.`);
+  if (weak.length) out.push(`اجتماعات إثباتها ضعيف: ${names(weak)}.`);
+  if (absent.length) out.push(`غياب رؤساء أقسام: ${absent.map((d) => `${shortDay(d.date)} (${d.absent})`).join('، ')}.`);
+  for (const p of r.evaluation.parts) {
+    if (p.pct !== null && p.weight > 0 && p.pct < r.evaluation.line) out.push(`${p.label} ${scoreText(p.pct)}، تحت حد التنبيه (${r.evaluation.line}%): ${p.detail}.`);
+  }
+  for (const d of r.departments) {
+    if (d.approved < d.days) out.push(`${d.label}: ${d.days - d.approved} من ${d.days} تقارير لسه من غير اعتماد المدير.`);
+  }
+  return out;
+}
+
+/** الصفحة الأولى: خلاصة الأسبوع. كل اللي فيها موجود بالتفصيل في التقرير الكامل تحتها. */
+function WeekSummary({ r }: { r: WeeklyReport }) {
+  const open = r.actions.filter((a) => a.status === 'open');
+  const issues = weekIssues(r);
+  const held = r.counts.held + r.counts.partial + r.counts.weak;
+  return (
+    <section className="space-y-3" data-testid="bm-weekly-summary">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-gray-900">ملخص الأسبوع</h2>
+        <a href="#weekly-full" className="text-sm font-medium text-primary-700 hover:underline print:hidden">
+          انزل للتقرير الكامل
+        </a>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
+        <Ring value={r.evaluation.score} color={toneHex(r.evaluation.score, r.evaluation.line)}>
+          <span className="text-xl font-semibold text-gray-900">
+            <AnimatedNumber value={r.evaluation.score} format={scoreText} />
+          </span>
+          <span className="text-[11px] text-gray-600">حد التنبيه {r.evaluation.line}%</span>
+        </Ring>
+        <div className="grid min-w-0 flex-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+          <div>
+            <p className="mb-1 flex justify-between text-sm text-gray-700">
+              <span>الاجتماعات: {held} من {r.counts.working_days} يوم عمل{r.counts.missed > 0 && `، ولم يُعقد ${r.counts.missed}`}</span>
+              <bdi className="font-semibold text-gray-900">{pct(r.meetings_rate)}</bdi>
+            </p>
+            <Bar value={r.meetings_rate} color="#57529a" />
+          </div>
+          <div>
+            <p className="mb-1 flex justify-between text-sm text-gray-700">
+              <span>التوصيات: تم {r.actions_done} من {r.actions_total}</span>
+              <bdi className="font-semibold text-gray-900" data-testid="bm-weekly-achievement">{pct(r.achievement)}</bdi>
+            </p>
+            <Bar value={r.achievement} color="#57529a" />
+          </div>
+          <p className="text-sm text-gray-700 sm:col-span-2">
+            التسليم:{' '}
+            <span className={cn('font-semibold', r.submitted_at ? (r.late ? 'text-amber-800' : 'text-emerald-700') : r.late ? 'text-red-700' : 'text-gray-900')} data-testid="bm-weekly-state">
+              {r.submitted_at ? (r.late ? 'سُلّم متأخرًا' : 'سُلّم') : r.late ? 'متأخر — لم يُسلّم' : 'لم يُسلّم بعد'}
+            </span>{' '}
+            <span className="text-gray-600">
+              ({r.submitted_at ? [r.submitted_by?.full_name, formatDate(r.submitted_at)].filter(Boolean).join(' · ') : `آخر موعد ${shortDay(r.deadline)}`})
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <Card className="space-y-4 p-4">
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900">أيام الأسبوع</h3>
+          <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-7">
+            {r.days.map((d) => (
+              <li key={d.date} className={cn('rounded-lg px-2 py-1.5 text-center text-xs', DAY_TONE[d.status] ?? 'bg-gray-100 text-gray-600')}>
+                <span className="block">{new Intl.DateTimeFormat('ar', { weekday: 'long' }).format(new Date(`${d.date}T12:00:00`))}</span>
+                <span className="block font-semibold">{DAY_STATUS[d.status]}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div data-testid="bm-weekly-issues">
+          <h3 className="text-sm font-semibold text-gray-900">محتاج متابعة</h3>
+          {issues.length ? (
+            <ul className="mt-1 list-disc space-y-1 ps-5 text-sm text-gray-800">
+              {issues.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-sm text-gray-600">لا ملاحظات على الاجتماعات أو التقارير الأسبوع ده.</p>
+          )}
+        </div>
+        <div data-testid="bm-weekly-open-actions">
+          <h3 className="text-sm font-semibold text-gray-900">توصيات لسه مفتوحة ({open.length})</h3>
+          {open.length ? (
+            <ul className="mt-1 list-disc space-y-1 ps-5 text-sm text-gray-800">
+              {open.map((a) => (
+                <li key={a.id}>
+                  {a.text}{' '}
+                  <span className="text-xs text-gray-500">
+                    ({a.department ? DEPT_LABEL[a.department] : 'عامة'}، {shortDay(a.date)}
+                    {a.carried && '، من أسبوع سابق'})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-sm text-gray-600">مفيش توصيات مفتوحة.</p>
+          )}
+        </div>
+        {r.notes && (
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">ملاحظات مدير الفرع</h3>
+            <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">{r.notes}</p>
+          </div>
+        )}
+      </Card>
+    </section>
+  );
+}
+
+/** نفس النص في أكتر من يوم يتكتب مرة واحدة ومعاه كل أيامه. */
+function groupEntries(entries: Array<{ date: string; value: string }>): Array<{ value: string; dates: string[] }> {
+  const by = new Map<string, string[]>();
+  for (const e of entries) by.set(e.value, [...(by.get(e.value) ?? []), e.date]);
+  return [...by].map(([value, dates]) => ({ value, dates }));
+}
+
 function WeeklyPage({ id }: { id: string }) {
-  const { data: r, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'weekly', id], queryFn: () => branchMeetingsApi.weekly(id) });
+  const sample = import.meta.env.DEV && id === SAMPLE_ID;
+  const { data: r, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'weekly', id], queryFn: async () => (sample ? sampleWeekly(saturdayOf(new Date())) : branchMeetingsApi.weekly(id)) });
+  const title = r ? `التقرير الأسبوعي - ${r.branch.name} - ${r.week_start}` : null;
+  useAutoPrint(title);
   if (isLoading) return <Spinner />;
   if (error || !r) return <p className="text-sm text-red-600">{toUserMessage(error, 'تعذر فتح التقرير')}</p>;
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="bm-weekly-report">
       <div className="flex flex-wrap items-center gap-2">
-        <Link to="/branch-meetings" className="text-gray-500 hover:text-gray-800 print:hidden" aria-label="متابعة الفروع">
+        <Link to="/branch-meetings?tab=weekly" className="text-gray-500 hover:text-gray-800 print:hidden" aria-label="متابعة الفروع">
           <ArrowRight className="h-5 w-5" />
         </Link>
         <h2 className="flex-1 text-lg font-semibold text-gray-900">
           التقرير الشامل الأسبوعي — {r.branch.name} ({shortDay(r.week_start)} – {shortDay(r.week_end)})
         </h2>
-        <Button size="sm" variant="outline" className="print:hidden" onClick={() => window.print()}>
-          <Printer className="h-4 w-4" />
-          طباعة
-        </Button>
+        <PdfButton title={title ?? ''} />
+      </div>
+      {sample && (
+        <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900" data-testid="bm-weekly-sample-note">
+          مثال لشكل التقرير بس. كل الأرقام والنصوص هنا مش حقيقية ومش متسجلة في النظام.
+        </p>
+      )}
+      <WeekSummary r={r} />
+
+      <div className="pt-4 print:break-before-page print:pt-0">
+        <h2 id="weekly-full" className="text-lg font-semibold text-gray-900">
+          التقرير الكامل
+        </h2>
+        <p className="text-sm text-gray-500">كل بيانات الأسبوع بالتفصيل: التقييم، والأيام، وتقارير الأقسام، والقرارات، والتوصيات، وملاحظات المدير.</p>
       </div>
       <WeekEvalCard ev={r.evaluation} />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">نسبة الإنجاز</p>
-          <p className="text-2xl font-semibold text-gray-900" dir="ltr" data-testid="bm-weekly-achievement">
-            {pct(r.achievement)}
-          </p>
-          <p className="text-xs text-gray-500">
-            {r.actions_done} من {r.actions_total} توصية
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">الاجتماعات المنعقدة</p>
-          <p className="text-2xl font-semibold text-gray-900" dir="ltr">
-            {pct(r.meetings_rate)}
-          </p>
-          <p className="text-xs text-gray-500">
-            {r.counts.held + r.counts.partial + r.counts.weak} من {r.counts.working_days} يوم عمل
-            {r.counts.missed > 0 && ` · لم يُعقد ${r.counts.missed}`}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">التسليم</p>
-          <p className={cn('text-lg font-semibold', r.submitted_at ? (r.late ? 'text-amber-700' : 'text-emerald-700') : r.late ? 'text-red-700' : 'text-gray-700')} data-testid="bm-weekly-state">
-            {r.submitted_at ? (r.late ? 'سُلّم متأخرًا' : 'سُلّم') : r.late ? 'متأخر — لم يُسلّم' : 'لم يُسلّم بعد'}
-          </p>
-          <p className="text-xs text-gray-500">
-            {r.submitted_at ? `${r.submitted_by?.full_name ?? ''} · ${formatDate(r.submitted_at)}` : `آخر موعد ${shortDay(r.deadline)}`}
-          </p>
-        </Card>
-      </div>
 
       <Card className="overflow-x-auto">
         <h3 className="border-b border-gray-100 p-4 font-semibold text-gray-900">أيام الأسبوع</h3>
@@ -1647,9 +1693,9 @@ function WeeklyPage({ id }: { id: string }) {
                 <dt className="text-xs text-gray-500">{f.label}</dt>
                 <dd className="font-medium text-gray-900">{f.kind === 'text' ? null : fieldSummary(f)}</dd>
                 {f.kind === 'text' &&
-                  f.entries.map((e) => (
-                    <dd key={e.date} className="whitespace-pre-wrap text-gray-800">
-                      <span className="text-xs text-gray-500">{shortDay(e.date)}: </span>
+                  groupEntries(f.entries).map((e) => (
+                    <dd key={e.dates[0]} className="whitespace-pre-wrap text-gray-800">
+                      <span className="text-xs text-gray-500">{e.dates.map(shortDay).join('، ')}: </span>
                       {e.value}
                     </dd>
                   ))}

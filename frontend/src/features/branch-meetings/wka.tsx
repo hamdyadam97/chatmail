@@ -7,10 +7,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, Mail, Paperclip, PenLine, Plus, Printer, TrendingUp, X } from 'lucide-react';
+import { ArrowRight, BarChart3, CalendarPlus, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, Mail, Paperclip, PenLine, Plus, TrendingUp, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
+import { saveBlob } from '../../shared/lib/download';
+import { PdfButton, useAutoPrint } from './report-tools';
+import { AnimatedNumber, Ring, SectionNav, TipLayer, toneHex, useTip } from './viz';
+import { WkaBoard } from './wka-views';
 import { downloadAttachment } from '../correspondence/content';
 import { SignatureManager } from '../approvals/SignaturePad';
 import { RecipientPicker } from '../correspondence/components';
@@ -76,11 +80,28 @@ export function TrialBadge() {
   );
 }
 
+/** مفتاح الألوان — نفس حدود tone(). */
+export function ToneLegend() {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600" aria-label="معنى الألوان" data-testid="wka-legend">
+      <li className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-600" />85% أو أكتر</li>
+      <li className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-500" />من 60% لأقل من 85%</li>
+      <li className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-red-600" />أقل من 60%</li>
+    </ul>
+  );
+}
+
 // --- the overview tab -------------------------------------------------------------------------
 
 export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; canAnalyze: boolean }) {
   const [month, setMonth] = useState(thisMonth);
   const { data, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'wka-overview', month], queryFn: () => wkaApi.overview(month) });
+  const last = shiftMonth(month, -1);
+  const before = useQuery({ queryKey: ['branch-meetings', 'wka-overview', last], queryFn: () => wkaApi.overview(last) });
+  const pdf = useMutation({
+    mutationFn: () => wkaApi.analysisPdf(month),
+    onSuccess: (blob) => saveBlob(blob, `تحليل-أداء-الفروع-${month}.pdf`),
+  });
   return (
     <div className="space-y-3" data-testid="wka-overview">
       <div className="flex flex-wrap items-center gap-2">
@@ -95,9 +116,15 @@ export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; can
         </Button>
         {data?.trial && <TrialBadge />}
         {canAnalyze && (
+          <Button size="sm" variant="outline" className="ms-auto" loading={pdf.isPending} disabled={!data?.rows.length} onClick={() => pdf.mutate()} data-testid="wka-overview-pdf">
+            <Download className="h-4 w-4" />
+            تنزيل تقرير كل الفروع PDF
+          </Button>
+        )}
+        {canAnalyze && (
           <Link
             to={`/branch-meetings/wka/analysis?month=${month}`}
-            className="ms-auto inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-primary-700 hover:bg-primary-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-primary-700 hover:bg-primary-50"
             data-testid="wka-analysis-open"
           >
             <TrendingUp className="h-4 w-4" />
@@ -105,6 +132,7 @@ export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; can
           </Link>
         )}
       </div>
+      {pdf.error && <p className="text-sm text-red-600">{toUserMessage(pdf.error, 'تعذر تنزيل الملف')}</p>}
       {isLoading ? (
         <Spinner />
       ) : error ? (
@@ -112,63 +140,15 @@ export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; can
       ) : !data?.rows.length ? (
         <EmptyState icon={BarChart3} title="لا فروع مفعّلة لك في متابعة الفروع" />
       ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-xs text-gray-600">
-              <tr>
-                <th className="px-3 py-2 text-start">الفرع</th>
-                <th className="px-3 py-2">المالي</th>
-                <th className="px-3 py-2">التدريب</th>
-                <th className="px-3 py-2">التسويق</th>
-                <th className="px-3 py-2">الإداري</th>
-                <th className="px-3 py-2">الأقسام</th>
-                <th className="px-3 py-2">النهائي</th>
-                <th className="px-3 py-2">الأرقام المُدخلة</th>
-                <th className="px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {data.rows.map((r) => (
-                <tr key={r.branch.id} data-testid="wka-row" data-branch={r.branch.name}>
-                  <td className="px-3 py-2">
-                    {r.branch.institute} — {r.branch.name}
-                  </td>
-                  {(['fin', 'trn', 'mkt', 'adm'] as const).map((k) => (
-                    <td key={k} className={cn('px-3 py-2 text-center', tone(r.sections[k]))} dir="ltr">
-                      {pctText(r.sections[k])}
-                    </td>
-                  ))}
-                  <td className={cn('px-3 py-2 text-center font-semibold', tone(r.departments))} dir="ltr" data-testid="wka-row-depts">
-                    {pctText(r.departments)}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <span className={cn('font-semibold', tone(r.final))} dir="ltr">
-                      {pctText(r.final)}
-                    </span>
-                    {r.visit === null && <span className="block text-[11px] text-gray-500">بدون زيارة إشرافية</span>}
-                    {r.submitted && (
-                      <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" data-testid="wka-row-submitted">
-                        <Lock className="h-3 w-3" />
-                        مسلَّم بالتعهد
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-center text-xs text-gray-600">
-                    {r.filled} من {r.expected}
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <Link to={`/branch-meetings/wka/${r.wka_id}`} className="text-sm font-medium text-primary-700 hover:underline" data-testid="wka-open">
-                      فتح
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="p-3 text-xs text-gray-500">
-            الترتيب على درجة الأقسام عشان المقارنة تبقى عادلة بين فرع اتزار وفرع لسه متزارش. النهائي = (الأقسام + الزيارة الإشرافية) ÷ 2.
-          </p>
-        </Card>
+        <>
+          <WkaBoard rows={data.rows} prev={before.data?.rows ?? []} />
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <ToneLegend />
+            <p className="text-xs text-gray-500">
+              الدرجة النهائية: نصها درجة الأقسام ونصها الزيارة الإشرافية. لو مفيش زيارة، بتبقى درجة الأقسام لوحدها. السهم = الفرق عن الشهر اللي فات.
+            </p>
+          </div>
+        </>
       )}
       {canConfig && <WkaConfigCard />}
     </div>
@@ -176,6 +156,26 @@ export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; can
 }
 
 // --- standards, weights and programmes ---------------------------------------------------------
+
+/** تقسيم المعايير حسب مكانها في النموذج، وكل مجموعة بشرح رقمها. */
+const TUNE_GROUPS: Array<{ title: string; hint: string; unit: string; match: (key: string, what: string) => boolean }> = [
+  { title: 'إغلاق الشهر المالي', hint: 'النسبة اللي بتتخصم عن كل يوم تأخير.', unit: '% لليوم', match: (k, w) => w === 'std' && k.startsWith('close_') },
+  { title: 'المدربون', hint: 'أعلى درجة للبند. اللي ياخدها كاملة = 100%.', unit: 'درجة', match: (k, w) => w === 'std' && k.startsWith('trn_') },
+  { title: 'الزيارات الخارجية', hint: 'العدد المطلوب من الفرع في الشهر.', unit: 'في الشهر', match: (k, w) => w === 'std' && k.startsWith('vis_') },
+  { title: 'موظف الاستقبال', hint: 'أعلى درجة للبند. اللي ياخدها كاملة = 100%.', unit: 'درجة', match: (k, w) => w === 'std' && k.startsWith('rec_') },
+  { title: 'القبول والتسجيل والمسوقون', hint: 'أعلى درجة للبند. اللي ياخدها كاملة = 100%.', unit: 'درجة', match: (k, w) => w === 'std' && k.startsWith('adreg_') },
+  { title: 'أوزان الدرجة', hint: 'وزن 1 للكل = كلهم بنفس التأثير. وزن 2 = تأثيره ضعف اللي وزنه 1.', unit: 'وزن', match: (_k, w) => w === 'weight' },
+  { title: 'معايير تانية', hint: 'المعيار المستخدم في حساب البند.', unit: '', match: () => true },
+];
+
+function tuneGroups(items: WkaConfig['tunable']) {
+  const left = [...items];
+  return TUNE_GROUPS.map((g) => {
+    const mine = left.filter((t) => g.match(t.key, t.what));
+    for (const t of mine) left.splice(left.indexOf(t), 1);
+    return { ...g, items: mine };
+  }).filter((g) => g.items.length > 0);
+}
 
 function WkaConfigCard() {
   const queryClient = useQueryClient();
@@ -216,7 +216,7 @@ function WkaConfigCard() {
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="font-semibold text-gray-900">المعايير والأوزان</h3>
-          <p className="text-xs text-gray-500">لو حاجة في النموذج طلعت محتاجة تعديل بعد التجربة، تتعدل من هنا من غير برمجة.</p>
+          <p className="text-xs text-gray-500">الأرقام اللي درجة كل فرع بتتحسب عليها. أي تعديل هنا بيغيّر حساب الدرجات.</p>
         </div>
         <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="wka-config-toggle">
           {open ? 'إخفاء' : 'عرض'}
@@ -229,23 +229,38 @@ function WkaConfigCard() {
             <input type="checkbox" checked={trial ?? data.trial} onChange={(e) => setTrial(e.target.checked)} data-testid="wka-config-trial" />
             الدرجة تجريبية (تظهر «تجريبي» جنب كل درجة لحد ما نعتمدها)
           </label>
-          <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-            {data.tunable.map((t) => (
-              <div key={t.key} className="flex items-center justify-between gap-2 text-sm">
-                <Label htmlFor={`wka-cfg-${t.key}`} className="min-w-0 flex-1 text-gray-700">
-                  {t.label}
-                  <span className="text-xs text-gray-400"> · {t.what === 'weight' ? 'وزن' : 'المعيار'} (الأصل {NUM.format(data.defaults[t.key])})</span>
-                </Label>
-                <Input
-                  id={`wka-cfg-${t.key}`}
-                  className="h-8 w-20"
-                  dir="ltr"
-                  inputMode="decimal"
-                  value={draft[t.key] ?? String(t.value)}
-                  onChange={(e) => setDraft((d) => ({ ...d, [t.key]: e.target.value }))}
-                  data-testid={`wka-cfg-${t.key}`}
-                />
-              </div>
+          <div className="space-y-5">
+            {tuneGroups(data.tunable).map((g) => (
+              <section key={g.title} data-testid="wka-config-group">
+                <h4 className="text-sm font-semibold text-gray-900">{g.title}</h4>
+                <p className="text-xs text-gray-500">{g.hint}</p>
+                <div className="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200">
+                  {g.items.map((t) => {
+                    const value = draft[t.key] ?? String(t.value);
+                    const changed = Number(value) !== data.defaults[t.key];
+                    return (
+                      <div key={t.key} className="flex items-center gap-3 px-3 py-2">
+                        <label htmlFor={`wka-cfg-${t.key}`} className="min-w-0 flex-1 text-sm text-gray-800">
+                          {t.label.replace(/^المدربون: /, '')}
+                          {changed && <span className="block text-xs text-amber-800">الأصل {NUM.format(data.defaults[t.key])}</span>}
+                        </label>
+                        <div className="w-20 shrink-0">
+                          <Input
+                            id={`wka-cfg-${t.key}`}
+                            className="text-center"
+                            dir="ltr"
+                            inputMode="decimal"
+                            value={value}
+                            onChange={(e) => setDraft((d) => ({ ...d, [t.key]: e.target.value }))}
+                            data-testid={`wka-cfg-${t.key}`}
+                          />
+                        </div>
+                        <span className="w-14 shrink-0 text-xs text-gray-500">{g.unit}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             ))}
           </div>
           <div className="space-y-1" data-testid="wka-config-office">
@@ -567,14 +582,44 @@ function WhyBox({ node }: { node: WkaNode }) {
   );
 }
 
+const LOSS_COLORS: Record<string, string> = { fin: '#4a4596', trn: '#0e9aa7', mkt: '#a8541a', adm: '#78715f', visit: '#b45309' };
+
+/** الـ100 درجة راحت فين: اللي اتحقق، وخصم كل قسم من النهائي. نفس أرقام الجدول تحته. */
+function LossBar({ w }: { w: WkaMonth }) {
+  const tip = useTip();
+  const { steps } = w.explain;
+  const parts = [...steps.sections, steps.visit].filter((p) => (p.loss ?? 0) >= 0.005);
+  return (
+    <div className="space-y-2" data-testid="wka-loss-bar">
+      <div className="flex h-10 gap-0.5 overflow-hidden rounded-lg" role="img" aria-label={`اتحقق ${pctText(w.final)}، والخصومات: ${parts.map((p) => `${p.label} ${p.loss!.toFixed(1)}`).join('، ')}`}>
+        <span className="bf-grow flex items-center justify-center text-sm font-semibold text-white" style={{ flexGrow: w.final ?? 0, flexBasis: 0, background: toneHex(w.final) }} {...tip(<><b className="block">{pctText(w.final)}</b>اتحقق</>)}>
+          {(w.final ?? 0) >= 15 && <bdi>{pctText(w.final)}</bdi>}
+        </span>
+        {parts.map((p) => (
+          <span key={p.key} className="bf-grow flex items-center justify-center text-xs font-semibold text-white" style={{ flexGrow: p.loss!, flexBasis: 0, background: LOSS_COLORS[p.key] ?? '#78715f' }} {...tip(<><b className="block">خصم {p.loss!.toFixed(2)} نقطة</b>{p.label}</>)}>
+            {p.loss! >= 4 && <bdi>{p.loss!.toFixed(1)}</bdi>}
+          </span>
+        ))}
+      </div>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-700">
+        <li className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: toneHex(w.final) }} />اتحقق <bdi className="font-semibold">{pctText(w.final)}</bdi></li>
+        {parts.map((p) => (
+          <li key={p.key} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: LOSS_COLORS[p.key] ?? '#78715f' }} />خصم {p.label} <bdi className="font-semibold">{p.loss!.toFixed(1)}</bdi></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** «لماذا X؟ خطوات الحساب» and the items that cost the final most — the same numbers as the signed report. */
 function WhyCard({ w }: { w: WkaMonth }) {
   const { steps, reasons } = w.explain;
   if (w.final === null) return null;
   const rows = [...steps.sections, steps.departments, steps.visit];
   return (
-    <Card className="space-y-3 p-4 print:break-inside-avoid" data-testid="wka-why-card">
+    <Card id="wka-sec-why" className="scroll-mt-14 space-y-4 p-4 print:break-inside-avoid" data-testid="wka-why-card">
       <h3 className="font-semibold text-gray-900">لماذا {pctText(w.final)}؟ خطوات الحساب</h3>
+      <LossBar w={w} />
       <div className="overflow-x-auto">
         <table className="w-full min-w-[32rem] text-sm">
           <thead>
@@ -640,7 +685,7 @@ function WhyCard({ w }: { w: WkaMonth }) {
 
 function SectionCard({ node, section, ctx }: { node: WkaNode; section: WkaSection; ctx: Ctx }) {
   return (
-    <Card className="space-y-2 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-section" data-key={section}>
+    <Card id={`wka-sec-${section}`} className="scroll-mt-14 space-y-2 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-section" data-key={section}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="font-semibold text-gray-900">{node.label}</h3>
@@ -945,7 +990,7 @@ function VisitsCard({ w, onDone }: { w: WkaMonth; onDone: (next: WkaMonth) => vo
   const visitNode = w.tree.children.find((c) => c.key === 'visit');
   const line = visitNode && isWkaNode(visitNode) ? visitNode.children[0] : undefined;
   return (
-    <Card className="space-y-3 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-visit">
+    <Card id="wka-sec-visit" className="scroll-mt-14 space-y-3 p-4 print:break-inside-avoid print:shadow-none" data-testid="wka-visit">
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="font-semibold text-gray-900">الزيارة الإشرافية من المدير التنفيذي</h3>
@@ -1177,8 +1222,24 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
     offBusy: offMutation.isPending,
   };
   const depts = w.tree.children.find((c) => c.key === 'depts') as WkaNode;
+  const title = `تقييم WKA - ${w.branch.name} - ${monthLabel(w.month)}`;
+  useAutoPrint(title);
+  const secs = depts.children.filter(isWkaNode);
+  const mark = (v: number | null) => <bdi className="text-xs font-semibold" style={{ color: toneHex(v) }}>{pctText(v)}</bdi>;
+  const nav = [
+    ...(w.final !== null ? [{ id: 'wka-sec-why', label: 'خطوات الحساب' }] : []),
+    { id: 'wka-sec-info', label: w.info.label },
+    ...secs.map((n) => ({ id: `wka-sec-${n.key}`, label: n.label, end: mark(n.pct) })),
+    { id: 'wka-sec-visit', label: 'الزيارة الإشرافية', end: mark(w.visit) },
+  ];
+  // رابط من المصفوفة على قسم بعينه.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id.startsWith('wka-sec-')) document.getElementById(id)?.scrollIntoView({ block: 'start' });
+  }, []);
   return (
-    <div className="mx-auto max-w-5xl space-y-4 pb-16" data-testid="wka-page">
+    <TipLayer>
+    <div className="mx-auto max-w-7xl space-y-4 pb-16" data-testid="wka-page">
       <div className="flex flex-wrap items-center gap-2">
         <Link to="/branch-meetings?tab=wka" className="text-gray-500 hover:text-gray-800 print:hidden" aria-label="متابعة الفروع">
           <ArrowRight className="h-5 w-5" />
@@ -1187,38 +1248,39 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
           معيار WKA — {w.branch.name} ({monthLabel(w.month)})
         </h2>
         {w.trial && <TrialBadge />}
-        <Button size="sm" variant="outline" className="print:hidden" onClick={() => window.print()}>
-          <Printer className="h-4 w-4" />
-          طباعة
-        </Button>
+        <PdfButton title={title} />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">التقييم النهائي للفرع</p>
-          <p className={cn('text-3xl font-semibold', tone(w.final))} dir="ltr" data-testid="wka-final">
-            {pctText(w.final)}
-          </p>
-          <p className="text-xs text-gray-500">{w.visit === null ? 'بدون زيارة إشرافية — النهائي = تقييم الأقسام' : `الزيارة الإشرافية ${pctText(w.visit)}`}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">تقييم الأقسام</p>
-          <p className={cn('text-3xl font-semibold', tone(w.departments))} dir="ltr" data-testid="wka-departments">
-            {pctText(w.departments)}
-          </p>
-          <p className="text-xs text-gray-500">{depts.formula}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs text-gray-500">الأرقام المُدخلة</p>
-          <p className="text-3xl font-semibold text-gray-900" data-testid="wka-filled">
-            {w.filled} <span className="text-base text-gray-500">من {w.expected}</span>
-          </p>
-          <p className="text-xs text-gray-500">
-            {w.can_edit || w.can_target ? `التعديل متاح لحد ${new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(`${w.editable_until}T12:00:00`))}` : 'للاطلاع'}
-          </p>
-        </Card>
+      <div className="flex flex-wrap items-center gap-x-10 gap-y-4">
+        <Ring value={w.final} color={toneHex(w.final)} size={128}>
+          <span className="text-2xl font-semibold text-gray-900" data-testid="wka-final">
+            <AnimatedNumber value={w.final} format={pctText} />
+          </span>
+          <span className="text-[11px] text-gray-600">الدرجة النهائية</span>
+        </Ring>
+        <dl className="grid flex-1 gap-x-10 gap-y-2 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-gray-600">تقييم الأقسام</dt>
+            <dd className="text-lg font-semibold" style={{ color: toneHex(w.departments) }}><bdi data-testid="wka-departments">{pctText(w.departments)}</bdi></dd>
+            <dd className="text-xs text-gray-500">{depts.formula}</dd>
+          </div>
+          <div>
+            <dt className="text-gray-600">الزيارة الإشرافية</dt>
+            <dd className="text-lg font-semibold" style={{ color: toneHex(w.visit) }}><bdi>{pctText(w.visit)}</bdi></dd>
+            <dd className="text-xs text-gray-500">{w.visit === null ? 'بدون زيارة إشرافية — النهائي = تقييم الأقسام' : 'نصف الدرجة النهائية'}</dd>
+          </div>
+          <div>
+            <dt className="text-gray-600">الأرقام المُدخلة</dt>
+            <dd className="text-lg font-semibold text-gray-900" data-testid="wka-filled">{w.filled} <span className="text-sm font-normal text-gray-600">من {w.expected}</span></dd>
+            <dd className="mt-1 h-1.5 max-w-[10rem] overflow-hidden rounded-full bg-gray-200"><span className="bf-grow block h-full rounded-full bg-primary-500" style={{ width: `${w.expected ? (w.filled / w.expected) * 100 : 0}%` }} /></dd>
+            <dd className="mt-1 text-xs text-gray-500">{w.can_edit || w.can_target ? `التعديل متاح لحد ${new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(`${w.editable_until}T12:00:00`))}` : 'للاطلاع'}</dd>
+          </div>
+        </dl>
       </div>
 
+      <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <SectionNav label="أقسام التقييم" items={nav} />
+      <div className="min-w-0 space-y-4">
       <WhyCard w={w} />
 
       {w.locked && (
@@ -1241,6 +1303,8 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
       ))}
       <VisitsCard w={w} onDone={apply} />
       <SubmitCard w={w} onDone={apply} />
+      </div>
+      </div>
 
       {(dirty || error) && (
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white p-3 shadow-lg print:hidden" data-testid="wka-savebar">
@@ -1265,6 +1329,7 @@ function WkaMonthView({ w }: { w: WkaMonth }) {
         </div>
       )}
     </div>
+    </TipLayer>
   );
 }
 

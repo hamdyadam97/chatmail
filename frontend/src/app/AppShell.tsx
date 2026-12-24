@@ -24,7 +24,7 @@ function isActive(item: RailItem, pathname: string): boolean {
 function MobileTabs({ pathname }: { pathname: string }) {
   return (
     <nav
-      className="flex shrink-0 border-t border-gray-200 bg-white md:hidden"
+      className="app-chrome flex shrink-0 border-t border-gray-200 bg-white md:hidden"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       aria-label="الأقسام"
     >
@@ -106,7 +106,7 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-gray-50">
+    <div className="app-shell flex h-[100dvh] overflow-hidden bg-gray-50">
       {/* شريط الأقسام — يمين الشاشة في RTL (الشاشات الكبيرة) */}
       <nav className="hidden w-[76px] shrink-0 flex-col items-center gap-1 bg-primary-700 px-1.5 py-3 md:flex" aria-label="الأقسام">
         <Link to="/home" className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white" aria-label="الرئيسية">
@@ -123,9 +123,9 @@ export function AppShell() {
         </div>
       </nav>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="app-body flex min-w-0 flex-1 flex-col">
         <header
-          className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-3 md:gap-4 md:px-4"
+          className="app-chrome flex h-12 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-3 md:gap-4 md:px-4"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}
         >
           <span className="hidden text-sm font-semibold text-gray-900 lg:block">المراسلات الداخلية</span>
@@ -186,7 +186,7 @@ export function AppShell() {
           </div>
         </header>
         {/* الموبايل: شريط تنبيه واحد في كل مرة بالأولوية (تثبيت ← الإشعارات) */}
-        <div className="max-md:[&>*+*]:hidden">
+        <div className="app-chrome max-md:[&>*+*]:hidden">
           <InstallPrompt />
           <PushPrompt />
         </div>

@@ -13,8 +13,9 @@ import { Button, Card, EmptyState, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { saveBlob } from '../../shared/lib/download';
 import { RecipientPicker } from '../correspondence/components';
+import { TipLayer, toneHex, useTip } from './viz';
 import { wkaApi, type WkaAi, type WkaAnalysisData, type WkaAnalysisRow, type WkaScores } from './api';
-import { monthLabel, pctText, shiftMonth, thisMonth, tone, TrialBadge } from './wka';
+import { monthLabel, pctText, shiftMonth, thisMonth, tone, ToneLegend, TrialBadge } from './wka';
 
 const SECTIONS: Array<[keyof WkaScores['sections'], string]> = [
   ['fin', 'المالي'],
@@ -29,7 +30,7 @@ function deltaText(d: number | null | undefined): string {
 }
 
 function Delta({ d, testId }: { d: number | null | undefined; testId?: string }) {
-  if (d == null) return <span className="text-[11px] text-gray-400">لا مقارنة</span>;
+  if (d == null) return <span className="text-xs text-gray-500">لا مقارنة</span>;
   const Icon = d >= 1 ? ArrowUp : d <= -1 ? ArrowDown : Minus;
   return (
     <span
@@ -42,29 +43,80 @@ function Delta({ d, testId }: { d: number | null | undefined; testId?: string })
   );
 }
 
-function Tile({ label, value, note, testId }: { label: string; value: string; note?: string; testId?: string }) {
+/** ملخص الشهر في سطر، وتنبيه لو في فرع لسه ما كمّلش أرقامه. */
+function Totals({ data }: { data: WkaAnalysisData }) {
+  const t = data.totals;
+  const open = data.rows.filter((r) => r.filled < r.expected);
   return (
-    <Card className="p-3" data-testid={testId}>
-      <p className="text-xs text-gray-500">{label}</p>
-      <p className="mt-1 text-xl font-semibold text-gray-900" dir="auto">
-        {value}
+    <div className="space-y-2">
+      <p className="max-w-4xl text-lg leading-8 text-gray-900" data-testid="wka-analysis-totals">
+        متوسط الفروع <b className="font-semibold"><bdi>{pctText(t.departments)}</bdi></b>
+        {t.final !== t.departments && <> (بعد الزيارات <bdi>{pctText(t.final)}</bdi>)</>}. عن الشهر اللي فات اتحسّن{' '}
+        <b className="font-semibold text-emerald-700" data-testid="wka-analysis-up">{t.up}</b> واتراجع <b className="font-semibold text-red-700" data-testid="wka-analysis-down">{t.down}</b>، و{t.no_visit} من {t.branches} من غير زيارة إشرافية، وسلّم التقييم {t.submitted} من {t.branches}.
+        {t.best && <> الأعلى {t.best}{t.worst && <>، والأقل {t.worst}</>}.</>}
       </p>
-      {note && <p className="mt-0.5 text-[11px] text-gray-500">{note}</p>}
-    </Card>
+      {open.length > 0 && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="wka-analysis-incomplete">
+          الدرجات لسه ممكن تتغير: {open.map((r) => `${r.branch.name} دخّل ${r.filled} رقم من ${r.expected}`).join('، ')}.
+        </p>
+      )}
+    </div>
   );
 }
 
-function Totals({ data }: { data: WkaAnalysisData }) {
-  const t = data.totals;
+/** كل قسم من درجة الشهر اللي فات (الدايرة الفاضية) لدرجة الشهر ده (المليانة). */
+function Dumbbell({ r }: { r: WkaAnalysisRow }) {
+  const tip = useTip();
+  const lines: Array<[string, number | null, number | null]> = [
+    ...SECTIONS.map(([k, label]) => [label, r.prev?.sections[k] ?? null, r.sections[k]] as [string, number | null, number | null]),
+    ['متوسط الأقسام', r.prev?.departments ?? null, r.departments],
+  ];
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="wka-analysis-totals">
-      <Tile label="متوسط الأقسام" value={pctText(t.departments)} note={`النهائي ${pctText(t.final)}`} />
-      <Tile label="اتحسّن" value={String(t.up)} note="عن الشهر اللي فات" testId="wka-analysis-up" />
-      <Tile label="اتراجع" value={String(t.down)} note="عن الشهر اللي فات" testId="wka-analysis-down" />
-      <Tile label="من غير زيارة إشرافية" value={String(t.no_visit)} note={`من ${t.branches} فرع`} />
-      <Tile label="مسلَّم بالتعهد" value={String(t.submitted)} note={`من ${t.branches} فرع`} />
+    <ul>
+      {lines.map(([label, a, b], i) => {
+        const up = a !== null && b !== null && b >= a;
+        return (
+          <li key={label} className={cn('grid grid-cols-[6.5rem_minmax(0,1fr)_6.5rem] items-center gap-4 py-2.5', i === lines.length - 1 && 'border-t border-gray-200')}>
+            <span className="text-sm font-medium text-gray-900">{label}</span>
+            <div className="relative h-6" {...tip(<><b className="block">{label}: {pctText(b)}</b>{a !== null ? `الشهر اللي فات: ${pctText(a)}` : 'أول شهر في المقارنة'}</>)}>
+              <span className="absolute inset-x-0 top-1/2 h-px bg-gray-200" />
+              {[60, 85].map((t) => <span key={t} className="absolute inset-y-1 w-px bg-gray-300" style={{ insetInlineStart: `${t}%` }} />)}
+              {a !== null && b !== null && <span className={cn('bf-grow absolute top-1/2 h-1 -translate-y-1/2 rounded', up ? 'bg-emerald-300' : 'bg-red-300')} style={{ insetInlineStart: `${Math.min(a, b)}%`, width: `${Math.abs(b - a)}%` }} />}
+              {a !== null && <span className="absolute top-1/2 h-3 w-3 -translate-y-1/2 translate-x-1/2 rounded-full border-2 border-gray-500 bg-white" style={{ insetInlineStart: `${a}%` }} />}
+              {b !== null && <span className="bf-ease absolute top-1/2 h-4 w-4 -translate-y-1/2 translate-x-1/2 rounded-full ring-2 ring-white" style={{ insetInlineStart: `${b}%`, background: toneHex(b) }} />}
+            </div>
+            <span className="flex items-baseline gap-2 text-sm"><bdi className={cn('font-semibold', tone(b))}>{pctText(b)}</bdi><Delta d={i < SECTIONS.length ? r.delta.sections[SECTIONS[i][0]] : r.delta.departments} /></span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** البنود اللي خصمت من النهائي، بطول الخصم. */
+function Losses({ r }: { r: WkaAnalysisRow }) {
+  if (!r.reasons.length) return null;
+  const max = Math.max(...r.reasons.map((x) => x.loss));
+  return (
+    <div data-testid="wka-analysis-reasons">
+      <h4 className="mb-2 text-sm font-semibold text-gray-900">أكتر بنود خصمت من الدرجة</h4>
+      <ul className="space-y-2.5">
+        {r.reasons.map((x, i) => (
+          <li key={`${x.label}-${i}`} className="text-sm">
+            <span className="flex justify-between gap-4"><span className="text-gray-900">{x.label} <span className="text-xs text-gray-500">({x.where})</span></span><bdi className="whitespace-nowrap font-medium text-gray-900">{x.loss.toFixed(1)} نقطة</bdi></span>
+            <span className="mt-1 block h-1.5 rounded-full bg-gray-100"><span className="bf-grow block h-full rounded-full bg-red-600" style={{ width: `${(x.loss / max) * 100}%` }} /></span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
+}
+
+/** «كان X وبقى Y» — الأسهم بين رقمين بتتقري بالعكس في العربي. */
+function changeText(prev: number, now: number): string {
+  const a = `\u2066${pctText(prev)}\u2069`;
+  const b = `\u2066${pctText(now)}\u2069`;
+  return a === b ? `ثابت على ${b}، وتأثيره على الدرجة اتغيّر` : `كان ${a} وبقى ${b}`;
 }
 
 function ItemList({ title, items, tone: color, testId }: {
@@ -76,11 +128,14 @@ function ItemList({ title, items, tone: color, testId }: {
   if (!items.length) return null;
   return (
     <div data-testid={testId}>
-      <p className={cn('mb-1 text-xs font-semibold', color)}>{title}</p>
-      <ul className="space-y-0.5 text-xs text-gray-700">
+      <p className={cn('mb-1.5 text-sm font-semibold', color)}>{title}</p>
+      <ul className="divide-y divide-gray-100">
         {items.map((x, i) => (
-          <li key={`${x.key ?? x.label}-${i}`}>
-            {x.label} <span className="text-gray-400">({x.where})</span> <span dir="ltr">{x.text}</span>
+          <li key={`${x.key ?? x.label}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-4 py-1.5 text-sm">
+            <span className="text-gray-800">
+              {x.label} <span className="text-xs text-gray-500">({x.where})</span>
+            </span>
+            <span className="text-gray-600">{x.text}</span>
           </li>
         ))}
       </ul>
@@ -88,84 +143,68 @@ function ItemList({ title, items, tone: color, testId }: {
   );
 }
 
-function BranchRow({ r }: { r: WkaAnalysisRow }) {
-  const rankMove = r.rank != null && r.prev_rank != null ? r.prev_rank - r.rank : null;
+function RankItem({ r, active, onPick }: { r: WkaAnalysisRow; active: boolean; onPick: () => void }) {
+  const move = r.rank != null && r.prev_rank != null ? r.prev_rank - r.rank : null;
   return (
-    <Card className="space-y-3 p-3" data-testid="wka-analysis-row" data-branch={r.branch.name}>
-      <div className="flex flex-wrap items-start gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700" title="الترتيب على الأقسام">
-          {r.rank ?? '—'}
+    <li data-testid="wka-analysis-row" data-branch={r.branch.name}>
+      <button type="button" aria-pressed={active} onClick={onPick} className={cn('flex w-full items-center gap-3 rounded-xl px-3 py-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500', active ? 'bg-white shadow-sm ring-1 ring-gray-200' : 'hover:bg-gray-100')}>
+        <span className="w-6 text-center text-2xl font-semibold text-gray-400">{r.rank ?? '—'}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold text-gray-900">{r.branch.name}</span>
+          <span className="block text-xs text-gray-600">{move ? (move > 0 ? `طلع ${move} في الترتيب` : `نزل ${-move} في الترتيب`) : r.prev_rank != null ? 'نفس الترتيب' : 'أول شهر في المقارنة'}</span>
+          {r.filled < r.expected && <span className="block text-xs text-amber-800">ناقص أرقام: {r.filled} من {r.expected}</span>}
         </span>
-        <div className="min-w-0 flex-1">
-          <Link to={`/branch-meetings/wka/${r.wka_id}`} className="font-medium text-gray-900 hover:underline">
-            {r.branch.institute} — {r.branch.name}
-          </Link>
-          <p className="text-[11px] text-gray-500">
-            {rankMove ? (rankMove > 0 ? `طلع ${rankMove} في الترتيب` : `نزل ${-rankMove} في الترتيب`) : r.prev_rank != null ? 'نفس الترتيب' : 'أول شهر في المقارنة'}
-            {' · '}
-            الأرقام المُدخلة {r.filled} من {r.expected}
-            {r.submitted && (
-              <span className="ms-1 inline-flex items-center gap-0.5 text-emerald-700">
-                <Lock className="h-3 w-3" /> مسلَّم
-              </span>
-            )}
-          </p>
-        </div>
-        <div className="text-center">
-          <p className="text-[11px] text-gray-500">الأقسام</p>
-          <p className={cn('font-semibold', tone(r.departments))} dir="ltr" data-testid="wka-analysis-depts">
-            {pctText(r.departments)}
-          </p>
+        <span className="text-end">
+          <span className={cn('block text-lg font-semibold', tone(r.departments))} data-testid="wka-analysis-depts"><bdi>{pctText(r.departments)}</bdi></span>
           <Delta d={r.delta.departments} testId="wka-analysis-delta" />
-        </div>
-        <div className="text-center">
-          <p className="text-[11px] text-gray-500">النهائي</p>
-          <p className={cn('font-semibold', tone(r.final))} dir="ltr">
-            {pctText(r.final)}
-          </p>
-          <Delta d={r.delta.final} />
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2 text-xs">
-        {SECTIONS.map(([k, label]) => (
-          <span key={k} className="rounded bg-gray-50 px-2 py-1">
-            {label} <span className={cn('font-medium', tone(r.sections[k]))} dir="ltr">{pctText(r.sections[k])}</span>{' '}
-            <Delta d={r.delta.sections[k]} />
-          </span>
-        ))}
-        {r.avg.months > 0 && (
-          <span className="rounded bg-gray-50 px-2 py-1 text-gray-600">
-            متوسط آخر {r.avg.months === 1 ? 'شهر' : `${r.avg.months} شهور`}: <span dir="ltr">{pctText(r.avg.departments)}</span>
-          </span>
-        )}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function BranchDetail({ r, shown }: { r: WkaAnalysisRow; shown: boolean }) {
+  return (
+    <Card className={cn('space-y-5 p-5', shown ? 'bf-rise' : 'hidden print:block')} data-testid={shown ? 'wka-analysis-detail' : undefined}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <h3 className="text-lg font-semibold text-gray-900">{r.branch.institute} — {r.branch.name}</h3>
+        <Link to={`/branch-meetings/wka/${r.wka_id}`} className="text-sm font-medium text-primary-700 hover:underline print:hidden">فتح التقييم الكامل</Link>
+        <p className="w-full text-sm text-gray-600">
+          الأقسام <bdi>{pctText(r.departments)}</bdi>
+          {r.visit !== null ? <>، والنهائي بعد الزيارة <bdi>{pctText(r.final)}</bdi></> : '، من غير زيارة إشرافية'}
+          {r.avg.months > 0 && <>، ومتوسط آخر {r.avg.months === 1 ? 'شهر' : `${r.avg.months} شهور`} <bdi>{pctText(r.avg.departments)}</bdi></>}
+          {r.submitted && <span className="ms-2 inline-flex items-center gap-1 text-emerald-700"><Lock className="h-3 w-3" />مسلَّم</span>}
+        </p>
       </div>
       {(r.no_visit_months >= 2 || r.weak.length > 0) && (
-        <div className="space-y-1 rounded bg-red-50 p-2 text-xs text-red-800" data-testid="wka-analysis-alert">
-          {r.no_visit_months >= 2 && <p>{r.no_visit_months} شهور ورا بعض من غير زيارة إشرافية.</p>}
+        <div className="space-y-1 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="wka-analysis-alert">
+          {r.no_visit_months >= 2 && <p>{r.no_visit_months === 2 ? 'شهرين' : `${r.no_visit_months} شهور`} ورا بعض من غير زيارة إشرافية.</p>}
           {r.weak.length > 0 && <p>تحت 60% تلات شهور ورا بعض: {r.weak.map((w) => w.label).join('، ')}.</p>}
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <ItemList
-          title="أكتر اللي نزل"
-          tone="text-red-700"
-          testId="wka-analysis-drops"
-          items={r.drops.map((x) => ({ key: x.key, label: x.label, where: x.where, text: `${pctText(x.prev_pct)} → ${pctText(x.pct)}` }))}
-        />
-        <ItemList
-          title="أكتر اللي اتحسّن"
-          tone="text-emerald-700"
-          testId="wka-analysis-rises"
-          items={r.rises.map((x) => ({ key: x.key, label: x.label, where: x.where, text: `${pctText(x.prev_pct)} → ${pctText(x.pct)}` }))}
-        />
-        <ItemList
-          title="أكبر الخصومات من النهائي"
-          tone="text-gray-700"
-          testId="wka-analysis-reasons"
-          items={r.reasons.map((x) => ({ label: x.label, where: x.where, text: `-${x.loss.toFixed(2)}` }))}
-        />
+      <Dumbbell r={r} />
+      <p className="text-xs text-gray-500">الدايرة الفاضية = الشهر اللي فات، والمليانة = الشهر ده. اليمين 0 والشمال 100، والخطين عند 60% و85%.</p>
+      <Losses r={r} />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <ItemList title="نزل عن الشهر اللي فات" tone="text-red-700" testId="wka-analysis-drops" items={r.drops.map((x) => ({ key: x.key, label: x.label, where: x.where, text: changeText(x.prev_pct, x.pct) }))} />
+        <ItemList title="اتحسّن عن الشهر اللي فات" tone="text-emerald-700" testId="wka-analysis-rises" items={r.rises.map((x) => ({ key: x.key, label: x.label, where: x.where, text: changeText(x.prev_pct, x.pct) }))} />
       </div>
     </Card>
+  );
+}
+
+function Ranking({ rows }: { rows: WkaAnalysisRow[] }) {
+  const [picked, setPicked] = useState(rows[0].branch.id);
+  const active = rows.some((r) => r.branch.id === picked) ? picked : rows[0].branch.id;
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-[19rem_minmax(0,1fr)]">
+      <ol className="space-y-1 lg:sticky lg:top-0 print:hidden">
+        {rows.map((r) => <RankItem key={r.branch.id} r={r} active={r.branch.id === active} onPick={() => setPicked(r.branch.id)} />)}
+      </ol>
+      <div className="min-w-0 space-y-4">
+        {rows.map((r) => <BranchDetail key={`${r.branch.id}-${r.branch.id === active}`} r={r} shown={r.branch.id === active} />)}
+      </div>
+    </div>
   );
 }
 
@@ -260,7 +299,7 @@ function AiCard({ data }: { data: WkaAnalysisData }) {
   });
   const busy = shown?.status === 'pending' || start.isPending;
   return (
-    <Card className="space-y-3 p-4" data-testid="wka-ai-card">
+    <Card className={cn('space-y-3 p-4', shown?.status !== 'done' && 'print:hidden')} data-testid="wka-ai-card">
       <div className="flex flex-wrap items-center gap-2">
         <Sparkles className="h-4 w-4 text-primary-600" />
         <h3 className="flex-1 font-semibold text-gray-900">تحليل مكتوب بالذكاء الاصطناعي</h3>
@@ -329,7 +368,7 @@ function ShareCard({ data }: { data: WkaAnalysisData }) {
     onError: (err) => setError(toUserMessage(err, 'تعذر الإرسال')),
   });
   return (
-    <Card className="space-y-3 p-4" data-testid="wka-share-card">
+    <Card className="space-y-3 p-4 print:hidden" data-testid="wka-share-card">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="flex-1 font-semibold text-gray-900">التحليل كملف PDF</h3>
         <Button size="sm" variant="outline" loading={download.isPending} onClick={() => { setError(null); download.mutate(); }} data-testid="wka-pdf-download">
@@ -388,7 +427,8 @@ export function WkaAnalysisPage() {
     queryFn: () => wkaApi.analysis(month),
   });
   return (
-    <div className="space-y-4" data-testid="wka-analysis-page">
+    <TipLayer>
+    <div className="mx-auto max-w-7xl space-y-5" data-testid="wka-analysis-page">
       <div className="flex flex-wrap items-center gap-2">
         <Link to="/branch-meetings?tab=wka" className="text-gray-500 hover:text-gray-800" aria-label="متابعة الفروع">
           <ArrowRight className="h-5 w-5" />
@@ -416,28 +456,16 @@ export function WkaAnalysisPage() {
       ) : (
         <>
           <Totals data={data} />
-          {data.totals.best && (
-            <p className="text-sm text-gray-700">
-              الأعلى على الأقسام: <span className="font-medium">{data.totals.best}</span>
-              {data.totals.worst && (
-                <>
-                  {' · '}الأقل: <span className="font-medium">{data.totals.worst}</span>
-                </>
-              )}
-            </p>
-          )}
-          <AiCard data={data} />
-          <ShareCard data={data} />
-          <div className="space-y-2">
-            {data.rows.map((r) => (
-              <BranchRow key={r.branch.id} r={r} />
-            ))}
+          <Ranking rows={data.rows} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ToneLegend />
+            <p className="text-xs text-gray-500">الدرجة والترتيب على الأقسام الأربعة بس، من غير الزيارة، عشان المقارنة تبقى عادلة. السهم = الفرق بالنقاط.</p>
           </div>
-          <p className="text-xs text-gray-500">
-            المقارنة على درجة الأقسام (من غير الزيارة) عشان تبقى عادلة. «نزل» و«اتحسّن» على البند = قد إيه الخصم بتاعه من النهائي زاد أو قلّ عن الشهر اللي فات.
-          </p>
+          <ShareCard data={data} />
+          <AiCard data={data} />
         </>
       )}
     </div>
+    </TipLayer>
   );
 }
