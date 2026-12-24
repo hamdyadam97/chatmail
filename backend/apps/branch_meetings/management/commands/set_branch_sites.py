@@ -1,6 +1,6 @@
 """Branch locations for «متابعة الفروع» from a list — shows the plan, saves only with --apply.
 
-Each line: [number] <institute> <TAB> <city> <TAB> <latitude> <TAB> <longitude>
+Each line: [number] <institute> <TAB or |> <city> <TAB or |> <latitude> <longitude>
 (the list as copied from a sheet; a trailing «*» on the city is ignored).
 The institute is the system's institute whose name the line contains (longest
 wins); the city picks every branch of that institute with the city in its name
@@ -23,7 +23,7 @@ from apps.org.models import Branch, Institute
 from apps.textsearch import normalize
 
 NUM = r"-?\d{1,3}\.\d+"
-LINE = re.compile(rf"^\s*(?:\d+\s+)?(?P<text>.+?)\s+(?P<lat>{NUM})[\s,،]+(?P<lng>{NUM})\s*$")
+LINE = re.compile(rf"^\s*(?:\d+\s+)?(?P<text>.+?)[\s|]+(?P<lat>{NUM})[\s,،|]+(?P<lng>{NUM})\s*$")
 
 
 def _key(text: str) -> str:
@@ -41,9 +41,9 @@ def parse(lines):
         m = LINE.match(raw.rstrip("\r\n"))
         if not m:
             raise CommandError(f"السطر {no}: مش لاقي خط العرض وخط الطول في آخره.")
-        parts = [p.strip() for p in m["text"].split("\t") if p.strip()]
+        parts = [p.strip() for p in re.split(r"[\t|]", m["text"]) if p.strip()]
         if len(parts) < 2:
-            raise CommandError(f"السطر {no}: اكتب اسم المعهد والمدينة مفصولين بـTab.")
+            raise CommandError(f"السطر {no}: اكتب اسم المعهد والمدينة مفصولين بـTab أو «|».")
         if parts[0].isdigit():
             parts = parts[1:]
         lat, lng = float(m["lat"]), float(m["lng"])
