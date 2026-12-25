@@ -172,7 +172,16 @@ def first_counted_day(now=None, cfg=None) -> date:
     at noon must not record today as «لم يُعقد»."""
     now = now or _now()
     today = local_today(now)
-    return today if now < window(today, cfg)["end"] else today + timedelta(days=1)
+    return next_working_day(today if now < window(today, cfg)["end"] else today + timedelta(days=1), cfg)
+
+
+def next_working_day(day: date, cfg=None) -> date:
+    """`day` itself when it is a working day, otherwise the first one after it."""
+    for _ in range(31):
+        if is_working_day(day, cfg):
+            return day
+        day += timedelta(days=1)
+    return day
 
 
 def is_working_day(day: date, cfg=None) -> bool:
@@ -1088,7 +1097,8 @@ def today_cards(user, now=None) -> list[dict]:
         managers = branch_manager_ids(b)
         manager_on_leave = bool(managers) and on_leave_ids(managers, day) == set(managers)
         is_open_now = m is not None and is_open(m, now)
-        starts_on = sites[bid].enabled_since if sites[bid].enabled_since and sites[bid].enabled_since > day else None
+        since = sites[bid].enabled_since
+        starts_on = next_working_day(since, cfg) if since and since > day else None
         can_check_in = bool(is_open_now and m.manager_id != user.id and (bid in headed or bid in employee)
                             and m.id not in attended)
         out.append({

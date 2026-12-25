@@ -95,7 +95,8 @@ function attention(f: Facts): Alert[] {
   if (openActions >= 3) add('actions', 'mid', `${openActions} توصيات لسه ما تمتش`, `تم ${cur!.actions_done} من ${cur!.actions_total} لحد دلوقتي`, cur!.report_id ? `/branch-meetings/weekly/${cur!.report_id}` : '/branch-meetings?tab=weekly', 'افتح التوصيات');
   if (f.wka) {
     const to = `/branch-meetings/wka/${f.wka.wka_id}`;
-    if (f.wka.filled < f.wka.expected) add('figures', 'mid', 'أرقام تقييم WKA ناقصة', `دخل ${f.wka.filled} من ${f.wka.expected}، فالدرجة لسه مش نهائية`, to, 'افتح التقييم');
+    // 0 من 38: الشهر لسه ما اتدخلش فيه حاجة — ده العادي لحد آخر الشهر، مش تنبيه.
+    if (f.wka.filled > 0 && f.wka.filled < f.wka.expected) add('figures', 'mid', 'أرقام تقييم WKA ناقصة', `دخل ${f.wka.filled} من ${f.wka.expected}، فالدرجة لسه مش نهائية`, to, 'افتح التقييم');
     else if (f.wka.departments !== null && f.wka.departments < 60) add('wka', 'high', `تقييم WKA ${scoreText(f.wka.departments)}`, 'أقل من 60%', to, 'افتح التقييم');
     if (f.wka.visit === null) add('visit', 'low', 'مفيش زيارة إشرافية مسجلة الشهر ده', 'الزيارة نصف الدرجة النهائية', to, 'افتح التقييم');
   }
@@ -174,8 +175,14 @@ function Lane({ f, history, alerts, open, onOpen, canWka }: { f: Facts; history:
         {canWka && (
           <div className="md:text-center">
             <span className="text-xs text-gray-600 md:hidden">WKA </span>
-            <span className="text-sm font-semibold" style={{ color: toneHex(f.wka?.departments ?? null) }}><bdi>{scoreText(f.wka?.departments)}</bdi></span>
-            {f.wka && f.wka.filled < f.wka.expected && <span className="block text-[11px] text-amber-800">أرقام ناقصة</span>}
+            {f.wka && f.wka.filled === 0 ? (
+              <span className="text-xs text-gray-500" data-testid="ov-wka-empty">لسه ما اتدخلش</span>
+            ) : (
+              <>
+                <span className="text-sm font-semibold" style={{ color: toneHex(f.wka?.departments ?? null) }}><bdi>{scoreText(f.wka?.departments)}</bdi></span>
+                {f.wka && f.wka.filled < f.wka.expected && <span className="block text-[11px] text-amber-800">أرقام ناقصة</span>}
+              </>
+            )}
           </div>
         )}
         <button type="button" onClick={onOpen} aria-expanded={open} className={cn('flex items-center gap-1.5 justify-self-end rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500', urgent ? 'bg-red-50 text-red-800 hover:bg-red-100' : 'bg-gray-100 text-gray-700 hover:bg-gray-200')}>

@@ -234,12 +234,19 @@ def test_privileged_roles_see_nothing(api_client, user_factory, branch_a, board,
 def test_workflow_template_resolves_role_holders_among_participants(api_client, user_factory, branch_a, board):
     b = board
     head = make_employee(user_factory, "c_head", branch_a)
-    assign_role(head, "dept_head", institute=branch_a.institute, branch=branch_a)
+    assign_role(head, "sys_admin", institute=branch_a.institute, branch=branch_a)
     h_head = auth(api_client, "c_head")
-    # employees cannot define workflows
+    # employees cannot define workflows — nor managers or the executive (2026-12-26: the system admin only)
     body = {"name": "اعتماد مدير الفرع", "branch_id": str(branch_a.id),
             "steps": [{"type": "any", "approver_selectors": [{"role": "branch_manager", "scope": "sender_branch"}]}]}
     assert api_client.post(f"{APPROVALS_URL}workflows/", body, format="json", **b["h_s"]).status_code == 403
+    for code, scope in (("branch_manager", {"institute": branch_a.institute, "branch": branch_a}),
+                        ("regional_manager", {"institute": branch_a.institute}), ("executive", {})):
+        who = make_employee(user_factory, f"c_{code}", branch_a)
+        assign_role(who, code, **scope)
+        assert api_client.post(f"{APPROVALS_URL}workflows/", body, format="json",
+                               **auth(api_client, f"c_{code}")).status_code == 403
+        who.role_assignments.all().delete()  # not an approver of what follows
     wf = _ok(api_client.post(f"{APPROVALS_URL}workflows/", body, format="json", **h_head))
 
     # r2 is the branch manager and a cc participant → resolves to r2
@@ -252,12 +259,12 @@ def test_workflow_template_resolves_role_holders_among_participants(api_client, 
 def test_workflow_role_holder_outside_participants_is_reported(api_client, user_factory, branch_a, board):
     b = board
     head = make_employee(user_factory, "c_head2", branch_a)
-    assign_role(head, "dept_head", institute=branch_a.institute, branch=branch_a)
+    assign_role(head, "sys_admin", institute=branch_a.institute, branch=branch_a)
     mgr = make_employee(user_factory, "c_mgr2", branch_a)
     assign_role(mgr, "branch_manager", branch=branch_a)
     body = {"name": "x", "steps": [{"type": "any", "approver_selectors": [
         {"role": "branch_manager", "scope": "sender_branch"}]}]}
-    # central template needs a central approvals.define → dept_head scoped to branch is refused
+    # central template needs a central approvals.define → an admin scoped to a branch is refused
     assert api_client.post(f"{APPROVALS_URL}workflows/", body, format="json",
                            **auth(api_client, "c_head2")).status_code == 403
     body["branch_id"] = str(branch_a.id)

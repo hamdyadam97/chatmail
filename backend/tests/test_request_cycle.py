@@ -241,7 +241,10 @@ def test_auto_row_can_be_reopened_from_the_report_without_reading_it(api_client,
 
     # المسؤول لا يملك قراءة الطلب أصلًا — لكن التقرير يسمح له بالإعادة
     assert api_client.get(f"{API}{rid}/", **h["sr_admin"]).status_code == 403
+    # 2026-12-26: reopening is the system admin's alone — the executive sees the row, not the button.
     rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_exec"]).json()
+    assert rep["rows"][0]["audit"]["auto"] is True and rep["rows"][0]["can_reopen"] is False
+    rep = api_client.get(f"{CYCLE_URL}?type={s['wf']['id']}", **h["sr_admin"]).json()
     assert rep["rows"][0]["audit"]["auto"] is True and rep["rows"][0]["can_reopen"] is True
     # غير المركزي (مدير فرع بـ«تحديد الأنواع» على فرعه فقط) ممنوع
     assert api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_bm"]).status_code == 403

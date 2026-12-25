@@ -77,6 +77,8 @@ class MeView(APIView):
         data["show_admin"] = any(r["role"] in ADMIN_SECTION_ROLES for r in data["roles"]) or has_permission(
             request.user, "roles.manage"
         )
+        # «أنواع الطلبات»: the system admin only (user decision 2026-12-26).
+        data["can_define_types"] = has_permission(request.user, "approvals.define")
         # The caller's own primary institute (for its logo in the header).
         membership = request.user.memberships.filter(is_primary=True).select_related("institute").first()
         data["institute"] = (

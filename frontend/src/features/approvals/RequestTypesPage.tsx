@@ -5,6 +5,7 @@ import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
+import { useAuth } from '../auth/AuthContext';
 import { BranchAuditSettingsCard } from '../branch-audits/pages';
 import { TaskOrderSettingsCard } from '../task-orders/pages';
 import { approvalsApi, ROLE_OPTIONS, ROLE_SCOPE, SCOPE_OPTIONS, type FilerRole, type SelectorScope, type WorkflowTemplate } from './api';
@@ -104,7 +105,16 @@ const FILER_OPTIONS: Array<{ key: string; roles: FilerRole[]; label: string }> =
 const filerKey = (roles: FilerRole[] | undefined) =>
   FILER_OPTIONS.find((o) => o.roles.length === (roles ?? []).length && o.roles.every((r) => (roles ?? []).includes(r)))?.key ?? 'all';
 
+/** «أنواع الطلبات» لمدير النظام بس (قرار المستخدم 2026-12-26) — والخادم بيرفض لغيره. */
 export function RequestTypesPage() {
+  const { user } = useAuth();
+  if (!user?.can_define_types) {
+    return <EmptyState icon={FileSignature} title="أنواع الطلبات لمدير النظام فقط" description="تعريف الأنواع ومين يوقّع عليها من صلاحية مدير النظام." />;
+  }
+  return <RequestTypesEditor />;
+}
+
+function RequestTypesEditor() {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['approvals', 'signable-types'], queryFn: approvalsApi.signableTypes });
   const [name, setName] = useState('');

@@ -31,13 +31,16 @@ function Hub({ title, note, items }: { title: string; note: string; items: HubIt
   );
 }
 
-export const AdminHub = () => (
-  <Hub
-    title="الإدارة"
-    note="إدارة الهيكل والحسابات والتقارير — لا يمنح أي منها اطلاعًا على مراسلات أحد. الصفحات تعرض ما تسمح به صلاحياتك فقط."
-    items={ADMIN_ITEMS}
-  />
-);
+export function AdminHub() {
+  const { user } = useAuth();
+  return (
+    <Hub
+      title="الإدارة"
+      note="إدارة الهيكل والحسابات والتقارير — لا يمنح أي منها اطلاعًا على مراسلات أحد. الصفحات تعرض ما تسمح به صلاحياتك فقط."
+      items={ADMIN_ITEMS.filter((i) => !i.defineTypes || user?.can_define_types)}
+    />
+  );
+}
 
 export const SettingsHub = () => <Hub title="الإعدادات" note="أمان حسابك والإشعارات." items={SETTINGS_ITEMS} />;
 

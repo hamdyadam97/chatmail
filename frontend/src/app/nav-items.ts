@@ -76,6 +76,8 @@ export interface HubItem {
   icon: LucideIcon;
   adminOnly?: boolean;
   branchMeetings?: boolean;
+  /** يظهر فقط لمن يعرّف أنواع الطلبات (`can_define_types`) — مدير النظام. */
+  defineTypes?: boolean;
 }
 
 export const ADMIN_ITEMS: HubItem[] = [
@@ -85,7 +87,7 @@ export const ADMIN_ITEMS: HubItem[] = [
   { to: '/branches', label: 'الفروع', description: 'فروع كل معهد', icon: Network },
   { to: '/departments', label: 'الأقسام', description: 'شجرة الأقسام', icon: FolderTree },
   { to: '/roles', label: 'الأدوار والصلاحيات', description: 'ما يمنحه كل دور والإسنادات', icon: Lock },
-  { to: '/request-types', label: 'أنواع الطلبات', description: 'طلب صرف، إجازة… ومن يوقّع كل نوع', icon: FileSignature },
+  { to: '/request-types', label: 'أنواع الطلبات', description: 'طلب صرف، إجازة… ومن يوقّع كل نوع', icon: FileSignature, defineTypes: true },
   { to: '/reports', label: 'التقارير', description: 'أعداد وأزمنة مجمّعة وحالة الخدمات', icon: BarChart3 },
   { to: '/login-approvals', label: 'طلبات الدخول', description: 'أكواد الدخول من الأجهزة الجديدة', icon: KeyRound },
   { to: '/audit-logs', label: 'سجل التدقيق', description: 'لمراقب الأمن المعلن', icon: ScrollText },

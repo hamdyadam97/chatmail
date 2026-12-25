@@ -1719,6 +1719,18 @@ async function main() {
         'ApprovalStep.objects.create(workflow=w, step_order=1, step_type="any", approver_selectors=[{"role": "branch_manager", "scope": "sender_branch"}]); ' +
         'ApprovalStep.objects.create(workflow=w, step_order=2, step_type="any", approver_selectors=[{"role": "executive", "scope": "central"}])',
     );
+    // «أنواع الطلبات» لمدير النظام بس (2026-12-26): التنفيذي ما يشوفش الكارت، والصفحة تقوله كده.
+    {
+      await archivist.page.goto(`${UI}/admin`);
+      await archivist.page.locator('h2:has-text("الإدارة")').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const exCard = await archivist.page.locator('a[href="/request-types"]').count();
+      await archivist.page.goto(`${UI}/request-types`);
+      const exBlocked = await archivist.page.locator('text=أنواع الطلبات لمدير النظام فقط').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await admin.page.goto(`${UI}/admin`);
+      const adminCard = await admin.page.locator('a[href="/request-types"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      check('أنواع الطلبات لمدير النظام بس: المدير التنفيذي ما يشوفش الكارت والصفحة ترفض، والمسؤول يشوفها',
+        exCard === 0 && exBlocked && adminCard, `exCard=${exCard} exBlocked=${exBlocked} adminCard=${adminCard}`);
+    }
     await ahmed.page.goto(`${UI}/approvals`);
     await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
     await ahmed.page.selectOption('#req-type', { label: 'طلب عهدة' }).catch(() => undefined);
@@ -2784,6 +2796,11 @@ async function main() {
     {
       // المسؤول يفعّل الاجتماع لفرع الرياض بموقعه ويحدد رئيس القسم المالي (أحمد) من الواجهة.
       const ap = admin.page;
+      // نافذة تغطي وقت التشغيل أيًا كان — قبل التفعيل: الفرع اللي يتفعّل بعد آخر موعد يبدأ من بكرة.
+      await runPython(
+        'from apps.branch_meetings.models import MeetingConfig; ' +
+          'MeetingConfig.objects.update_or_create(pk=1, defaults={"window_start": 0, "window_end": 1438, "remind_before": 0, "close_grace": 1, "off_days": []})',
+      ).catch(() => undefined);
       await ap.goto(`${UI}/branch-meetings`);
       await ap.getByTestId('bm-tabs').getByRole('button', { name: 'الإعدادات' }).click({ timeout: 15000 }).catch(() => undefined);
       const bmRow = ap.locator('[data-testid="bm-branch-row"][data-branch*="الرياض"]').first();
@@ -2796,21 +2813,22 @@ async function main() {
       await ap.getByTestId('bm-settings-save').click({ timeout: 10000 }).catch(() => undefined);
       const bmSaved = await ap.locator('[data-testid="bm-settings-msg"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       if (!bmSaved) console.log(`    لقطة: ${await shot(admin, 'bm-settings')}`);
-      // باقي الرؤساء، ونافذة تغطي وقت التشغيل أيًا كان (الإعداد نفسه يعدله المسؤول).
+      // باقي الرؤساء.
       await runPython(
         'from apps.accounts.models import User; from apps.org.models import Branch; ' +
-          'from apps.branch_meetings.models import MeetingConfig, DepartmentHead; ' +
+          'from apps.branch_meetings.models import DepartmentHead; ' +
           'b = Branch.objects.get(code="RYD"); ' +
-          'MeetingConfig.objects.update_or_create(pk=1, defaults={"window_start": 0, "window_end": 1438, "remind_before": 0, "close_grace": 1, "off_days": []}); ' +
           'DepartmentHead.objects.update_or_create(branch=b, department="marketing", defaults={"user": User.objects.get(username="sara")}); ' +
           'DepartmentHead.objects.update_or_create(branch=b, department="training", defaults={"user": User.objects.get(username="mohamed")})',
       ).catch(() => undefined);
       const settingsDb = await runPython(
         'from apps.branch_meetings.models import BranchSite, DepartmentHead; ' +
+          'from apps.branch_meetings import services as bs; ' +
           's = BranchSite.objects.get(branch__code="RYD"); assert s.enabled and abs(s.latitude - 24.7136) < 1e-6; ' +
+          'assert s.enabled_since == bs.local_today(), s.enabled_since; ' +
           'assert DepartmentHead.objects.get(branch__code="RYD", department="finance").user.username == "ahmed"',
       ).then(() => true).catch(() => false);
-      check('متابعة الفروع: المسؤول يفعّل الاجتماع اليومي لفرع الرياض بموقعه ويحدد رئيس القسم المالي',
+      check('متابعة الفروع: المسؤول يفعّل الاجتماع اليومي لفرع الرياض بموقعه ويحدد رئيس القسم المالي (والفرع يتحسب من النهارده لأن الموعد لسه مفتوح)',
         bmSaved && settingsDb, `saved=${bmSaved} db=${settingsDb}`);
 
       // خانات تقارير الأقسام: المسؤول يزود خانة رقمية مشتركة لقسم التدريب (الخانات الافتراضية من محضر 2026-12-22).

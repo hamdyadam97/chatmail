@@ -55,7 +55,8 @@ class Command(BaseCommand):
         for site, m in found:
             warned = MeetingWarning.objects.filter(branch=site.branch, created_at__date=m.date).exists()
             mark = "✗ فيه إنذار اتعمل — سيبته" if warned else "✓"
-            self.stdout.write(f"{mark} {site.branch.name} — {m.date} «لم يُعقد» → يبدأ من {m.date + timedelta(days=1)}")
+            starts = s.next_working_day(m.date + timedelta(days=1))
+            self.stdout.write(f"{mark} {site.branch.name} — {m.date} «لم يُعقد» → يبدأ من {starts}")
             if warned:
                 kept += 1
                 continue
@@ -64,7 +65,7 @@ class Command(BaseCommand):
             with transaction.atomic():
                 Notification.objects.filter(kind="branch_meeting_missed", ref_type=s.REF, ref_id=m.id).delete()
                 m.delete()
-                site.enabled_since = m.date + timedelta(days=1)
+                site.enabled_since = starts
                 site.save(update_fields=["enabled_since", "updated_at"])
             fixed += 1
         if not apply:

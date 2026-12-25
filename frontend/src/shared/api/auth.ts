@@ -9,6 +9,8 @@ export interface User {
   institute?: { code: string; name: string } | null;
   /** قسم «الإدارة» لمدير النظام والمدير التنفيذي فقط (عرض فقط؛ الخادم يتحقق من كل صلاحية). */
   show_admin?: boolean;
+  /** «أنواع الطلبات» — لمدير النظام بس. */
+  can_define_types?: boolean;
 }
 
 /** Successful password login (MFA not enabled or not challenged). */
