@@ -378,3 +378,30 @@ def test_reopen_friday_auto_audits(api_client, setup, monkeypatch):
     again = io.StringIO()
     call_command("reopen_friday_auto_audits", stdout=again)
     assert "No request" in again.getvalue()
+
+
+def test_notify_audit_notes_tells_requesters_of_old_notes_once(api_client, setup):
+    """«أي ملاحظة على طلب عندهم توصله» (2026-12-26): notes written before the
+    requester was told get one notification each; a second run does nothing."""
+    import io
+
+    from django.core.management import call_command
+
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 24)
+    rid = _approved(api_client, s)
+    api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"])
+    api_client.post(f"{API}{rid}/audit/", {"result": "flagged", "note": "ناقص كشف الأسماء"}, format="json", **h["au_aud"])
+    owner = ApprovalRequest.objects.get(id=rid).requested_by
+    Notification.objects.filter(user=owner, kind="approval_audit_noted").delete()  # as before 2026-12-26
+
+    out = io.StringIO()
+    call_command("notify_audit_notes", stdout=out)
+    assert "told=1" in out.getvalue()
+    n = Notification.objects.get(user=owner, kind="approval_audit_noted", ref_id=rid)
+    assert "كشف" not in n.title_generic
+    again = io.StringIO()
+    call_command("notify_audit_notes", stdout=again)
+    assert "told=0" in again.getvalue()
+    assert Notification.objects.filter(user=owner, kind="approval_audit_noted").count() == 1
+    assert not Notification.objects.filter(user=s["acc"], kind="approval_audit_noted").exists()
