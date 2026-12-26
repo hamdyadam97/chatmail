@@ -3046,6 +3046,13 @@ async function main() {
       ).catch(() => undefined);
       await mp.goto(`${UI}/branch-meetings`);
       await mp.getByTestId('bm-tabs').getByRole('button', { name: 'التقرير الأسبوعي' }).click({ timeout: 15000 }).catch(() => undefined);
+      // من السبت للأربع التبويب بيفتح على الأسبوع اللي فات؛ من الخميس على الحالي.
+      const wOpenDay = new Date().getDay();
+      const wRange0 = await mp.getByTestId('bm-weekly-range').innerText({ timeout: 15000 }).catch(() => '');
+      const wBackBtn = await mp.getByRole('button', { name: 'الأسبوع الحالي' }).count();
+      check('متابعة الفروع: «التقرير الأسبوعي» يفتح على الأسبوع اللي فات من السبت للأربع، وعلى الحالي الخميس والجمعة',
+        (wOpenDay === 4 || wOpenDay === 5) ? wBackBtn === 0 : wBackBtn === 1, `day=${wOpenDay} range=${wRange0} backBtn=${wBackBtn}`);
+      if (wBackBtn) await mp.getByRole('button', { name: 'الأسبوع الحالي' }).click().catch(() => undefined);
       const wRow = mp.locator('[data-testid="bm-weekly-row"][data-branch*="الرياض"]').first();
       const wRowText = await wRow.innerText({ timeout: 15000 }).catch(() => '');
       await wRow.getByTestId('bm-weekly-open').click({ timeout: 10000 }).catch(() => undefined);
@@ -3077,6 +3084,7 @@ async function main() {
       const weekMeetings = (await xp.locator('[data-testid="bm-week-eval-part"][data-key="meetings"]').innerText().catch(() => ''));
       await xp.goto(`${UI}/branch-meetings?tab=weekly`);
       await xp.getByRole('button', { name: 'الأسبوع السابق' }).waitFor({ timeout: 15000 }).catch(() => undefined);
+      if (await xp.getByRole('button', { name: 'الأسبوع الحالي' }).count()) await xp.getByRole('button', { name: 'الأسبوع الحالي' }).click().catch(() => undefined);
       let overviewScore = '';
       for (let i = 0; i < 3 && !overviewScore.includes('%'); i += 1) {
         overviewScore = (await xp.locator('[data-testid="bm-weekly-row"][data-branch*="الرياض"] [data-testid="bm-weekly-score"]').first()
@@ -3209,15 +3217,17 @@ async function main() {
         mgrMinutes.includes('ملتزم بالخطة') && commented && lockedForMgr && visitDb,
         `minutes=${mgrMinutes.slice(0, 20)} commented=${commented} locked=${lockedForMgr} db=${visitDb}`);
 
-      // مكتب المدير التنفيذي: التنفيذي يضيف سارة من «المعايير والأوزان»، وهي تحدد زيارة وترفع ملف المحضر والتقييم نيابةً عنه.
+      // «مكتب المدير التنفيذي» اتشال من الشاشة (2026-12-26): خانته مش ظاهرة طول ما مفيش أعضاء.
       await xp.goto(`${UI}/branch-meetings?tab=wka`);
       await xp.getByTestId('wka-config-toggle').click({ timeout: 15000 }).catch(() => undefined);
-      await xp.fill('#wka-office', 'سارة', { timeout: 15000 }).catch(() => undefined);
-      await xp.locator('[role="listbox"] [role="option"]:has-text("سارة القحطاني")').first().click({ timeout: 10000 }).catch(() => undefined);
-      await xp.locator('[data-testid="wka-config"] h3').first().click().catch(() => undefined);
-      await xp.getByTestId('wka-config-save').click({ timeout: 10000 }).catch(() => undefined);
-      await xp.getByTestId('wka-config-save').waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
-      await xp.locator('[data-testid="wka-config-save"]:disabled').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await xp.getByTestId('wka-config-trial').waitFor({ timeout: 15000 }).catch(() => undefined);
+      const officeHidden = (await xp.getByTestId('wka-config-office').count()) === 0;
+      check('معيار WKA: خانة «مكتب المدير التنفيذي» مش ظاهرة في «المعايير والأوزان» طول ما مفيش أعضاء', officeHidden, `hidden=${officeHidden}`);
+      // اللي متسجل قبل كده لسه شغال لحد ما يتشال: سارة متسجلة في المكتب وتحدد زيارة وترفع ملف المحضر والتقييم نيابةً عنه.
+      await runPython(
+        'from apps.branch_meetings import wka; from apps.accounts.models import User; ' +
+          'wka.save_config(User.objects.get(username="admin"), office_=[str(User.objects.get(username="sara").id)])',
+      ).catch((e) => console.log(`    ${String(e).slice(0, 300)}`));
       const sp = sara.page;
       await sp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
       await sp.getByTestId('wka-visit-new').click({ timeout: 15000 }).catch(() => undefined);

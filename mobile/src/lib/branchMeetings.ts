@@ -32,6 +32,8 @@ export interface TodayCard {
   manager_on_leave: boolean;
   has_manager: boolean;
   can_start: boolean;
+  /** الفرع اتفعّل بعد ميعاد النهارده: أول يوم عمل يتحسب عليه (YYYY-MM-DD)، وإلا null. */
+  starts_on?: string | null;
   attended: '' | 'in_branch' | 'remote';
   can_check_in: boolean;
   check_in_id: string | null;
@@ -121,6 +123,14 @@ export interface Meeting {
   can_close: boolean;
   can_check_in: boolean;
   can_confirm: boolean;
+}
+
+const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+/** اسم اليوم من تاريخ YYYY-MM-DD («الأحد»). */
+export function weekdayOf(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return WEEKDAYS[new Date(y, m - 1, d).getDay()];
 }
 
 export const STATUS_LABEL: Record<CardStatus, string> = {

@@ -14,12 +14,14 @@ import {
   type CardStatus,
   type RemoteReason,
   type TodayCard,
+  weekdayOf,
 } from '@/lib/branchMeetings';
 import { currentPosition, LocationError } from '@/lib/location';
 import { wkaApi } from '@/lib/wka';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 
-export function MeetingStatusChip({ status }: { status: CardStatus }) {
+/** «يبدأ الأحد» بدل «لم يبدأ بعد» لفرع اتفعّل بعد ميعاد النهارده (startsOn). */
+export function MeetingStatusChip({ status, startsOn }: { status: CardStatus; startsOn?: string | null }) {
   const [bg, fg] =
     status === 'held'
       ? [colors.successSoft, colors.successText]
@@ -32,7 +34,9 @@ export function MeetingStatusChip({ status }: { status: CardStatus }) {
             : [colors.chip, colors.textSoft];
   return (
     <View style={[styles.chip, { backgroundColor: bg }]}>
-      <Text style={{ color: fg, fontSize: font.tiny, fontWeight: '700' }}>{STATUS_LABEL[status]}</Text>
+      <Text style={{ color: fg, fontSize: font.tiny, fontWeight: '700' }}>
+        {startsOn && status === 'not_started' ? `يبدأ ${weekdayOf(startsOn)}` : STATUS_LABEL[status]}
+      </Text>
     </View>
   );
 }
@@ -218,7 +222,7 @@ export function MeetingHomeCard() {
         <T style={{ fontWeight: '700', fontSize: font.body }}>الاجتماع اليومي — {card.branch.name}</T>
         {!!action && <T style={{ color: colors.textSoft, fontSize: font.small }}>{action}</T>}
       </View>
-      <MeetingStatusChip status={card.status} />
+      <MeetingStatusChip status={card.status} startsOn={card.starts_on} />
     </Pressable>
   );
 }

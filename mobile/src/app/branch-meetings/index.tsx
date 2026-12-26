@@ -8,7 +8,7 @@ import { CheckInPanel, MeetingStatusChip, StartPanel } from '@/components/branch
 import { Text } from '@/components/Text';
 import { Empty, Header, Loading, T, tap, type IconName } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { branchMeetingsApi, DEPT_LABEL, ROLE_LABEL, type TodayCard } from '@/lib/branchMeetings';
+import { branchMeetingsApi, DEPT_LABEL, ROLE_LABEL, type TodayCard, weekdayOf } from '@/lib/branchMeetings';
 import { colors, font, radius, row } from '@/lib/theme';
 import { wkaApi } from '@/lib/wka';
 
@@ -51,8 +51,11 @@ function Card({ card, reload }: { card: TodayCard; reload: () => void }) {
             {card.departments.length > 0 && ` · ${card.departments.map((d) => DEPT_LABEL[d]).join('، ')}`}
           </T>
         </View>
-        <MeetingStatusChip status={card.status} />
+        <MeetingStatusChip status={card.status} startsOn={card.starts_on} />
       </View>
+      {!!card.starts_on && card.status === 'not_started' && (
+        <T style={styles.meta}>الفرع اتفعّل بعد ميعاد اجتماع النهارده — أول اجتماع يتحسب عليه يوم {weekdayOf(card.starts_on)}.</T>
+      )}
       {card.manager_on_leave && card.status === 'not_started' && <T style={styles.meta}>المدير في إجازة اليوم — اليوم معفى.</T>}
       {card.can_start && <StartPanel card={card} onStarted={(id) => router.push(`/branch-meetings/${id}`)} />}
       {card.can_check_in && card.check_in_id && (

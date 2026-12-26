@@ -263,6 +263,8 @@ function WkaConfigCard() {
               </section>
             ))}
           </div>
+          {/* «مكتب المدير التنفيذي» اتشال من الشاشة (قرار 2026-12-26)؛ يظهر بس لو فيه أعضاء متسجلين عشان يتشالوا. */}
+          {data.office.length > 0 && (
           <div className="space-y-1" data-testid="wka-config-office">
             <RecipientPicker
               id="wka-office"
@@ -272,6 +274,7 @@ function WkaConfigCard() {
             />
             <p className="text-xs text-gray-500">بيشوفوا تقييمات الفروع زي المدير التنفيذي، وما يقدروش يغيّروا الأرقام ولا المتوقع.</p>
           </div>
+          )}
           <div className="space-y-2">
             <h4 className="text-sm font-medium text-gray-800">برامج «التنوع في التسجيل»</h4>
             <ul className="flex flex-wrap gap-1.5">

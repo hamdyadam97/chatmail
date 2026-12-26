@@ -21,9 +21,15 @@ function deliveryOf(r: WeeklyRow): { text: string; cls: string; order: number } 
   return r.late ? { text: 'متأخر — لم يُسلّم', cls: 'text-red-700', order: 3 } : { text: 'لم يُسلّم بعد', cls: 'text-gray-600', order: 2 };
 }
 
+/** من السبت للأربع يفتح على الأسبوع اللي فات (آخر تقرير اتسلّم)، ومن الخميس على الحالي لأنه وقت تسليمه (قرار 2026-12-26). */
+function openingWeek(current: string): string {
+  const day = new Date().getDay();
+  return day === 4 || day === 5 ? current : shiftWeek(current, -1);
+}
+
 export function WeeklyOverview() {
   const current = saturdayOf(new Date());
-  const [week, setWeek] = useState(current);
+  const [week, setWeek] = useState(() => openingWeek(current));
   const [metric, setMetric] = useState<Metric>('score');
   const [span, setSpan] = useState<'4' | '8' | '12'>('8');
   const [hidden, toggle] = useHidden();
