@@ -50,31 +50,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  /** بعد الدخول: رد الدخول فيه الاسم بس، فبنجيب بيانات «أنا» كاملة (قسم الإدارة،
+   *  أنواع الطلبات، شعار المعهد…) قبل ما الشاشة تترسم — من غيرها كانت تظهر بعد تحديث الصفحة بس. */
+  const enter = useCallback(async (access: string, fallback: User) => {
+    setAccessToken(access);
+    const full = await authApi.me().catch(() => fallback);
+    setUser(full);
+    setStatus('authenticated');
+  }, []);
+
   const login = useCallback(async (username: string, password: string): Promise<LoginResult> => {
     const result = await authApi.login(username, password);
     if (isMfaChallenge(result)) return { ok: false, mfaToken: result.mfa_token };
     if (isApprovalChallenge(result)) return { ok: false, approvalToken: result.approval_token, sendOptions: result.send_options ?? { sessions: false } };
-    setAccessToken(result.access);
-    setUser(result.user);
-    setStatus('authenticated');
+    await enter(result.access, result.user);
     return { ok: true };
-  }, []);
+  }, [enter]);
 
   const verifyMfa = useCallback(async (mfaToken: string, otp: string): Promise<LoginResult> => {
     const result = await authApi.verifyMfa(mfaToken, otp);
     if (isApprovalChallenge(result)) return { ok: false, approvalToken: result.approval_token, sendOptions: result.send_options ?? { sessions: false } };
-    setAccessToken(result.access);
-    setUser(result.user);
-    setStatus('authenticated');
+    await enter(result.access, result.user);
     return { ok: true };
-  }, []);
+  }, [enter]);
 
   const submitLoginCode = useCallback(async (approvalToken: string, code: string) => {
     const result = await authApi.loginCode(approvalToken, code);
-    setAccessToken(result.access);
-    setUser(result.user);
-    setStatus('authenticated');
-  }, []);
+    await enter(result.access, result.user);
+  }, [enter]);
 
   const logout = useCallback(async () => {
     // هذا المتصفح لا يستقبل إشعارات الحساب بعد الخروج (جهاز مشترك).

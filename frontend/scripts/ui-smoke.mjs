@@ -328,6 +328,9 @@ async function main() {
       .then(() => true).catch(() => false);
     check('الدخول بإيميل العمل بدل اسم المستخدم', byEmail);
     const admin = await newDevice(browser, 'admin', 'Admin@12345');
+    // قسم «الإدارة» يظهر على طول بعد الدخول، من غير تحديث للصفحة (رد الدخول فيه الاسم بس).
+    const railAtLogin = await admin.page.locator('nav[aria-label="الأقسام"]').first().innerText({ timeout: 15000 }).catch(() => '');
+    check('قسم «الإدارة» يظهر للمسؤول أول ما يدخل، من غير تحديث الصفحة', railAtLogin.includes('الإدارة'), railAtLogin.includes('الإدارة') ? '' : 'missing');
     const waiting = await newDevice(browser, 'sara', 'Sara@12345', { keepCodeScreen: true });
     await admin.page.goto(`${UI}/login-approvals`);
     const approvalRow = admin.page.locator('[data-testid="login-approval"]:has-text("sara")');
