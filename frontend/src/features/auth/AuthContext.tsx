@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { authApi, isApprovalChallenge, isMfaChallenge, setAccessToken, type LoginCodeSendOptions, type User } from '../../shared/api';
 import { disablePush } from '../notifications/push';
 
@@ -27,6 +28,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('booting');
   const [user, setUser] = useState<User | null>(null);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     let cancelled = false;
@@ -53,11 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** بعد الدخول: رد الدخول فيه الاسم بس، فبنجيب بيانات «أنا» كاملة (قسم الإدارة،
    *  أنواع الطلبات، شعار المعهد…) قبل ما الشاشة تترسم — من غيرها كانت تظهر بعد تحديث الصفحة بس. */
   const enter = useCallback(async (access: string, fallback: User) => {
+    // حساب تاني في نفس المتصفح ما يشوفش حاجة من كاش اللي قبله (صلاحيات «متابعة الفروع» وغيرها).
+    queryClient.clear();
     setAccessToken(access);
     const full = await authApi.me().catch(() => fallback);
     setUser(full);
     setStatus('authenticated');
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(async (username: string, password: string): Promise<LoginResult> => {
     const result = await authApi.login(username, password);
@@ -90,8 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(null);
       setUser(null);
       setStatus('guest');
+      queryClient.clear();
     }
-  }, []);
+  }, [queryClient]);
 
   const finishPasswordChange = useCallback(() => {
     setUser((prev) => (prev ? { ...prev, must_change_password: false } : prev));
