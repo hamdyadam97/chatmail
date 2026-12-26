@@ -2023,6 +2023,9 @@ async function main() {
     await admin.page.locator('h2:has-text("أنواع الطلبات بتوقيع")').click().catch(() => undefined);
     // «مهلة التدقيق»: 24 ساعة.
     await admin.page.fill('#rt-audit-hours', '24').catch(() => undefined);
+    // ساعات عمل (2026-12-26): الجمعة والإجازات الرسمية ما تتحسبش، والخانة بتقول كده.
+    const workdaysHint = await admin.page.getByTestId('rt-audit-hours-workdays').innerText({ timeout: 5000 }).catch(() => '');
+    check('مهلة التدقيق: الخانة بتوضح إن الجمعة والإجازات الرسمية ما تتحسبش', workdaysHint.includes('الجمعة'), workdaysHint.slice(0, 40));
     await admin.page.getByRole('button', { name: 'حفظ التعديل' }).click({ timeout: 10000 }).catch(() => undefined);
     const auditorSaved = await admin.page.locator('[data-testid="request-type-row"]:has-text("طلب صرف"):has-text("يدققه خالد الدوسري خلال 24 ساعة")')
       .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);

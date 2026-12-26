@@ -16,6 +16,15 @@ from .test_signed_requests import API, _scan, org  # noqa: F401  (fixture)
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _no_friday(monkeypatch):
+    """These count the deadline in plain hours whatever today is; Fridays and
+    holidays have their own tests (test_audit_working_hours.py)."""
+    from apps.approvals import worktime
+
+    monkeypatch.setattr(worktime, "FRIDAY", -1)
+
+
 @pytest.fixture
 def setup(api_client, user_factory, org):  # noqa: F811
     h = org["h"]
@@ -155,6 +164,32 @@ def test_admin_sets_the_audit_deadline(api_client, setup):
     # No auditor, no deadline.
     assert api_client.patch(s["wf_url"], {"auditor_id": None}, format="json", **h["sr_admin"]).json()["audit_hours"] is None
     assert AuditLog.objects.filter(action="approval_workflow_updated").last().metadata["audit_hours"] is None
+
+
+def test_waiting_audits_recomputed_in_working_hours_once(api_client, setup, monkeypatch):
+    """«أعد حسابات الطلبات القديمة» (2026-12-26): migration 0024 moves a waiting
+    audit's plain-clock deadline to working hours; audited ones stay as they are."""
+    import importlib
+    from datetime import datetime, timedelta
+
+    from django.apps import apps as django_apps
+    from django.utils import timezone
+
+    from apps.approvals import worktime
+
+    monkeypatch.setattr(worktime, "FRIDAY", 4)
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 48)
+    waiting = _approved(api_client, s)
+    api_client.post(f"{API}{waiting}/execute/", {}, format="json", **h["au_acc"])
+    done = _approved(api_client, s)
+    api_client.post(f"{API}{done}/execute/", {}, format="json", **h["au_acc"])
+    old = timezone.make_aware(datetime(2026, 12, 24, 14)) + timedelta(hours=48)  # Thu 14:00 + 48h = Sat 14:00
+    ApprovalRequest.objects.filter(id=waiting).update(audit_due_at=old)
+    ApprovalRequest.objects.filter(id=done).update(audit_due_at=old, audit_state="passed")
+    importlib.import_module("apps.approvals.migrations.0024_audit_deadline_working_hours").recompute(django_apps, None)
+    assert ApprovalRequest.objects.get(id=waiting).audit_due_at == timezone.make_aware(datetime(2026, 12, 27, 14))
+    assert ApprovalRequest.objects.get(id=done).audit_due_at == old
 
 
 def test_overdue_audit_closes_by_itself(api_client, setup):

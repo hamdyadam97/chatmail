@@ -20,6 +20,15 @@ from .test_signed_requests import API, _png, _scan, org  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _no_friday(monkeypatch):
+    """These count the deadline in plain hours whatever today is; Fridays and
+    holidays have their own tests (test_audit_working_hours.py)."""
+    from apps.approvals import worktime
+
+    monkeypatch.setattr(worktime, "FRIDAY", -1)
+
 CYCLE_URL = "/api/v1/reports/request-cycle/"
 CANARY = "CANARY-cycle-title-77zz"
 

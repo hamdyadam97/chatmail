@@ -36,6 +36,7 @@ from apps.correspondence.models import Correspondence, CorrespondenceParticipant
 from apps.correspondence.services import add_cc_reader, can_read, correspondence_content
 from apps.notifications.services import notify
 
+from . import worktime
 from .models import (
     ApprovalDecision,
     ApprovalDelegation,
@@ -1381,9 +1382,10 @@ def audit_overdue(req, now=None) -> bool:
 
 
 def _start_audit_clock(req, now=None) -> None:
-    """The request is with the auditor (again): the type's «مهلة التدقيق» starts now."""
+    """The request is with the auditor (again): the type's «مهلة التدقيق» starts now,
+    in working hours — Fridays and the official holidays don't count (2026-12-26)."""
     hours = req.workflow.audit_hours if req.workflow_id else None
-    req.audit_due_at = (now or timezone.now()) + timedelta(hours=hours) if hours else None
+    req.audit_due_at = worktime.audit_deadline(now or timezone.now(), hours) if hours else None
     req.audit_reminded_at = None
 
 
@@ -1812,7 +1814,7 @@ def expire_audits(now=None) -> dict:
     1. audits waiting without a deadline in a type that has one (filed before
        it was set, or before this existed) start their clock now — never at once;
        a type whose deadline was removed drops it from its waiting audits;
-    2. the auditor is reminded once, 4 hours before (half the time if shorter);
+    2. the auditor is reminded once, 4 working hours before (half the time if shorter);
     3. past the deadline: closed as audited by itself («تدقيق تلقائي») — the
        auditor, the requester and the executor are told."""
     now = now or timezone.now()
@@ -1829,7 +1831,7 @@ def expire_audits(now=None) -> dict:
     for req in waiting.filter(audit_due_at__gt=now, audit_reminded_at__isnull=True).select_related("workflow"):
         hours = (req.workflow.audit_hours if req.workflow_id else None) or 0
         lead = timedelta(hours=min(AUDIT_REMIND_BEFORE_HOURS, hours / 2)) if hours else timedelta(0)
-        if req.audit_due_at - lead > now:
+        if worktime.before_deadline(req.audit_due_at, lead) > now:
             continue
         with transaction.atomic():
             n = ApprovalRequest.objects.filter(pk=req.pk, audit_state="pending", audit_reminded_at__isnull=True).update(
