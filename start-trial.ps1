@@ -13,7 +13,8 @@
 #   manager (Riyadh) / manager2 (Jeddah) / manager3 (Dammam) - branch managers
 #   finance / training / marketing / office - Riyadh department heads; ahmed - witness
 #   regional - regional manager of the three; executive - executive director
-#   seed_branch_meetings then fills this month's meetings for the three branches.
+#   seed_branch_meetings then fills this month's meetings up to yesterday; today stays
+#   open and the meeting window is the whole day, so you can start it and write the minutes.
 #
 # IMPORTANT: use a SEPARATE browser or browser profile per account (e.g. Chrome
 # for ahmed, Edge for mohamed). Each browser profile is one "device" holding

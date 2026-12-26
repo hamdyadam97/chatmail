@@ -26,6 +26,12 @@ def test_seeds_the_month_once_and_tells_nobody(settings, monkeypatch):
     ex = User.objects.get(username="executive")
     assert len(s.report(ex, month=s.month_start(s.local_today()))) == 3
     assert all(r["report_id"] for r in weekly.overview(ex, week=s.local_today()))
+    # Today stays open, all day, for the trial user to start the meeting live.
+    assert not BranchMeeting.objects.filter(date=s.local_today()).exists()
+    cfg = s.config()
+    assert (cfg.window_start, cfg.window_end) == (0, 1438)
+    card = s.today_cards(User.objects.get(username="manager"))[0]
+    assert card["status"] == "not_started" and card["can_start"]
     count = BranchMeeting.objects.count()
     call_command("seed_branch_meetings")  # a second run changes nothing
     assert BranchMeeting.objects.count() == count

@@ -6,6 +6,9 @@ sweep), so every status shows: تم، ناقص، إثبات ضعيف، لم يُ
 with the warnings, the weekly reports (submitted, late, not submitted), and
 trainers, class visits and marketers for جدة and الدمام.
 
+Today is left empty, and the meeting window then becomes the whole day, so
+the trial user can start today's meeting and write the minutes at any time.
+
 Nobody is notified. Copies the sqlite file first («…before-meetings.sqlite3»).
 Runs once: does nothing when any meeting is already recorded. Refuses to run
 with DEBUG off or on anything but a sqlite file — never on the server.
@@ -110,7 +113,8 @@ class Command(BaseCommand):
         self._heads()
 
         cfg = s.config()
-        days = [self.first + timedelta(days=i) for i in range((self.today - self.first).days + 1)]
+        # Up to yesterday: today stays open for the trial user to try live.
+        days = [self.first + timedelta(days=i) for i in range((self.today - self.first).days)]
         days = [d for d in days if s.is_working_day(d, cfg) and s.window(d, cfg)["close"] <= self.now]
         for n, day in enumerate(days):
             for code, plan in PLAN.items():
@@ -123,6 +127,9 @@ class Command(BaseCommand):
             s.sweep(now=s.window(day, cfg)["close"])            # the minutes left open
         self._weekly()
         self._classes_and_marketers()
+        # The whole day is the meeting window in the trial (00:00–23:58), so it can be tried any time.
+        cfg.window_start, cfg.window_end, cfg.close_grace = 0, 1438, 1
+        cfg.save(update_fields=["window_start", "window_end", "close_grace", "updated_at"])
 
     def _heads(self):
         role = Role.objects.get(code="employee")
