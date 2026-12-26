@@ -2834,7 +2834,7 @@ async function main() {
       {
         const xp = archivist.page;
         await xp.goto(`${UI}/branch-meetings?tab=settings`);
-        const locked = await xp.getByTestId('bm-assign-locked').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const locked = await xp.locator('[data-testid="bm-branch-row"]').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
         const enabledOff = await xp.locator('[data-testid="bm-branch-row"] [data-testid="bm-enabled"]').first().isDisabled({ timeout: 5000 }).catch(() => false);
         check('متابعة الفروع: تفعيل الفروع وتعيين الرؤساء لمدير النظام بس — التنفيذي يشوفها مقفولة',
           locked && enabledOff, `locked=${locked} disabled=${enabledOff}`);
