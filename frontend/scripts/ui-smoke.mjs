@@ -3110,6 +3110,24 @@ async function main() {
       check('تقييم الأسبوع: كارت في التقرير الأسبوعي بالبنود الخمسة (الاجتماعات محسوبة) وعمود في مقارنة الفروع، وأوزان للمدير التنفيذي',
         /%$/.test(weekScore) && weekParts === 5 && weekMeetings.includes('%') && overviewScore.includes('%') && weekConfig,
         `score=${weekScore} parts=${weekParts} meetings=${weekMeetings.replace(/\s+/g, ' ').slice(0, 40)} overview=${overviewScore} config=${weekConfig}`);
+      // إضافات العرض (2026-12-26): كروت الأرقام فوق «نظرة عامة»، و«ترتيب الفروع»، و«بطاقة الفرع».
+      {
+        await xp.goto(`${UI}/branch-meetings?tab=overview`);
+        await xp.getByTestId('ov-kpi').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+        const kpis = await xp.getByTestId('ov-kpi').count();
+        await xp.locator('[data-testid="ov-kpi"][data-kpi="score"]').click().catch(() => undefined);
+        const pressed = await xp.locator('[data-testid="ov-kpi"][data-kpi="score"]').getAttribute('aria-pressed').catch(() => null);
+        const ranking = await xp.getByTestId('ov-ranking').isVisible({ timeout: 10000 }).catch(() => false);
+        const lane = xp.locator('[data-testid="ov-lane"][data-branch*="الرياض"]').first();
+        await lane.locator('button[aria-expanded]').click({ timeout: 10000 }).catch(() => undefined);
+        await lane.getByRole('link', { name: /بطاقة الفرع/ }).click({ timeout: 10000 }).catch(() => undefined);
+        const cardTitle = await xp.getByTestId('bc-title').innerText({ timeout: 15000 }).catch(() => '');
+        const strip = await xp.locator('[data-testid="bc-strip"] li').count().catch(() => 0);
+        const rate = await xp.getByTestId('bc-rate').innerText({ timeout: 5000 }).catch(() => '');
+        check('متابعة الفروع: 4 كروت أرقام فوق «نظرة عامة» بتترتب عليها الفروع، وكارت «ترتيب الفروع»، و«بطاقة الفرع» فيها أيام الشهر ونسبة الانعقاد',
+          kpis === 4 && pressed === 'true' && ranking && cardTitle.includes('الرياض') && strip >= 28 && rate.includes('%'),
+          `kpis=${kpis} pressed=${pressed} ranking=${ranking} card=${cardTitle} days=${strip} rate=${rate}`);
+      }
       await runPython('from apps.branch_meetings.models import MeetingConfig; MeetingConfig.objects.filter(pk=1).update(off_days=[])').catch(() => undefined);
 
       // معيار WKA: التنفيذي يفتح تقييم الشهر لفرع الرياض ويحدد المتوقع (بأرقام عربية).

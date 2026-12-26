@@ -13,6 +13,7 @@ import { branchMeetingsApi, STATUS_LABEL, wkaApi, type HistoryRow, type MeetingM
 import { AnimatedNumber, Bar, Change, Sparkline, STATUS_MARK, Timeline, toneHex, useBranchColor, useTip, type TimelineEvent } from './viz';
 import { addDays, dayLabel, isoDay, pct, saturdayOf, shiftWeek, shortDay, thisMonth, weekday } from './time';
 import { scoreText } from './week-eval';
+import { KpiTiles, METRIC, Ranking, reportIndex, type Focus } from './highlights';
 
 export const WEEKS_BACK = 6;
 const GRID = 'md:grid-cols-[minmax(8rem,1fr)_13.75rem_minmax(11rem,1fr)_minmax(5rem,.6fr)_7rem]';
@@ -138,6 +139,7 @@ function Lane({ f, history, alerts, open, onOpen, canWka }: { f: Facts; history:
   const mark = STATUS_MARK[f.card.status];
   const id = f.card.branch.id;
   const links: Array<[string, string, string]> = [
+    [`/branch-meetings/branch/${id}`, 'بطاقة الفرع', 'الشهر كله في صفحة واحدة، وتتطبع PDF'],
     ...(cur?.report_id ? ([[`/branch-meetings/weekly/${cur.report_id}`, 'تقرير الأسبوع', `التوصيات ${cur.actions_done} من ${cur.actions_total}، و${cur.submitted_at ? 'التقرير اتسلّم' : 'التقرير لسه ما اتسلمش'}`]] as Array<[string, string, string]>) : []),
     [`/branch-meetings?tab=report&branch=${id}`, 'تقرير الشهر', f.month ? `اتعقد ${f.month.held + f.month.partial + f.month.weak} من ${f.month.working_days - f.month.exempt} اجتماع` : ''],
     ...(f.wka ? ([[`/branch-meetings/wka/${f.wka.wka_id}`, 'تقييم WKA', `الأقسام ${scoreText(f.wka.departments)}، والزيارة ${f.wka.visit === null ? 'لسه' : scoreText(f.wka.visit)}`]] as Array<[string, string, string]>) : []),
@@ -260,6 +262,7 @@ function Queue({ alerts, names }: { alerts: Alert[]; names: Map<string, string> 
 export function Overview({ meta }: { meta: MeetingMeta }) {
   const month = thisMonth();
   const [open, setOpen] = useState<string | null>(null);
+  const [focus, setFocus] = useState<Focus | null>(null);
   const today = useQuery({ queryKey: ['branch-meetings', 'today'], queryFn: branchMeetingsApi.today, refetchInterval: 30_000 });
   const report = useQuery({ queryKey: ['branch-meetings', 'report', month], queryFn: () => branchMeetingsApi.report(month) });
   const history = useQuery({ queryKey: ['branch-meetings', 'history', month], queryFn: () => branchMeetingsApi.history(month) });
@@ -268,6 +271,7 @@ export function Overview({ meta }: { meta: MeetingMeta }) {
   const older = useQuery({ queryKey: ['branch-meetings', 'history', before], queryFn: () => branchMeetingsApi.history(before!), enabled: before !== null });
   const wka = useQuery({ queryKey: ['branch-meetings', 'wka-overview', month], queryFn: () => wkaApi.overview(month), enabled: meta.can_wka });
   const { weeks, loading } = useWeeks(WEEKS_BACK);
+  const months = useWeeks(10); // «ترتيب الفروع»: الشهر ده واللي قبله
   if (today.isLoading || report.isLoading || loading || history.isLoading || wka.isLoading) return <Spinner />;
   const cards = (today.data?.cards ?? []).filter((c) => report.data?.rows.some((r) => r.branch.id === c.branch.id));
   if (!cards.length) return <EmptyState title="لا فروع تتابعها في الاجتماع اليومي" />;
@@ -279,7 +283,12 @@ export function Overview({ meta }: { meta: MeetingMeta }) {
   }));
   const alerts = facts.map(attention);
   const urgent = (i: number) => alerts[i].filter((a) => a.level === 'high').length;
-  const order = facts.map((_, i) => i).sort((a, b) => urgent(b) - urgent(a) || alerts[b].length - alerts[a].length);
+  const base = facts.map((_, i) => i).sort((a, b) => urgent(b) - urgent(a) || alerts[b].length - alerts[a].length);
+  const at = reportIndex(weeks);
+  const metricOf = (i: number) => (focus && focus !== 'urgent' ? METRIC[focus].of(weeks[at]?.rows.find((r) => r.branch.id === cards[i].branch.id) ?? ({} as WeeklyRow)) ?? null : null);
+  const order = focus === 'urgent' ? base.filter((i) => urgent(i) > 0)
+    : focus ? [...base].sort((a, b) => (metricOf(a) ?? 101) - (metricOf(b) ?? 101))
+    : base;
   const names = new Map(cards.map((c) => [c.branch.id, c.branch.name]));
   const top = order[0];
   const meetings = [...(history.data ?? []), ...(older.data ?? [])];
@@ -314,6 +323,7 @@ export function Overview({ meta }: { meta: MeetingMeta }) {
           'مفيش تنبيهات عاجلة على أي فرع دلوقتي.'
         )}
       </p>
+      <KpiTiles weeks={weeks} urgent={base.filter((i) => urgent(i) > 0).length} total={cards.length} focus={focus} onFocus={setFocus} />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="space-y-6">
           <Card className="overflow-hidden">
@@ -338,7 +348,10 @@ export function Overview({ meta }: { meta: MeetingMeta }) {
             </section>
           )}
         </div>
-        <Queue alerts={order.flatMap((i) => alerts[i]).sort((a, b) => LEVEL[a.level].order - LEVEL[b.level].order)} names={names} />
+        <div className="space-y-6">
+          {!months.loading && <Ranking weeks={months.weeks} />}
+          <Queue alerts={base.flatMap((i) => alerts[i]).sort((a, b) => LEVEL[a.level].order - LEVEL[b.level].order)} names={names} />
+        </div>
       </div>
     </div>
   );

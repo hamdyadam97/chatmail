@@ -44,6 +44,7 @@ import { Report } from './month-view';
 import { AnimatedNumber, Bar, Ring, SectionNav, STATUS_MARK, Timeline, TipLayer, toneHex, useBranchColor, type TimelineEvent } from './viz';
 import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel, weekday } from './time';
 import { WkaAnalysisPage } from './wka-analysis';
+import { BranchCardPage } from './highlights';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
 import { scoreText, WeekEvalCard } from './week-eval';
@@ -1768,4 +1769,4 @@ export function BranchWeeklyPage() {
   return id ? <WeeklyPage key={id} id={id} /> : null;
 }
 
-export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage, WkaAnalysis: WkaAnalysisPage };
+export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage, WkaAnalysis: WkaAnalysisPage, BranchCard: BranchCardPage };

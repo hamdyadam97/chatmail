@@ -12,6 +12,13 @@ export function saturdayOf(d: Date): string {
   return isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 1) % 7)));
 }
 
+/** أسبوع التقرير: من السبت للأربع الأسبوع اللي فات (آخر تقرير اتسلّم)، والخميس والجمعة الحالي لأنه وقت تسليمه (قرار 2026-12-26). */
+export function reportWeek(now: Date = new Date()): string {
+  const current = saturdayOf(now);
+  const day = now.getDay();
+  return day === 4 || day === 5 ? current : shiftWeek(current, -1);
+}
+
 export function addDays(iso: string, n: number): string {
   const [y, m, d] = iso.split('-').map(Number);
   return isoDay(new Date(y, m - 1, d + n));
