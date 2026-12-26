@@ -13,6 +13,7 @@
 #   manager (Riyadh) / manager2 (Jeddah) / manager3 (Dammam) - branch managers
 #   finance / training / marketing / office - Riyadh department heads; ahmed - witness
 #   regional - regional manager of the three; executive - executive director
+#   seed_branch_meetings then fills this month's meetings for the three branches.
 #
 # IMPORTANT: use a SEPARATE browser or browser profile per account (e.g. Chrome
 # for ahmed, Edge for mohamed). Each browser profile is one "device" holding
@@ -67,6 +68,8 @@ try {
     }
     # Runs once per trial database (a later run does nothing), so older trial DBs get it too.
     & $py manage.py seed_branch_demo
+    # This month's meetings, weekly reports, trainers and marketers (once; sqlite + DEBUG only).
+    & $py manage.py seed_branch_meetings
 } finally { Pop-Location }
 
 $bind = '127.0.0.1:8000'
