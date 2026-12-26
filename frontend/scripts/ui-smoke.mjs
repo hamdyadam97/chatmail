@@ -3358,6 +3358,35 @@ async function main() {
         anaDepts.includes('%') && /month=\d{4}-\d{2}/.test(anaUrl) && anaTotals && aiOff && aiBtn === 0 && mgrBtn === 0,
         `depts=${anaDepts} url=${anaUrl.slice(-30)} totals=${anaTotals} aiOff=${aiOff} aiBtn=${aiBtn} mgrBtn=${mgrBtn}`);
 
+      // «قارن الفترات والفروع» (2026-12-26): التنفيذي يفتحها من معيار WKA على الشهور، والرسومات من أرقامنا على طول؛
+      // يختار فرع الرياض لوحده فيظهر رسم أقسام WKA، ويقلب لأسابيع. الذكاء الاصطناعي «غير مفعّل» في الاختبار.
+      {
+        await xp.goto(`${UI}/branch-meetings?tab=wka`);
+        await xp.getByTestId('cmp-open-wka').click({ timeout: 15000 }).catch(() => undefined);
+        await xp.getByTestId('cmp-page').waitFor({ timeout: 15000 }).catch(() => undefined);
+        await xp.getByTestId('cmp-chart').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+        const cmpUrl = xp.url();
+        const monthCharts = await xp.getByTestId('cmp-chart').count();
+        const pickedPeriods = await xp.locator('[data-testid="cmp-period"][aria-pressed="true"]').count();
+        await xp.locator('[data-testid="cmp-branch"]:has-text("الرياض")').first().click({ timeout: 10000 }).catch(() => undefined);
+        const sections = await xp.locator('[data-testid="cmp-chart"][data-kind="sections"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const cmpAiOff = await xp.getByTestId('cmp-ai-disabled').isVisible().catch(() => false);
+        await xp.getByRole('group', { name: 'نوع المقارنة' }).getByRole('button', { name: 'أسابيع' }).click({ timeout: 10000 }).catch(() => undefined);
+        await xp.waitForURL(/kind=weeks/, { timeout: 10000 }).catch(() => undefined);
+        await xp.locator('[data-testid="cmp-chart"][data-metric="score"]').first().waitFor({ timeout: 20000 }).catch(() => undefined);
+        const weekCharts = await xp.getByTestId('cmp-chart').count();
+        await mp.goto(`${UI}/branch-meetings?tab=overview`);
+        await mp.getByTestId('bm-overview').waitFor({ timeout: 15000 }).catch(() => undefined);
+        const mgrCmp = await mp.getByTestId('cmp-open').count().catch(() => 1);
+        if (!sections || !weekCharts) console.log(`    لقطة: ${await shot(archivist, 'compare')}`);
+        check('قارن الفترات والفروع: التنفيذي يفتحها على الشهور (الشهر ده واللي فات) برسومات من أرقامنا، فرع واحد يطلع أقسام WKA، ويقلب لأسابيع؛ الذكاء الاصطناعي «غير مفعّل»، ومدير الفرع ما يشوفهاش',
+          /kind=months/.test(cmpUrl) && monthCharts >= 1 && pickedPeriods === 2 && sections && cmpAiOff && weekCharts >= 1 && mgrCmp === 0,
+          `url=${cmpUrl.slice(-40)} months=${monthCharts} periods=${pickedPeriods} sections=${sections} aiOff=${cmpAiOff} weeks=${weekCharts} mgr=${mgrCmp}`);
+        // نرجع لـ«تحليل الأداء» اللي الخطوة الجاية شغالة عليه.
+        await xp.goto(anaUrl);
+        await xp.getByTestId('wka-share-card').waitFor({ timeout: 20000 }).catch(() => undefined);
+      }
+
       // «تحليل الأداء» PDF: التنفيذي ينزّله، ويبعته كمراسلة لخالد (مدير الفرع) فتوصله ومعاها الملف.
       const anaDl = xp.waitForEvent('download', { timeout: 20000 }).catch(() => null);
       await xp.getByTestId('wka-pdf-download').click({ timeout: 10000 }).catch(() => undefined);

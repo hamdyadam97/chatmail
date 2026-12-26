@@ -697,3 +697,62 @@ export const branchMeetingsApi = {
     apiFetch<MeetingSettings>('/branch-meetings/settings/holidays/', { method: 'POST', body }),
   removeHoliday: (id: string) => apiFetch<MeetingSettings>(`/branch-meetings/settings/holidays/${id}/`, { method: 'DELETE' }),
 };
+
+// --- «قارن الفترات والفروع» (قرار 2026-12-26) -------------------------------------------------
+
+export type CompareKind = 'weeks' | 'months';
+export type CompareChartKind = 'bars' | 'line' | 'change' | 'sections';
+
+export interface CompareChart {
+  kind: CompareChartKind;
+  metric: string;
+  /** معرّف الفرع لرسم الأقسام. */
+  branch: string;
+  title: string;
+  caption: string;
+}
+
+export interface CompareData {
+  kind: CompareKind;
+  periods: string[];
+  branches: Array<{ id: string; name: string; institute: string }>;
+  metrics: Array<{ key: string; label: string; unit: '%' | 'count' }>;
+  sections: Array<{ key: string; label: string }>;
+  /** فرع ← فترة ← مؤشر. */
+  values: Record<string, Record<string, Record<string, number | null>>>;
+  section_values: Record<string, Record<string, Record<string, number | null> | null>>;
+  trial: boolean;
+  default_charts: CompareChart[];
+}
+
+export interface CompareResult {
+  summary: string;
+  findings: string[];
+  branches: Array<{ branch: string; branch_id: string; headline: string; points: string[]; actions: string[] }>;
+  recommendations: string[];
+  charts: CompareChart[];
+}
+
+export interface Comparison {
+  id: string;
+  kind: CompareKind;
+  periods: string[];
+  branches: number;
+  status: 'pending' | 'done' | 'failed';
+  error: string;
+  model: string;
+  created_at: string;
+  finished_at: string | null;
+  data?: CompareData | null;
+  result?: CompareResult | null;
+}
+
+export const compareApi = {
+  get: (kind: CompareKind, periods: string[], branches: string[]) =>
+    apiFetch<{ data: CompareData; ai_enabled: boolean; comparisons: Comparison[] }>(
+      `/branch-meetings/compare/?kind=${kind}&periods=${periods.join(',')}&branches=${branches.join(',')}`,
+    ),
+  start: (body: { kind: CompareKind; periods: string[]; branches: string[] }) =>
+    apiFetch<Comparison>('/branch-meetings/compare/ai/', { method: 'POST', body }),
+  one: (id: string) => apiFetch<Comparison>(`/branch-meetings/compare/ai/${id}/`),
+};

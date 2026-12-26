@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, FileCheck2, Info, OctagonAlert, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, ChevronDown, ChevronLeft, FileCheck2, Info, OctagonAlert, type LucideIcon } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Card, EmptyState, Spinner } from '../../shared/ui';
 import { branchMeetingsApi, STATUS_LABEL, wkaApi, type HistoryRow, type MeetingMeta, type ReportRow, type TodayCard, type WeeklyRow, type WkaRow } from './api';
@@ -349,6 +349,19 @@ export function Overview({ meta }: { meta: MeetingMeta }) {
           )}
         </div>
         <div className="space-y-6">
+          {meta.can_wka_analysis && (
+            <Link
+              to="/branch-meetings/compare"
+              className="flex items-center gap-3 rounded-xl border border-primary-200 bg-primary-50 p-3 text-primary-800 hover:bg-primary-100 print:hidden"
+              data-testid="cmp-open"
+            >
+              <BarChart3 className="h-5 w-5 shrink-0" />
+              <span>
+                <span className="block text-sm font-semibold">قارن الفترات والفروع</span>
+                <span className="block text-xs text-primary-700">أسبوع بأسبوع، شهر بشهر، فرع بفرع — برسومات وتحليل بالذكاء الاصطناعي</span>
+              </span>
+            </Link>
+          )}
           {!months.loading && <Ranking weeks={months.weeks} />}
           <Queue alerts={base.flatMap((i) => alerts[i]).sort((a, b) => LEVEL[a.level].order - LEVEL[b.level].order)} names={names} />
         </div>

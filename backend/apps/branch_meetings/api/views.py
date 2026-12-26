@@ -18,7 +18,8 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import class_visits, marketers, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec, wka_submit
+from .. import (ai_compare, class_visits, marketers, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec,
+               wka_submit)
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -713,6 +714,37 @@ class WkaAiView(APIView):
             raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
         row = wka_analysis.start(request.user, month)
         return Response(wka_analysis.analysis_dict(row), status=status.HTTP_201_CREATED)
+
+
+class CompareView(APIView):
+    """GET ?kind=weeks|months&periods=a,b[&branches=id,id]: the numbers side by
+    side (no model) — the page draws its charts from them; with whether the AI
+    is on and my recent comparisons."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        q = request.query_params
+        kind, starts, ids = ai_compare.parse(q.get("kind"), q.get("periods") or "", q.get("branches") or "")
+        return Response({"data": ai_compare.dataset(request.user, kind, starts, ids),
+                         "ai_enabled": wka_analysis.ai_enabled(), "comparisons": ai_compare.mine(request.user)})
+
+
+class CompareAiView(APIView):
+    """POST {kind, periods: [...], branches: [...]}: «قارن بالذكاء الاصطناعي» —
+    starts it (in the background) and returns it pending; GET <id> while it runs."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        body = request.data or {}
+        row = ai_compare.start(request.user, body.get("kind"), body.get("periods") or [], body.get("branches") or [])
+        return Response(ai_compare.as_dict(row), status=status.HTTP_201_CREATED)
+
+
+class CompareAiDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, comparison_id):
+        return Response(ai_compare.as_dict(ai_compare.get(request.user, comparison_id)))
 
 
 class WkaAiDetailView(APIView):

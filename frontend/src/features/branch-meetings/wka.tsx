@@ -131,6 +131,16 @@ export function WkaOverview({ canConfig, canAnalyze }: { canConfig: boolean; can
             تحليل الأداء
           </Link>
         )}
+        {canAnalyze && (
+          <Link
+            to="/branch-meetings/compare?kind=months"
+            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-primary-700 hover:bg-primary-50"
+            data-testid="cmp-open-wka"
+          >
+            <BarChart3 className="h-4 w-4" />
+            قارن الشهور
+          </Link>
+        )}
       </div>
       {pdf.error && <p className="text-sm text-red-600">{toUserMessage(pdf.error, 'تعذر تنزيل الملف')}</p>}
       {isLoading ? (

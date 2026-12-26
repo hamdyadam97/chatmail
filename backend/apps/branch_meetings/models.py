@@ -572,6 +572,32 @@ class WkaAnalysis(models.Model):
         db_table = "branch_wka_analyses"
         indexes = [models.Index(fields=["requested_by", "month"], name="ix_branch_wka_analysis")]
 
+
+class AiComparison(models.Model):
+    """«قارن بالذكاء الاصطناعي» (2026-12-26): weeks or months, branch by branch,
+    for an executive or a system administrator. The numbers (computed by us) and
+    the model's answer (analysis + which charts to draw) are stored sealed, for
+    the one who asked only. pending → done | failed, in the background."""
+
+    KINDS = [("weeks", "أسابيع"), ("months", "شهور")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=8, choices=KINDS)
+    periods = models.JSONField(default=list)                  # the period keys (dates) — no content
+    status = models.CharField(max_length=8, choices=WkaAnalysis.STATUSES, default="pending")
+    branches = models.PositiveSmallIntegerField(default=0)
+    model = models.CharField(max_length=60, blank=True)
+    dataset_enc = models.BinaryField(null=True, blank=True)   # the numbers with the branch names, sealed
+    result_enc = models.BinaryField(null=True, blank=True)    # {summary, findings, branches, recommendations, charts}
+    error = models.CharField(max_length=200, blank=True)      # a fixed message — never content
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "branch_ai_comparisons"
+        indexes = [models.Index(fields=["requested_by", "created_at"], name="ix_branch_ai_comparison")]
+
 class Trainer(models.Model):
     """«زيارات الفصول» (user decisions 2026-12-23): a branch's trainers are names
     only — they have no accounts. The branch manager or its training head keeps
