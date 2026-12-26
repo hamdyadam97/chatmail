@@ -270,6 +270,11 @@ def test_admin_section_only_for_system_admin_and_executive(api_client, user_fact
         grant(user_factory(username, membership_unit=branch_a))
         me = api_client.get("/api/v1/users/me/", **auth_headers(_access(api_client, username))).json()
         assert me["show_admin"] is expected, username
+        if username == "sec_admin":
+            assert me["is_system_admin"] and me["can_manage_structure"] and me["can_define_types"]
+        if username == "sec_exec":
+            # The executive's «الإدارة» is reports and the structure, read-only (2026-12-26).
+            assert not me["is_system_admin"] and not me["can_manage_structure"] and not me["can_define_types"]
 
 
 def test_structure_write_requires_permission(api_client, user_factory, institute_a):

@@ -78,17 +78,19 @@ export interface HubItem {
   branchMeetings?: boolean;
   /** يظهر فقط لمن يعرّف أنواع الطلبات (`can_define_types`) — مدير النظام. */
   defineTypes?: boolean;
+  /** يظهر للمدير التنفيذي في «الإدارة» (الباقي لمدير النظام بس). */
+  executive?: boolean;
 }
 
 export const ADMIN_ITEMS: HubItem[] = [
   { to: '/employees', label: 'الموظفون', description: 'الحسابات والعضويات والنقل', icon: Contact },
   { to: '/titles', label: 'الألقاب والمناصب', description: 'د. · م. … قبل الاسم، والمنصب بعده', icon: Award },
-  { to: '/institutes', label: 'المعاهد', description: 'رموز المعاهد في الأرقام المرجعية', icon: Building2 },
-  { to: '/branches', label: 'الفروع', description: 'فروع كل معهد', icon: Network },
-  { to: '/departments', label: 'الأقسام', description: 'شجرة الأقسام', icon: FolderTree },
+  { to: '/institutes', label: 'المعاهد', description: 'رموز المعاهد في الأرقام المرجعية', icon: Building2, executive: true },
+  { to: '/branches', label: 'الفروع', description: 'فروع كل معهد', icon: Network, executive: true },
+  { to: '/departments', label: 'الأقسام', description: 'شجرة الأقسام', icon: FolderTree, executive: true },
   { to: '/roles', label: 'الأدوار والصلاحيات', description: 'ما يمنحه كل دور والإسنادات', icon: Lock },
   { to: '/request-types', label: 'أنواع الطلبات', description: 'طلب صرف، إجازة… ومن يوقّع كل نوع', icon: FileSignature, defineTypes: true },
-  { to: '/reports', label: 'التقارير', description: 'أعداد وأزمنة مجمّعة وحالة الخدمات', icon: BarChart3 },
+  { to: '/reports', label: 'التقارير', description: 'أعداد وأزمنة مجمّعة وحالة الخدمات', icon: BarChart3, executive: true },
   { to: '/login-approvals', label: 'طلبات الدخول', description: 'أكواد الدخول من الأجهزة الجديدة', icon: KeyRound },
   { to: '/audit-logs', label: 'سجل التدقيق', description: 'لمراقب الأمن المعلن', icon: ScrollText },
   { to: '/archive', label: 'الأرشيف المركزي', description: 'المراسلات المصنّفة للأرشفة — لضباط الأرشيف', icon: Archive },

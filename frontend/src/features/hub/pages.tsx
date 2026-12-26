@@ -37,7 +37,7 @@ export function AdminHub() {
     <Hub
       title="الإدارة"
       note="إدارة الهيكل والحسابات والتقارير — لا يمنح أي منها اطلاعًا على مراسلات أحد. الصفحات تعرض ما تسمح به صلاحياتك فقط."
-      items={ADMIN_ITEMS.filter((i) => !i.defineTypes || user?.can_define_types)}
+      items={ADMIN_ITEMS.filter((i) => (user?.is_system_admin ? !i.defineTypes || user.can_define_types : i.executive))}
     />
   );
 }

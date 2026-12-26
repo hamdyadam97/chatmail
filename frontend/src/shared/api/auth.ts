@@ -11,6 +11,10 @@ export interface User {
   show_admin?: boolean;
   /** «أنواع الطلبات» — لمدير النظام بس. */
   can_define_types?: boolean;
+  /** مدير النظام: كل كروت «الإدارة»؛ التنفيذي التقارير والهيكل بس. */
+  is_system_admin?: boolean;
+  /** إضافة وتعديل المعاهد والفروع والأقسام. */
+  can_manage_structure?: boolean;
 }
 
 /** Successful password login (MFA not enabled or not challenged). */

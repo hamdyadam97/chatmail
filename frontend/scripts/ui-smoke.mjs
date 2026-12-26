@@ -1734,6 +1734,22 @@ async function main() {
       check('أنواع الطلبات لمدير النظام بس: المدير التنفيذي ما يشوفش الكارت والصفحة ترفض، والمسؤول يشوفها',
         exCard === 0 && exBlocked && adminCard, `exCard=${exCard} exBlocked=${exBlocked} adminCard=${adminCard}`);
     }
+    // «الإدارة» للمدير التنفيذي = التقارير والمعاهد والفروع والأقسام بس، والهيكل قراءة بس (2026-12-26).
+    {
+      const xp = archivist.page;
+      await xp.goto(`${UI}/admin`);
+      await xp.locator('a[href="/reports"]').first().waitFor({ timeout: 15000 }).catch(() => undefined);
+      const hrefs = (await xp.locator('main a[href^="/"]').evaluateAll((els) => els.map((e) => e.getAttribute('href')))).sort();
+      const want = ['/branches', '/departments', '/institutes', '/reports'];
+      await xp.goto(`${UI}/branches`);
+      await xp.locator('h2:has-text("الفروع")').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await xp.locator('text=أقسام').first().waitFor({ timeout: 15000 }).catch(() => undefined);
+      const addBtn = await xp.getByRole('button', { name: 'فرع جديد' }).count();
+      const editBtn = await xp.locator('button[aria-label^="تعديل "]').count();
+      check('«الإدارة» للمدير التنفيذي: التقارير والمعاهد والفروع والأقسام بس، والفروع من غير إضافة ولا تعديل',
+        JSON.stringify(hrefs) === JSON.stringify(want) && addBtn === 0 && editBtn === 0,
+        `hrefs=${hrefs.join(',')} add=${addBtn} edit=${editBtn}`);
+    }
     await ahmed.page.goto(`${UI}/approvals`);
     await ahmed.page.getByRole('button', { name: 'طلب جديد' }).click({ timeout: 15000 }).catch(() => undefined);
     await ahmed.page.selectOption('#req-type', { label: 'طلب عهدة' }).catch(() => undefined);

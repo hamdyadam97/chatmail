@@ -7,6 +7,12 @@ import { toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { adminApi, type Branch, type Department } from '../admin/api';
 import { Modal, useOrg } from '../admin/components';
+import { useAuth } from '../auth/AuthContext';
+
+/** إضافة وتعديل الهيكل لمن عنده org.manage_structure؛ التنفيذي يقرا بس. */
+function useCanEditOrg(): boolean {
+  return !!useAuth().user?.can_manage_structure;
+}
 
 const SELECT = 'h-10 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm';
 
@@ -16,16 +22,19 @@ function useRefreshOrg() {
 }
 
 function Header({ title, onAdd, addLabel, note }: { title: string; onAdd: () => void; addLabel: string; note: string }) {
+  const canEdit = useCanEditOrg();
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
         <p className="text-xs text-gray-500">{note}</p>
       </div>
-      <Button onClick={onAdd}>
-        <Plus className="h-4 w-4" />
-        {addLabel}
-      </Button>
+      {canEdit && (
+        <Button onClick={onAdd}>
+          <Plus className="h-4 w-4" />
+          {addLabel}
+        </Button>
+      )}
     </div>
   );
 }
@@ -172,6 +181,7 @@ function BranchForm({ branch, onClose }: { branch?: Branch; onClose: () => void 
 export function Branches() {
   const { institutes, branches, departments, loading } = useOrg();
   const [editing, setEditing] = useState<Branch | 'new' | null>(null);
+  const canEdit = useCanEditOrg();
   return (
     <div className="space-y-4">
       <Header title="الفروع" addLabel="فرع جديد" onAdd={() => setEditing('new')} note="إضافة فرع أو تعديله تتطلب صلاحية إدارة الهيكل في المعهد أو الفرع." />
@@ -193,9 +203,11 @@ export function Branches() {
                   <span className="text-xs text-gray-500">{b.city}</span>
                   <span className="text-xs text-gray-400">{departments.filter((d) => d.branch === b.id).length} أقسام</span>
                   {!b.is_active && <span className="text-xs">غير نشط</span>}
-                  <Button variant="ghost" size="sm" className="ms-auto" onClick={() => setEditing(b)} aria-label={`تعديل ${b.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
+                  {canEdit && (
+                    <Button variant="ghost" size="sm" className="ms-auto" onClick={() => setEditing(b)} aria-label={`تعديل ${b.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
               ))}
             </Card>
@@ -278,6 +290,7 @@ function DepartmentForm({ department, onClose }: { department?: Department; onCl
 }
 
 function DepartmentTree({ items, parent, depth, onEdit }: { items: Department[]; parent: string | null; depth: number; onEdit: (d: Department) => void }) {
+  const canEdit = useCanEditOrg();
   // الجذور: بلا أب، أو أبوها خارج هذا النطاق (لا يختفي قسم من العرض).
   const children = items.filter((d) =>
     parent === null ? !d.parent || !items.some((x) => x.id === d.parent) : d.parent === parent,
@@ -290,9 +303,11 @@ function DepartmentTree({ items, parent, depth, onEdit }: { items: Department[];
             <FolderTree className="h-4 w-4 text-gray-400" />
             <span>{d.name}</span>
             <span className="font-mono text-xs text-gray-500" dir="ltr">{d.code}</span>
-            <Button variant="ghost" size="sm" className="ms-auto" onClick={() => onEdit(d)} aria-label={`تعديل ${d.name}`}>
-              <Pencil className="h-4 w-4" />
-            </Button>
+            {canEdit && (
+              <Button variant="ghost" size="sm" className="ms-auto" onClick={() => onEdit(d)} aria-label={`تعديل ${d.name}`}>
+                <Pencil className="h-4 w-4" />
+              </Button>
+            )}
           </div>
           <DepartmentTree items={items} parent={d.id} depth={depth + 1} onEdit={onEdit} />
         </div>

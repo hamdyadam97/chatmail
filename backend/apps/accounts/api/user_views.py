@@ -79,6 +79,11 @@ class MeView(APIView):
         )
         # «أنواع الطلبات»: the system admin only (user decision 2026-12-26).
         data["can_define_types"] = has_permission(request.user, "approvals.define")
+        # The executive's «الإدارة» is the reports and the structure, to read (user decision 2026-12-26).
+        data["is_system_admin"] = any(r["role"] == "sys_admin" for r in data["roles"]) or has_permission(
+            request.user, "roles.manage"
+        )
+        data["can_manage_structure"] = has_permission(request.user, "org.manage_structure")
         # The caller's own primary institute (for its logo in the header).
         membership = request.user.memberships.filter(is_primary=True).select_related("institute").first()
         data["institute"] = (
