@@ -141,7 +141,7 @@ class Command(BaseCommand):
                                                       job_title=TITLES[dept], started_on=date(2024, 1, 1))
                     UserRoleAssignment.objects.get_or_create(user=u, role=role, institute=branch.institute)
                 heads[str(branch.id)][dept] = str(u.id)
-        s.save_settings(self.executive, heads=heads)
+        s.save_settings(User.objects.get(username="admin"), heads=heads)  # assigning: the system admin only
 
     def _value(self, rng, field):
         if field.kind == "number":

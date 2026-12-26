@@ -89,6 +89,13 @@ def can_manage(user) -> bool:
     return has_permission(user, "approvals.define", unit=None) or is_executive(user)
 
 
+def can_assign(user) -> bool:
+    """Switching a branch on, its location, and who heads, follows or attends
+    it — the system admin only (user decision 2026-12-26); the executive keeps
+    the times, limits, fields, leaves and the WKA criteria."""
+    return has_permission(user, "approvals.define", unit=None)
+
+
 def regional_ids(branch) -> list[str]:
     return sorted({str(u) for u in _active_roles(
         role__code="regional_manager", branch_id=branch.id, department__isnull=True,
@@ -847,6 +854,8 @@ def save_settings(actor, *, values=None, sites=None, heads=None, quality=None, w
     who attend its meeting; each list replaces the branch's."""
     if not can_manage(actor):
         raise PermissionDenied("للمسؤول والمدير التنفيذي فقط.")
+    if (sites or heads or quality or witnesses) and not can_assign(actor):
+        raise PermissionDenied("تفعيل الفروع وتعيين رؤساء الأقسام والمتابعين لمدير النظام فقط.")
     cfg = config()
     fields = []
     for key, value in (values or {}).items():

@@ -431,7 +431,7 @@ class SettingsView(APIView):
     def get(self, request):
         if not services.can_manage(request.user):
             return Response({"detail": "للمسؤول والمدير التنفيذي فقط."}, status=status.HTTP_403_FORBIDDEN)
-        return Response(settings_payload())
+        return Response({**settings_payload(), "can_assign": services.can_assign(request.user)})
 
     def put(self, request):
         s = _SettingsSerializer(data=request.data)
@@ -447,7 +447,7 @@ class SettingsView(APIView):
             quality={b: [str(u) for u in ids] for b, ids in (quality or {}).items()},
             witnesses={b: [str(u) for u in ids] for b, ids in (witnesses or {}).items()},
         )
-        return Response(settings_payload())
+        return Response({**settings_payload(), "can_assign": services.can_assign(request.user)})
 
 
 class MeetingActionView(APIView):

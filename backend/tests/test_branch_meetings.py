@@ -113,9 +113,19 @@ def test_settings_admin_or_executive_only(api_client, org, clock):
     row = next(b for b in out["branches"] if b["id"] == str(org["branch"].id))
     assert row["enabled"] and row["heads"]["training"]["id"] == str(org["fin"].id)
     assert [m["id"] for m in row["managers"]] == [str(org["mgr"].id)]
-    # Enabling a branch needs its location.
+    # Switching on and assigning: the system admin only (2026-12-26); the executive keeps the rest.
+    assert out["can_assign"] is False
     other = next(b for b in out["branches"] if b["id"] != str(org["branch"].id))
-    r = api_client.put(f"{API}settings/", {"sites": {other["id"]: {"enabled": True}}}, format="json", **h["bm_exec"])
+    r = api_client.put(f"{API}settings/", {"sites": {other["id"]: {"enabled": True, "latitude": SITE[0], "longitude": SITE[1]}}},
+                       format="json", **h["bm_exec"])
+    assert r.status_code == 403
+    assert api_client.put(f"{API}settings/", {"heads": {other["id"]: {"finance": str(org["fin"].id)}}}, format="json",
+                          **h["bm_exec"]).status_code == 403
+    r = api_client.put(f"{API}settings/", {"remote_days": 2}, format="json", **h["bm_exec"])
+    assert r.status_code == 200 and r.json()["remote_days"] == 2
+    assert api_client.get(f"{API}settings/", **h["bm_admin"]).json()["can_assign"] is True
+    # Enabling a branch needs its location.
+    r = api_client.put(f"{API}settings/", {"sites": {other["id"]: {"enabled": True}}}, format="json", **h["bm_admin"])
     assert r.status_code == 400
     assert api_client.put(f"{API}settings/", {"window_end": 500}, format="json", **h["bm_admin"]).status_code == 400
 

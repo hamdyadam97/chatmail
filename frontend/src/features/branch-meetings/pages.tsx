@@ -461,7 +461,8 @@ function SettingsPanel() {
         const c = parseCoords(d.coords);
         sitesOut[id] = { enabled: d.enabled, latitude: c ? c[0] : null, longitude: c ? c[1] : null, radius_m: d.radius ? Number(d.radius) : null };
       }
-      return branchMeetingsApi.saveSettings({ ...values, sites: sitesOut, heads, quality, witnesses });
+      const assign = queryClient.getQueryData<MeetingSettings>(['branch-meetings', 'settings'])?.can_assign;
+      return branchMeetingsApi.saveSettings(assign ? { ...values, sites: sitesOut, heads, quality, witnesses } : values);
     },
     onSuccess: (out) => {
       apply(out);
@@ -576,8 +577,9 @@ function SettingsPanel() {
           <p className="mt-1 text-xs text-gray-500">
             فعّل الاجتماع للفرع بعد تحديد موقعه. رئيس كل قسم يسجّل حضوره من موبايله؛ ممكن شخص واحد يمسك أكثر من قسم. الموارد البشرية تظهر في محضر الفرع لما يتحدد لها رئيس. متابعة الجودة تقرأ محاضر الفرع وتقريره الشهري ولا تكتب فيها. باقي موظفي الفرع لا يرون شيئًا إلا من تضيفه في «يحضرون الاجتماع» (يسجّل حضوره شاهدًا)؛ مدير الفرع والإقليمي والتنفيذي يرونه بحكم دورهم.
           </p>
+          {!data.can_assign && <p className="mt-2 rounded-lg bg-gray-50 p-2 text-xs text-gray-700" data-testid="bm-assign-locked">تفعيل الفروع ومواقعها، وتعيين رؤساء الأقسام ومتابعة الجودة والشهود — لمدير النظام بس. انت شايفها من غير تعديل.</p>}
         </div>
-        <div className="divide-y divide-gray-100">
+        <fieldset disabled={!data.can_assign} className="divide-y divide-gray-100">
           {data.branches.map((b) => (
             <BranchSettingsRow
               key={b.id}
@@ -604,7 +606,7 @@ function SettingsPanel() {
               }}
             />
           ))}
-        </div>
+        </fieldset>
       </Card>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className={cn('flex items-center justify-end gap-2', dirty && 'bf-rise sticky bottom-3 z-10 rounded-xl border border-gray-200 bg-white p-3 shadow-lg')}>

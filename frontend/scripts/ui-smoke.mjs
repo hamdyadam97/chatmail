@@ -2830,6 +2830,15 @@ async function main() {
       ).then(() => true).catch(() => false);
       check('متابعة الفروع: المسؤول يفعّل الاجتماع اليومي لفرع الرياض بموقعه ويحدد رئيس القسم المالي (والفرع يتحسب من النهارده لأن الموعد لسه مفتوح)',
         bmSaved && settingsDb, `saved=${bmSaved} db=${settingsDb}`);
+      // التفعيل والتعيينات لمدير النظام بس (2026-12-26): التنفيذي يشوف الفروع مقفولة.
+      {
+        const xp = archivist.page;
+        await xp.goto(`${UI}/branch-meetings?tab=settings`);
+        const locked = await xp.getByTestId('bm-assign-locked').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const enabledOff = await xp.locator('[data-testid="bm-branch-row"] [data-testid="bm-enabled"]').first().isDisabled({ timeout: 5000 }).catch(() => false);
+        check('متابعة الفروع: تفعيل الفروع وتعيين الرؤساء لمدير النظام بس — التنفيذي يشوفها مقفولة',
+          locked && enabledOff, `locked=${locked} disabled=${enabledOff}`);
+      }
 
       // خانات تقارير الأقسام: المسؤول يزود خانة رقمية مشتركة لقسم التدريب (الخانات الافتراضية من محضر 2026-12-22).
       const fieldsCard = ap.getByTestId('bm-fields');

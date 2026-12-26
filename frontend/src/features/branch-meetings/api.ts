@@ -255,6 +255,8 @@ export interface SettingsBranch extends BranchRef {
 }
 
 export interface MeetingSettings {
+  /** تفعيل الفروع والتعيينات — لمدير النظام بس؛ التنفيذي يشوفها من غير تعديل. */
+  can_assign?: boolean;
   window_start: number;
   window_end: number;
   remind_before: number;
