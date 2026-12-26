@@ -1375,6 +1375,7 @@ function ApprovalDetail({ id }: { id: string }) {
         {request.can_execute && <ExecutePanel request={request} onDone={() => void refresh()} />}
         {request.can_audit && <AuditPanel request={request} onDone={() => void refresh()} />}
         {request.can_resend_audit && <ResendAuditPanel request={request} onDone={() => void refresh()} />}
+        {request.status === 'completed' && request.audit_state === 'flagged' && !request.can_resend_audit && <AuditNoteCard request={request} />}
         {request.can_reopen_audit && <ReopenAuditBox request={request} onDone={() => void refresh()} />}
         {request.can_resubmit && <ResubmitPanel request={request} onDone={() => void refresh()} />}
         {request.can_withdraw && (
@@ -1947,6 +1948,21 @@ function ReopenAuditBox({ request, onDone }: { request: ApprovalRequest; onDone:
         </Button>
       )}
       {error && <span className="text-xs text-red-600">{error}</span>}
+    </div>
+  );
+}
+
+/** صاحب الطلب (وأي حد بيتابعه غير المنفّذ) يشوف ملاحظة التدقيق قدامه، من غير رد —
+ *  المدقق كتير بيكتبها له، والمنفّذ هو اللي يصحح (قرار 2026-12-26). */
+function AuditNoteCard({ request }: { request: ApprovalRequest }) {
+  const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
+  return (
+    <div className="space-y-1 rounded-lg border border-amber-300 bg-amber-50/40 p-4" data-testid="audit-note-card">
+      <p className="text-sm font-medium text-gray-900">ملاحظة تدقيق من {request.auditor?.full_name ?? 'المدقق'}</p>
+      {flag?.note && <p className="whitespace-pre-wrap text-sm text-amber-900">«{flag.note}»</p>}
+      <p className="text-xs text-gray-600">
+        {request.executor ? `المنفّذ ${request.executor.full_name} بيصحّحها ويرجّع الطلب للمدقق.` : 'الطلب رجع للمنفّذ يصحّحها.'}
+      </p>
     </div>
   );
 }

@@ -2051,6 +2051,18 @@ async function main() {
     await manager.page.getByTestId('audit-submit').click({ timeout: 10000 }).catch(() => undefined);
     const flaggedBadge = await manager.page.locator('[data-testid="audit-badge"]:has-text("ملاحظة تدقيق")').first()
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    // صاحب الطلب (أحمد) يوصله إشعار ويشوف الملاحظة في كارت من غير خانة رد (2026-12-26).
+    await ahmed.page.goto(followUrl);
+    const ownerCard = await ahmed.page.locator('[data-testid="audit-note-card"]:has-text("الإيصال غير واضح")')
+      .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const ownerNoReply = (await ahmed.page.locator('[data-testid="resend-audit-panel"]').count()) === 0;
+    const ownerNotified = await runPython(
+      'from apps.approvals.models import ApprovalRequest as R; from apps.notifications.models import Notification as N; ' +
+        `r = R.objects.get(id=${JSON.stringify(followId)}); ` +
+        'n = N.objects.get(user=r.requested_by, ref_id=r.id, kind="approval_audit_noted"); assert "واضح" not in n.title_generic',
+    ).then(() => true).catch(() => false);
+    check('ملاحظة التدقيق: صاحب الطلب يوصله إشعار بعنوان ثابت ويشوف الملاحظة في كارت من غير رد',
+      ownerCard && ownerNoReply && ownerNotified, `card=${ownerCard} noReply=${ownerNoReply} notified=${ownerNotified}`);
     // محمد يرد ويرفق إيصالًا جديدًا ← يعود لخالد ← «سليم».
     await mohamed2.page.goto(followUrl);
     const resendShown = await mohamed2.page.locator('[data-testid="resend-audit-panel"]:has-text("الإيصال غير واضح")')

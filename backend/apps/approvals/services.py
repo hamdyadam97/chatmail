@@ -1408,7 +1408,9 @@ def _receipt(user, files) -> tuple:
 
 def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
     """The auditor's word: «سليم» closes the audit (requester and executor are
-    told); «ملاحظة تدقيق» (a note is required) sends it back to the executor."""
+    told); «ملاحظة تدقيق» (a note is required) sends it back to the executor,
+    and the requester is told too — the auditor often writes to them
+    (user decision 2026-12-26)."""
     note = clean_note(note)
     if not passed and not note:
         raise ValidationError({"note": "اكتب ملاحظة التدقيق."})
@@ -1426,8 +1428,11 @@ def audit(user, req, *, passed: bool, note: str = "") -> ApprovalRequest:
         if passed:
             to = sorted({req.requested_by_id, req.executor_id} - {None, user.id}, key=str)
             notify(to, "approval_audited", ref_type="approval_request", ref_id=req.id, actor=user)
-        elif req.executor_id:
-            notify([req.executor_id], "approval_audit_flagged", ref_type="approval_request", ref_id=req.id, actor=user)
+        else:
+            if req.executor_id:
+                notify([req.executor_id], "approval_audit_flagged", ref_type="approval_request", ref_id=req.id, actor=user)
+            others = sorted({req.requested_by_id} - {None, user.id, req.executor_id}, key=str)
+            notify(others, "approval_audit_noted", ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_audit_passed" if passed else "approval_audit_flagged",
         target_type="approval_request", target_id=req.id, metadata={"note": bool(note)})
     return req

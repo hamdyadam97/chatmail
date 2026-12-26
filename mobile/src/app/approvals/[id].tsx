@@ -214,6 +214,7 @@ export default function ApprovalScreen() {
         {req.can_execute && <ExecutePanel request={req} onDone={(r) => setReq(r)} />}
         {req.can_audit && <AuditPanel request={req} onDone={(r) => setReq(r)} />}
         {req.can_resend_audit && <ResendAuditPanel request={req} onDone={(r) => setReq(r)} />}
+        {req.status === 'completed' && req.audit_state === 'flagged' && !req.can_resend_audit && <AuditNoteCard request={req} />}
 
         {req.can_resubmit && <ResubmitPanel request={req} onDone={(r) => setReq(r)} />}
 
@@ -704,6 +705,20 @@ function AuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r:
 }
 
 /** المنفّذ بعد ملاحظة التدقيق: يرد و/أو يرفق إيصالًا جديدًا، فيعود للمدقق. */
+/** صاحب الطلب (وأي حد بيتابعه غير المنفّذ) يشوف ملاحظة التدقيق قدامه، من غير رد (قرار 2026-12-26). */
+function AuditNoteCard({ request }: { request: ApprovalRequest }) {
+  const flag = [...request.events].reverse().find((e) => e.kind === 'audit_flagged');
+  return (
+    <View style={[styles.card, { borderWidth: 1, borderColor: colors.goldText }]}>
+      <T style={styles.section}>ملاحظة تدقيق من {request.auditor?.full_name ?? 'المدقق'}</T>
+      {!!flag?.note && <T style={{ fontSize: font.small, color: colors.goldText, lineHeight: 22 }}>«{flag.note}»</T>}
+      <T style={{ fontSize: font.small, color: colors.textSoft }}>
+        {request.executor ? `المنفّذ ${request.executor.full_name} بيصحّحها ويرجّع الطلب للمدقق.` : 'الطلب رجع للمنفّذ يصحّحها.'}
+      </T>
+    </View>
+  );
+}
+
 function ResendAuditPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [note, setNote] = useState('');
   const [files, setFiles] = useState<LocalFile[]>([]);

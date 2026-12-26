@@ -61,6 +61,7 @@ class Notification(models.Model):
         ("approval_watch_filed", "طلب جديد للعلم"),
         ("approval_to_audit", "طلب منفَّذ بانتظار تدقيقك"),
         ("approval_audit_flagged", "ملاحظة تدقيق على طلب نفّذته"),
+        ("approval_audit_noted", "ملاحظة تدقيق على طلبك"),
         ("approval_audited", "تم تدقيق طلب"),
         ("approval_audit_due", "مهلة تدقيق طلب تنتهي قريبًا"),
         ("approval_audit_auto", "تدقيق تلقائي لطلب — انتهت مهلة المدقق"),

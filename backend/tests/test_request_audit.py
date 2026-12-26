@@ -89,6 +89,11 @@ def test_executed_goes_to_the_auditor_and_back_until_passed(api_client, setup):
     flagged = api_client.post(url, {"result": "flagged", "note": "الإيصال ناقص"}, format="json", **h["au_aud"]).json()
     assert flagged["audit_state"] == "flagged" and not flagged["can_audit"]
     assert Notification.objects.filter(user=s["acc"], kind="approval_audit_flagged", ref_id=rid).count() == 1
+    # The requester is told too (2026-12-26), with a fixed title; the executor gets only their own.
+    req = ApprovalRequest.objects.get(id=rid)
+    noted = Notification.objects.get(user=req.requested_by, kind="approval_audit_noted", ref_id=rid)
+    assert "ناقص" not in noted.title_generic
+    assert not Notification.objects.filter(user=s["acc"], kind="approval_audit_noted").exists()
     # Back with the executor: in «للتنفيذ» again, not in «منفَّذ».
     assert rid in [x["id"] for x in api_client.get(f"{API}?box=to_execute", **h["au_acc"]).json()]
     assert rid not in [x["id"] for x in api_client.get(f"{API}?box=executed", **h["au_acc"]).json()]
