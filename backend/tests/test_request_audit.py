@@ -324,3 +324,52 @@ def test_auto_closed_audit_can_be_reopened_for_a_real_chance(api_client, setup):
     assert Notification.objects.filter(user=s["aud"], kind="approval_to_audit", ref_id=rid).count() == 2
     # بعد تدقيق حقيقي لا إعادة فتح (الإغلاق التلقائي وحده ما يُعاد فتحه)
     assert api_client.post(f"{API}{rid}/audit-reopen/", {}, format="json", **h["sr_admin"]).status_code == 403
+
+
+def test_reopen_friday_auto_audits(api_client, setup, monkeypatch):
+    """«اللي قفل قبل كده» (2026-12-26): reopen_friday_auto_audits lists the audits
+    closed «تدقيق تلقائي» only because a Friday was counted, and with --apply
+    reopens just those (as the button does); a second run finds nothing."""
+    import io
+    from datetime import datetime
+
+    import pytest as _pytest
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+    from django.utils import timezone
+
+    from apps.approvals import worktime
+    from apps.approvals.models import ApprovalEvent
+
+    monkeypatch.setattr(worktime, "FRIDAY", 4)
+    s, h = setup, setup["h"]
+    _with_deadline(api_client, s, 48)
+    at = lambda *a: timezone.make_aware(datetime(*a))  # noqa: E731
+    rids = []
+    # Thu 14:00 + 48 plain hours closed it Sat 14:30 (a Friday counted); Sun 10:00 → Tue 10:30 (fair).
+    for executed, closed in ((at(2026, 12, 24, 14), at(2026, 12, 26, 14, 30)), (at(2026, 12, 20, 10), at(2026, 12, 22, 10, 30))):
+        rid = _approved(api_client, s)
+        api_client.post(f"{API}{rid}/execute/", {}, format="json", **h["au_acc"])
+        ApprovalEvent.objects.filter(request_id=rid, kind="executed").update(created_at=executed)
+        ApprovalRequest.objects.filter(id=rid).update(audit_state="passed", audit_auto=True, audited_at=closed, audit_due_at=None)
+        rids.append(rid)
+    friday, fair = rids
+
+    out = io.StringIO()
+    call_command("reopen_friday_auto_audits", stdout=out)
+    assert "1 request(s)" in out.getvalue() and "Nothing changed" in out.getvalue()
+    assert ApprovalRequest.objects.get(id=friday).audit_auto
+    with _pytest.raises(CommandError):
+        call_command("reopen_friday_auto_audits", "--apply", stdout=io.StringIO())
+    with _pytest.raises(CommandError):
+        call_command("reopen_friday_auto_audits", "--apply", "--by", "au_acc", stdout=io.StringIO())
+
+    call_command("reopen_friday_auto_audits", "--apply", "--by", "sr_admin", stdout=io.StringIO())
+    got = ApprovalRequest.objects.get(id=friday)
+    assert got.audit_state == "pending" and not got.audit_auto and got.audit_due_at
+    assert ApprovalRequest.objects.get(id=fair).audit_auto  # closed fairly: untouched
+    assert AuditLog.objects.filter(action="approval_audit_reopened", target_id=friday).exists()
+    assert Notification.objects.filter(user=s["aud"], kind="approval_to_audit", ref_id=friday).exists()
+    again = io.StringIO()
+    call_command("reopen_friday_auto_audits", stdout=again)
+    assert "No request" in again.getvalue()
