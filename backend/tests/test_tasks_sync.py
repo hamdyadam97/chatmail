@@ -170,6 +170,30 @@ def test_own_profile_changes_are_not_sent(api_client, user_factory, branch_a, wi
     assert wire["sent"] == []
 
 
+def test_the_admin_corrects_the_phone_and_it_reaches_tasks(api_client, user_factory, branch_a, wire):
+    from apps.audit.models import AuditLog
+
+    from .messaging_utils import auth
+
+    admin = user_factory("sys.admin", membership_unit=branch_a)
+    assign_role(admin, "sys_admin")
+    emp = user_factory("emp.two", membership_unit=branch_a)
+    h = auth(api_client, "sys.admin")
+    r = api_client.patch(f"/api/v1/users/{emp.id}/", {"phone": " 0522  222222 "}, format="json", **h)
+    assert r.status_code == 200, r.content
+    assert r.json()["tasks_sync"] == "sent"
+    emp.refresh_from_db()
+    assert emp.phone == "0522 222222"
+    assert [e["mobile"] for e in wire["sent"][-1]["employees"]] == ["0522 222222"]
+    entry = AuditLog.objects.get(action="user_phone_set", target_id=emp.id)
+    assert entry.metadata == {"set": True} and "0522" not in str(entry.metadata)
+    # Only the administrator: an employee can't set someone else's number.
+    user_factory("emp.three", membership_unit=branch_a)
+    r = api_client.patch(f"/api/v1/users/{emp.id}/", {"phone": "1"}, format="json", **auth(api_client, "emp.three"))
+    emp.refresh_from_db()
+    assert r.status_code == 403 and emp.phone == "0522 222222"
+
+
 def test_a_deleted_account_is_switched_off_there(api_client, user_factory, branch_a, wire):
     from .messaging_utils import auth
 

@@ -202,6 +202,9 @@ export const adminApi = {
     }),
   deleteTitle: (kind: TitleKind, id: string) =>
     apiFetch<TitleList>(`/users/titles/${kind}/${id}/`, { method: 'DELETE' }),
+  /** الجوال (الموظف يغيّره من «ملفي»، والمدير يصححه من هنا). */
+  setPhone: (id: string, phone: string) =>
+    apiFetch<{ tasks_sync?: TasksSync }>(`/users/${id}/`, { method: 'PATCH', body: { phone } }),
   setNotifyEmail: (id: string, address: string) =>
     apiFetch<unknown>(`/users/${id}/`, { method: 'PATCH', body: { notify_email: address } }),
   setActive: (id: string, isActive: boolean, reason = '') =>

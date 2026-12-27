@@ -563,6 +563,14 @@ async function main() {
     await admin.page.fill('#edit-last', 'المعدّلة').catch(() => undefined);
     await admin.page.getByRole('button', { name: 'حفظ الاسم' }).click({ timeout: 10000 }).catch(() => undefined);
     const renamed = await admin.page.locator('text=حُفظ الاسم').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    // الجوال: المدير بيصححه من هنا (2026-12-27). نظام المهام مش شغال في اللحظة دي، فبيظهر التنبيه والرقم متحفظ.
+    await admin.page.fill('#edit-phone', '0533 333333').catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'حفظ الجوال' }).click({ timeout: 10000 }).catch(() => undefined);
+    const phoneMsg = await admin.page.locator('text=ما وصلش لنظام المهام').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+    const phoneDb = await runPython("from apps.accounts.models import User; assert User.objects.get(username='salma.imp').phone == '0533 333333'")
+      .then(() => true).catch(() => false);
+    check('الموظفون: المدير يعدّل الجوال من تفاصيل الموظف (ويتحفظ حتى لو المهام واقفة، مع تنبيه)', phoneMsg && phoneDb,
+      `msg=${phoneMsg} db=${phoneDb}`);
     // إيميل التنبيهات الخارجي (مثل Outlook المدير): يُحفظ من تفاصيل الموظف.
     await admin.page.fill('[data-testid="notify-email-input"]', 'Salma.Boss@Outside.example').catch(() => undefined);
     await admin.page.click('[data-testid="notify-email-save"]', { timeout: 5000 }).catch(() => undefined);

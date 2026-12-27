@@ -290,6 +290,34 @@ function NotifyEmailSection({ user, onSaved }: { user: ManagedUser; onSaved: () 
   );
 }
 
+/** الجوال: المدير يصححه، والموظف يغيّره من «ملفي». */
+function PhoneEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: (sync?: TasksSync) => void; onError: (e: unknown) => void }) {
+  const [phone, setPhone] = useState(user.phone || '');
+  const changed = phone.trim() !== (user.phone || '');
+  const save = useMutation({
+    mutationFn: () => adminApi.setPhone(user.id, phone.trim()),
+    onSuccess: (r) => onSaved(r.tasks_sync),
+    onError,
+  });
+  return (
+    <form
+      className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (changed) save.mutate();
+      }}
+    >
+      <div>
+        <Label htmlFor="edit-phone">الجوال</Label>
+        <Input id="edit-phone" dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-56" />
+      </div>
+      <Button type="submit" size="sm" disabled={!changed} loading={save.isPending}>
+        حفظ الجوال
+      </Button>
+    </form>
+  );
+}
+
 /** الاسم الأول + اسم العائلة = الاسم الذي يراه الجميع (مع الفرع). */
 function NameEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: () => void; onError: (e: unknown) => void }) {
   const [first, setFirst] = useState(user.first_name || '');
@@ -567,6 +595,16 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
             setMessage({ tone: 'ok', text: 'حُفظ الاسم — يظهر للجميع بهذا الشكل مع فرعه.' });
             refresh();
             void queryClient.invalidateQueries({ queryKey: ['directory-users'] });
+          }}
+          onError={fail}
+        />
+        <PhoneEditor
+          key={`phone-${user.id}`}
+          user={user}
+          onSaved={(sync) => {
+            const warn = sync ? TASKS_SYNC_WARNING[sync] : undefined;
+            setMessage(warn ? { tone: 'err', text: warn } : { tone: 'ok', text: 'حُفظ الجوال.' });
+            refresh();
           }}
           onError={fail}
         />

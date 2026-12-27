@@ -146,6 +146,8 @@ class AdminUserUpdateSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=128, required=False, allow_blank=True, trim_whitespace=True)
     last_name = serializers.CharField(max_length=128, required=False, allow_blank=True, trim_whitespace=True)
     is_active = serializers.BooleanField(required=False)
+    # The administrator may correct the mobile number too (the employee changes it in their profile).
+    phone = serializers.CharField(max_length=64, required=False, allow_blank=True, trim_whitespace=True)
     # Where notifications are also e-mailed (blank = off).
     notify_email = serializers.EmailField(required=False, allow_blank=True)
     # From the administrator's lists (null = none).

@@ -319,6 +319,21 @@ class UserDetailView(APIView):
                     metadata={"set": wanted is not None},
                 )
 
+        if "phone" in data:
+            phone = " ".join(data["phone"].split())[:32]
+            if phone != target.phone:
+                target.phone = phone
+                target.save(update_fields=["phone", "updated_at"])
+                log(
+                    actor=request.user,
+                    action="user_phone_set",
+                    target_type="user",
+                    target_id=target.id,
+                    org_scope=primary_org_scope(request.user),
+                    **request_context(request),
+                    metadata={"set": bool(phone)},
+                )
+
         if "notify_email" in data:
             address = data["notify_email"].strip().lower()
             if address != target.notify_email:
