@@ -48,9 +48,9 @@ def test_payload(staff):
     assert people["nasser"]["role"] == "regional_manager" and set(people["nasser"]["scope"]) == {a, a2}
     assert people["nasser"]["branch"] is None and people["boss"]["role"] == "executive"
     assert people["gone"]["is_active"] is False and people["sara"]["role"] == "employee"
-    # The four of every branch, and الجودة / الموارد البشرية only where someone is (or heads it).
-    assert branches[a]["departments"] == ["التدريب", "المالية", "التسويق", "الإداري", "الموارد البشرية", "الجودة"]
-    assert branches[a2]["departments"] == ["التدريب", "المالية", "التسويق", "الإداري"]
+    # The five of every branch, and الموارد البشرية only where someone is (or heads it).
+    assert branches[a]["departments"] == ["التدريب", "المالية", "التسويق", "الإداري", "الجودة", "الموارد البشرية"]
+    assert branches[a2]["departments"] == ["التدريب", "المالية", "التسويق", "الإداري", "الجودة"]
     assert branches[a]["manager"] == str(staff["mgr"].id) and branches[a]["heads"] == {"الموارد البشرية": str(staff["fin"].id)}
     # A name in two institutes gets its institute after it.
     assert branches[a]["name"] != branches[str(staff["twin"].id)]["name"]

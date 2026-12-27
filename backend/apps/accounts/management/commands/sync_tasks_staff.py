@@ -1,5 +1,6 @@
 """Send every employee and branch to «صرخة – المهام» (see apps.accounts.tasks_sync).
-Run by correspondence-tasks-sync.timer; prints counts only. --dry-run builds the
+The full transfer: once at first, or after the tasks system was down (each change is
+sent the moment the administrator makes it). Prints counts only. --dry-run builds the
 list without sending it."""
 from django.core.management.base import BaseCommand, CommandError
 

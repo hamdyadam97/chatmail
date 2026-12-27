@@ -30,7 +30,8 @@ from apps.org.models import Branch, EmployeeMembership
 
 from .models import User
 
-BASE_DEPARTMENTS = ["التدريب", "المالية", "التسويق", "الإداري"]
+# In every branch (2026-12-27: the user's five known departments); HR and any other only where someone works.
+BASE_DEPARTMENTS = ["التدريب", "المالية", "التسويق", "الإداري", "الجودة"]
 HEAD_DEPARTMENT = {"finance": "المالية", "training": "التدريب", "marketing": "التسويق", "admin": "الإداري",
                    "hr": "الموارد البشرية"}
 # (word in the department's name, the name in the tasks system) — first match wins.
