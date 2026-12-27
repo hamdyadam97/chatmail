@@ -64,6 +64,7 @@ command -v rsync >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y
 # Timers added after the first install are enabled here (idempotent).
 systemctl enable --now correspondence-user-reminders.timer
 systemctl enable --now correspondence-cleanup.timer
+systemctl enable --now correspondence-tasks-sync.timer
 
 echo "== nginx site (ours only, refreshed from the template; old copy restored if invalid)"
 SITE=/etc/nginx/sites-available/correspondence

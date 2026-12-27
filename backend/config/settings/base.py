@@ -177,6 +177,10 @@ ENCRYPTED_ATTACHMENT_MAX_BYTES = int(os.environ.get("ENCRYPTED_ATTACHMENT_MAX_BY
 # arrives through the local Postfix; outbound leaves through Brevo's API.
 EXTERNAL_MAIL_DOMAIN = os.environ.get("EXTERNAL_MAIL_DOMAIN", "")
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+# «صرخة – المهام» gets the staff from here (apps.accounts.tasks_sync) — off unless both are set:
+# e.g. https://task.m3had-system.cloud/api/staff-sync/ and the secret set there as STAFF_SYNC_TOKEN.
+TASKS_SYNC_URL = os.environ.get("TASKS_SYNC_URL", "")
+TASKS_SYNC_TOKEN = os.environ.get("TASKS_SYNC_TOKEN", "")
 # «تحليل الأداء» بالذكاء الاصطناعي (optional): without a key the button says it is not enabled.
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 WKA_AI_MODEL = os.environ.get("WKA_AI_MODEL", "claude-opus-5-5")

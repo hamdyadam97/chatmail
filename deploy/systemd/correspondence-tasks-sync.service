@@ -1,0 +1,16 @@
+[Unit]
+Description=Correspondence System — send the staff to «صرخة – المهام» (off until TASKS_SYNC_URL/TOKEN are set)
+After=postgresql.service network-online.target
+
+[Service]
+Type=oneshot
+User=correspondence
+Group=correspondence
+EnvironmentFile=/etc/correspondence/correspondence.env
+WorkingDirectory=/opt/correspondence/backend
+ExecStart=/opt/correspondence/.venv/bin/python manage.py sync_tasks_staff
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/correspondence
