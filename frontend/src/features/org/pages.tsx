@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FolderTree, Network, Pencil, Plus } from 'lucide-react';
+import { FolderTree, ListPlus, Network, Pencil, Plus } from 'lucide-react';
 import { InstituteLogo } from '../../shared/brand';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
-import { adminApi, type Branch, type Department } from '../admin/api';
+import { adminApi, BASE_DEPARTMENTS, type Branch, type Department } from '../admin/api';
 import { Modal, useOrg } from '../admin/components';
 import { useAuth } from '../auth/AuthContext';
 
@@ -316,12 +316,41 @@ function DepartmentTree({ items, parent, depth, onEdit }: { items: Department[];
   );
 }
 
+/** الأقسام الخمسة لكل الفروع بضغطة؛ بيتداس تاني من غير تكرار. */
+function BaseDepartments() {
+  const canEdit = useCanEditOrg();
+  const refresh = useRefreshOrg();
+  const [result, setResult] = useState<string | null>(null);
+  const add = useMutation({
+    mutationFn: adminApi.baseDepartments,
+    onSuccess: (r) => {
+      setResult(r.created ? `اتضاف ${r.created} قسم في ${r.branches} فرع.` : 'كل الفروع فيها الأقسام الخمسة بالفعل.');
+      void refresh();
+    },
+  });
+  if (!canEdit) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm" data-testid="base-departments">
+      <p className="flex-1 text-gray-600">
+        الأقسام الأساسية لكل فرع: {BASE_DEPARTMENTS.join('، ')}. القسم اللي موجود بنفس المعنى (زي «الشؤون المالية») ما بيتكررش.
+      </p>
+      <Button variant="outline" size="sm" loading={add.isPending} onClick={() => { setResult(null); add.mutate(); }}>
+        <ListPlus className="h-4 w-4" />
+        الأقسام الأساسية لكل الفروع
+      </Button>
+      {result && <p className="w-full text-emerald-700" role="status">{result}</p>}
+      {add.error && <div className="w-full"><FormError error={add.error} /></div>}
+    </div>
+  );
+}
+
 export function Departments() {
   const { institutes, branches, departments, loading } = useOrg();
   const [editing, setEditing] = useState<Department | 'new' | null>(null);
   return (
     <div className="space-y-4">
       <Header title="الأقسام" addLabel="قسم جديد" onAdd={() => setEditing('new')} note="الأقسام شجرية، على مستوى المعهد أو داخل فرع." />
+      <BaseDepartments />
       {loading ? (
         <Spinner />
       ) : departments.length === 0 ? (

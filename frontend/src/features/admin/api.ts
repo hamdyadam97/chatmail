@@ -265,6 +265,11 @@ export const adminApi = {
     apiFetch<Branch>(`/org/branches/${id}/`, { method: 'PATCH', body }),
   createDepartment: (body: { institute: string; branch: string | null; parent: string | null; name: string; code: string }) =>
     apiFetch<Department>('/org/departments/', { method: 'POST', body }),
+  /** الأقسام الخمسة لكل فرع ناقصه واحد منها (القسم بنفس المعنى بيتحسب موجود). */
+  baseDepartments: () => apiFetch<{ created: number; branches: number }>('/org/departments/base/', { method: 'POST' }),
+  /** قسم واحد لمجموعة: كل موظف ياخد القسم بالمعنى ده في فرعه هو، ويتبعت للمهام. */
+  bulkDepartment: (filters: ManagedFilters, body: { ids?: string[]; all?: boolean; department: string }) =>
+    apiFetch<BulkDepartmentResult>(`/users/managed/bulk-department/?${managedQuery(filters).toString()}`, { method: 'POST', body }),
   updateDepartment: (id: string, body: Partial<Pick<Department, 'name'>>) =>
     apiFetch<Department>(`/org/departments/${id}/`, { method: 'PATCH', body }),
 
@@ -309,6 +314,29 @@ export interface ImportResult {
 
 /** إرسال الموظف لـ«صرخة – المهام» لحظة ما الأدمن ينشئه أو يعدّله (قرار 2026-12-27). */
 export type TasksSync = 'sent' | 'failed' | 'no_address' | 'off';
+
+export interface BulkDepartmentResult {
+  changed: number;
+  /** فرعه مفيهوش القسم ده. */
+  no_department: number;
+  /** ملوش فرع (على مستوى المعهد). */
+  no_branch: number;
+  not_allowed: number;
+  tasks_sync: TasksSync | null;
+}
+
+/** الأقسام الخمسة اللي في كل فرع (2026-12-27). */
+export const BASE_DEPARTMENTS = ['التدريب', 'المالية', 'التسويق', 'الإداري', 'الجودة'];
+
+/** نفس توحيد أسماء الأقسام اللي في الخادم (tasks_sync.department_name): «الشؤون المالية» = المالية. */
+export function departmentMeaning(name: string): string {
+  const n = name.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const canon: Array<[string, string]> = [
+    ['تدريب', 'التدريب'], ['مالي', 'المالية'], ['محاسب', 'المالية'], ['تسويق', 'التسويق'],
+    ['جوده', 'الجودة'], ['موارد', 'الموارد البشرية'], ['اداري', 'الإداري'], ['اداره', 'الإداري'],
+  ];
+  return canon.find(([w]) => n.includes(w))?.[1] ?? name.trim();
+}
 
 export const TASKS_SYNC_WARNING: Partial<Record<TasksSync, string>> = {
   failed: 'اتحفظ هنا، بس ما وصلش لنظام المهام (ممكن يكون واقف). هيتبعت لما مدير النظام يشغّل أمر النقل sync_tasks_staff.',

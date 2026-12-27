@@ -643,6 +643,40 @@ async function main() {
     check('الموظفون: لقب ومنصب للمحددين دفعة واحدة', bulkMsg.includes('تغيّر 1') && bulkDb, bulkMsg);
     await admin.page.getByRole('button', { name: 'إغلاق' }).first().click({ timeout: 5000 }).catch(() => undefined);
 
+    // الأقسام الأساسية (2026-12-27): الخمسة لكل فرع بضغطة، والضغطة التانية ما تكررش؛ وبعدها «قسم للمحددين»
+    // بيدي كل واحد القسم ده في فرعه هو.
+    await runPython("from datetime import date; from apps.accounts.models import User; from apps.org.models import Branch, EmployeeMembership; "
+      + "b = Branch.objects.filter(name='فرع الرياض').first(); u = User.objects.create(username='dept.probe', full_name='تجربة قسم'); "
+      + "EmployeeMembership.objects.create(user=u, institute=b.institute, branch=b, is_primary=True, started_on=date.today())");
+    await admin.page.goto(`${UI}/departments`);
+    const baseBox = admin.page.locator('[data-testid="base-departments"]');
+    await baseBox.getByRole('button', { name: 'الأقسام الأساسية لكل الفروع' }).click({ timeout: 15000 }).catch(() => undefined);
+    const baseFirst = await baseBox.getByRole('status').filter({ hasText: 'اتضاف' }).innerText({ timeout: 15000 }).catch(() => '');
+    await baseBox.getByRole('button', { name: 'الأقسام الأساسية لكل الفروع' }).click({ timeout: 5000 }).catch(() => undefined);
+    const baseAgain = await baseBox.getByRole('status').filter({ hasText: 'بالفعل' }).innerText({ timeout: 15000 }).catch(() => '');
+    const baseDb = await runPython("from apps.accounts.tasks_sync import BASE_DEPARTMENTS, department_name; from apps.org.models import Branch, Department; "
+      + "assert all(set(BASE_DEPARTMENTS) <= {department_name(d.name) for d in Department.objects.filter(branch=b)} "
+      + "for b in Branch.objects.filter(is_active=True, institute__is_active=True))").then(() => true).catch(() => false);
+    check('الأقسام: «الأقسام الأساسية لكل الفروع» بتضيف الخمسة، والضغطة التانية ما تكررش',
+      baseFirst.includes('اتضاف') && baseAgain.includes('بالفعل') && baseDb, `${baseFirst} | ${baseAgain} | db=${baseDb}`);
+
+    await admin.page.goto(`${UI}/employees`);
+    await admin.page.getByLabel('بحث').fill('dept.probe').catch(() => undefined);
+    await rows().filter({ hasText: 'dept.probe' }).first().locator('[data-testid="row-check"]').check({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.getByRole('button', { name: 'قسم للمحددين' }).click({ timeout: 5000 }).catch(() => undefined);
+    await admin.page.selectOption('#bulk-department-name', { label: 'الجودة' }).catch(() => undefined);
+    await admin.page.locator('[data-testid="bulk-department"] button[type="submit"]').click({ timeout: 5000 }).catch(() => undefined);
+    const deptMsg = await admin.page.locator('[data-testid="bulk-department-result"]').innerText({ timeout: 10000 }).catch(() => '');
+    const deptDb = await runPython("from apps.accounts.tasks_sync import department_name; from apps.org.models import EmployeeMembership; "
+      + "m = EmployeeMembership.objects.get(user__username='dept.probe', is_primary=True); "
+      + "assert m.department and department_name(m.department.name) == 'الجودة' and m.department.branch_id == m.branch_id")
+      .then(() => true).catch(() => false);
+    check('الموظفون: «قسم للمحددين» بيدي الموظف القسم في فرعه (والمهام واقفة: تنبيه)',
+      deptMsg.includes('1 موظف') && deptMsg.includes('نظام المهام') && deptDb, deptMsg);
+    await admin.page.getByRole('button', { name: 'إغلاق' }).first().click({ timeout: 5000 }).catch(() => undefined);
+    // موظف التجربة ما يدخلش في اجتماعات فرع الرياض بعد كده.
+    await runPython("from apps.accounts.models import User; User.objects.filter(username='dept.probe').update(is_active=False)");
+
     section('2) مراسلة عبر الواجهة');
     const subject = `اختبار واجهة ${Date.now()}`;
     const body = 'نص سري لا يراه غير أطرافه — سطر ثانٍ للتأكد.';

@@ -360,6 +360,67 @@ class MembershipDetailView(APIView):
         return Response({**_membership_dict(m), "tasks_sync": tasks_sync.send_users([target.id])})
 
 
+class BulkDepartmentView(APIView):
+    """POST /users/managed/bulk-department/?<the list filters>  {ids: [...] | all: true, department: "المالية"}
+    Each one gets the department of that meaning in the branch of their main membership,
+    set on that membership (2026-12-27: the user's departments were never filled in). Those
+    whose branch has no such department are counted, not changed. Then sent to the tasks system."""
+
+    permission_classes = [IsAuthenticated]
+    MAX_IDS = 5000
+
+    def post(self, request):
+        wanted = tasks_sync.department_name(str(request.data.get("department") or ""))
+        if not wanted:
+            raise ValidationError({"department": "اختر القسم."})
+        users = filtered_managed_users(request)
+        if request.data.get("all") is not True:
+            ids = request.data.get("ids")
+            if not isinstance(ids, list) or not ids or len(ids) > self.MAX_IDS:
+                raise ValidationError({"ids": "حدد الموظفين."})
+            try:
+                users = users.filter(id__in=[uuid.UUID(str(i)) for i in ids])
+            except ValueError:
+                raise ValidationError({"ids": "معرّف غير صالح."})
+        users = User.objects.filter(id__in=users.values("id"))  # plain queryset (the list's is distinct)
+        today = timezone.localdate()
+        memberships = (EmployeeMembership.objects
+                       .filter(user_id__in=users.values("id"), is_primary=True, branch__isnull=False)
+                       .filter(Q(ended_on__isnull=True) | Q(ended_on__gte=today))
+                       .select_related("user", "branch", "institute", "department"))
+        by_branch: dict = {}
+        for d in Department.objects.filter(branch_id__in=memberships.values("branch_id")).order_by("created_at"):
+            if tasks_sync.department_name(d.name) == wanted:
+                by_branch.setdefault(d.branch_id, d)
+        changed, missing, not_allowed, seen = [], 0, 0, set()
+        with transaction.atomic():
+            for m in memberships:
+                seen.add(m.user_id)
+                dept = by_branch.get(m.branch_id)
+                if dept is None:
+                    missing += 1
+                    continue
+                if m.department_id == dept.id:
+                    continue
+                if not (has_permission(request.user, "org.manage_structure", unit=dept)
+                        and has_permission(request.user, "org.manage_structure", unit=_unit_of(m))):
+                    not_allowed += 1
+                    continue
+                m.department = dept
+                m.save(update_fields=["department"])
+                changed.append(m.user)
+        for user in changed:
+            _deliver_announcements(user, request.user)
+        no_branch = users.exclude(id__in=seen).count()
+        log(actor=request.user, action="users_department_bulk_set", target_type="user", target_id=None,
+            metadata={"count": len(changed), "missing": missing, "no_branch": no_branch, "not_allowed": not_allowed,
+                      "all": request.data.get("all") is True},
+            **request_context(request))
+        sync = tasks_sync.send_users([u.id for u in changed]) if changed else None
+        return Response({"changed": len(changed), "no_department": missing, "no_branch": no_branch,
+                         "not_allowed": not_allowed, "tasks_sync": sync})
+
+
 class TransferView(APIView):
     """POST: end the primary membership today and open a new primary one."""
 

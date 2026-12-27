@@ -14,6 +14,7 @@ urlpatterns = [
     path("titles/<str:kind>/<uuid:item_id>/", titles_views.TitleDetailView.as_view(), name="users-title-detail"),
     path("titles/<str:kind>/<uuid:item_id>/fill-unset/", titles_views.FillUnsetView.as_view(), name="users-title-fill"),
     path("managed/bulk-titles/", titles_views.BulkAssignView.as_view(), name="users-bulk-titles"),
+    path("managed/bulk-department/", admin_views.BulkDepartmentView.as_view(), name="users-bulk-department"),
     path("import/", admin_views.EmployeeImportView.as_view(), name="users-import"),
     path("import/template/", admin_views.EmployeeImportTemplateView.as_view(), name="users-import-template"),
     path("<uuid:user_id>/memberships/", admin_views.MembershipsView.as_view(), name="user-memberships"),

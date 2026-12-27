@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { externalApi } from '../external/service';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Award, Contact, Download, FileSpreadsheet, FileText, KeyRound, LogOut, Plus, Search, ShieldOff, Trash2, UserCheck, UserX, Globe, Mail } from 'lucide-react';
+import { Award, Contact, Download, FileSpreadsheet, FileText, FolderTree, KeyRound, LogOut, Plus, Search, ShieldOff, Trash2, UserCheck, UserX, Globe, Mail } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { ApiError, toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { saveBlob } from '../../shared/lib/download';
 import {
   adminApi,
+  BASE_DEPARTMENTS,
+  departmentMeaning,
   EMPLOYMENT_LABELS,
   TASKS_SYNC_WARNING,
   unitLabel,
@@ -407,6 +409,97 @@ function TitleEditor({ user, onSaved, onError }: { user: ManagedUser; onSaved: (
 }
 
 /** لقب/منصب لمجموعة: المحددون، أو كل نتائج الفلتر الحالي. «بلا تغيير» يترك الحقل كما هو. */
+/** قسم واحد لمجموعة: كل واحد ياخد القسم ده في فرعه هو (2026-12-27). */
+function BulkDepartment({
+  filters,
+  selected,
+  total,
+  onClose,
+  onDone,
+}: {
+  filters: ManagedFilters;
+  selected: string[];
+  total: number;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { departments } = useOrg();
+  const names = [...new Set([...BASE_DEPARTMENTS, ...departments.filter((d) => d.branch).map((d) => departmentMeaning(d.name))])];
+  const [scope, setScope] = useState<'selected' | 'all'>(selected.length ? 'selected' : 'all');
+  const [department, setDepartment] = useState('');
+  const [result, setResult] = useState<{ text: string; warn: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const count = scope === 'selected' ? selected.length : total;
+  const save = useMutation({
+    mutationFn: () => adminApi.bulkDepartment(filters, { ...(scope === 'selected' ? { ids: selected } : { all: true }), department }),
+    onSuccess: (r) => {
+      const notes = [
+        r.no_department ? `${r.no_department} فرعهم مفيهوش «${department}» (ضيفه من «الأقسام»)` : '',
+        r.no_branch ? `${r.no_branch} ملهمش فرع` : '',
+        r.not_allowed ? `${r.not_allowed} خارج صلاحيتك` : '',
+      ].filter(Boolean);
+      setResult({
+        text: (r.changed ? `تم — ${r.changed} موظف بقوا في «${department}».` : 'لا تغيير.') + (notes.length ? ` ما اتغيرش: ${notes.join('، ')}.` : ''),
+        warn: r.tasks_sync ? TASKS_SYNC_WARNING[r.tasks_sync] ?? null : null,
+      });
+      onDone();
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
+  });
+  return (
+    <Modal title="القسم لمجموعة" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          save.mutate();
+        }}
+        data-testid="bulk-department"
+      >
+        <fieldset className="space-y-2 text-sm">
+          <legend className="mb-1 font-medium text-gray-700">على من؟</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-dept-scope" checked={scope === 'selected'} disabled={!selected.length} onChange={() => setScope('selected')} />
+            المحددون في القائمة ({selected.length})
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-dept-scope" checked={scope === 'all'} onChange={() => setScope('all')} />
+            كل نتائج البحث والفلتر الحالي ({total})
+          </label>
+        </fieldset>
+        <div>
+          <label htmlFor="bulk-department-name" className="mb-1 block text-sm font-medium text-gray-700">القسم</label>
+          <select id="bulk-department-name" className={PICK} value={department} onChange={(e) => setDepartment(e.target.value)}>
+            <option value="">اختر القسم</option>
+            {names.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </div>
+        <p className="text-xs text-gray-500">
+          كل موظف بياخد القسم ده في فرعه هو، وبيتبعت لنظام المهام. للفلترة بالفرع استخدم فلتر القائمة الأول.
+        </p>
+        {result && (
+          <div className="space-y-1 text-sm" data-testid="bulk-department-result">
+            <p className="text-emerald-700">{result.text}</p>
+            {result.warn && <p className="text-amber-800">{result.warn}</p>}
+          </div>
+        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {result ? 'إغلاق' : 'إلغاء'}
+          </Button>
+          {!result && (
+            <Button type="submit" disabled={!count || !department} loading={save.isPending}>
+              تطبيق على {count} موظف
+            </Button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function BulkTitles({
   filters,
   selected,
@@ -940,6 +1033,7 @@ export function Employees() {
   const [checked, setChecked] = useState<Map<string, ManagedUser>>(new Map());
   const [bulk, setBulk] = useState(false);
   const [bulkTitles, setBulkTitles] = useState(false);
+  const [bulkDepartment, setBulkDepartment] = useState(false);
   const { user: me } = useAuth();
   const canDelete = (u: ManagedUser) => (me?.show_admin || !u.last_login_at) && String(me?.id) !== u.id;
   const toggle = (u: ManagedUser, on: boolean) =>
@@ -993,6 +1087,10 @@ export function Employees() {
           <Button variant="outline" onClick={() => setBulkTitles(true)} data-testid="bulk-titles-open">
             <Award className="h-4 w-4" />
             لقب ومنصب لمجموعة
+          </Button>
+          <Button variant="outline" onClick={() => setBulkDepartment(true)} data-testid="bulk-department-open">
+            <FolderTree className="h-4 w-4" />
+            قسم لمجموعة
           </Button>
           <Button variant="outline" onClick={() => setImporting(true)}>
             <FileSpreadsheet className="h-4 w-4" />
@@ -1117,6 +1215,10 @@ export function Employees() {
               <Button size="sm" variant="outline" onClick={() => setBulkTitles(true)}>
                 <Award className="h-4 w-4" />
                 لقب ومنصب للمحددين
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setBulkDepartment(true)}>
+                <FolderTree className="h-4 w-4" />
+                قسم للمحددين
               </Button>
               {[...checked.values()].some(canDelete) && (
                 <Button size="sm" variant="danger" onClick={() => setBulk(true)}>
@@ -1257,6 +1359,15 @@ export function Employees() {
             void queryClient.invalidateQueries({ queryKey: ['admin', 'titles'] });
             void queryClient.invalidateQueries({ queryKey: ['directory-users'] });
           }}
+        />
+      )}
+      {bulkDepartment && (
+        <BulkDepartment
+          filters={filters}
+          selected={[...checked.keys()]}
+          total={data?.count ?? 0}
+          onClose={() => setBulkDepartment(false)}
+          onDone={() => void refresh()}
         />
       )}
       {deleting && <QuickDelete user={deleting} onClose={() => setDeleting(null)} onDone={() => void refresh()} />}
