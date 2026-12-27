@@ -232,6 +232,7 @@ def apply(rows, new_branches, *, admin, via, request_ctx=None) -> int:
             log(actor=admin, action="account_created", target_type="user", target_id=user.id,
                 metadata={"via": via, "has_branch": p["branch_obj"] is not None}, **ctx)
             p["password"], p["shared_password"] = password, shared
+            p["user_id"] = str(user.id)
             p["status"] = "أُنشئ" if p["branch_obj"] else "أُنشئ بلا فرع"
             created += 1
     return created

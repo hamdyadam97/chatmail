@@ -64,7 +64,13 @@ command -v rsync >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y
 # Timers added after the first install are enabled here (idempotent).
 systemctl enable --now correspondence-user-reminders.timer
 systemctl enable --now correspondence-cleanup.timer
-systemctl enable --now correspondence-tasks-sync.timer
+# The staff now go to the tasks system when the administrator changes them (2026-12-27);
+# the 10-minute timer of the first version is gone.
+if [ -f /etc/systemd/system/correspondence-tasks-sync.timer ]; then
+    systemctl disable --now correspondence-tasks-sync.timer || true
+    rm -f /etc/systemd/system/correspondence-tasks-sync.timer /etc/systemd/system/correspondence-tasks-sync.service
+    systemctl daemon-reload
+fi
 
 echo "== nginx site (ours only, refreshed from the template; old copy restored if invalid)"
 SITE=/etc/nginx/sites-available/correspondence

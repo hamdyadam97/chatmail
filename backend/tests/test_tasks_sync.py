@@ -93,3 +93,102 @@ def test_department_names():
     assert tasks_sync.department_name("إدارة الموارد البشرية") == "الموارد البشرية"
     assert tasks_sync.department_name("المحاسبة") == "المالية"
     assert tasks_sync.department_name("خدمة العملاء") == "خدمة العملاء"
+
+
+@pytest.fixture
+def wire(settings, monkeypatch):
+    """The tasks system, faked: records what is sent; `fail` makes it refuse."""
+    settings.EXTERNAL_MAIL_DOMAIN = "mail.example"
+    settings.TASKS_SYNC_URL, settings.TASKS_SYNC_TOKEN = "https://tasks.example/api/staff-sync/", "tok"
+    state = {"sent": [], "fail": False}
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code = code
+
+        def json(self):
+            return {"created": 1}
+
+    def post(url, json, timeout, headers):
+        state["sent"].append(json)
+        return Resp(503 if state["fail"] else 200)
+
+    monkeypatch.setattr(tasks_sync.requests, "post", post)
+    return state
+
+
+def test_sent_the_moment_the_admin_changes_someone(api_client, user_factory, branch_a, branch_a2, wire):
+    from .messaging_utils import auth
+
+    admin = user_factory("sys.admin", membership_unit=branch_a)
+    assign_role(admin, "sys_admin")
+    h = auth(api_client, "sys.admin")
+    # Created: sent at once, alone (no switching anyone else off there).
+    r = api_client.post("/api/v1/users/", {"username": "new.one", "first_name": "جديد", "last_name": "موظف",
+                                           "membership": {"institute_id": str(branch_a.institute_id),
+                                                          "branch_id": str(branch_a.id)}},
+                        format="json", **h)
+    assert r.status_code == 201, r.content
+    assert r.json()["tasks_sync"] == "sent"
+    body = wire["sent"][-1]
+    assert body["full"] is False and [e["username"] for e in body["employees"]] == ["new.one"]
+    assert body["employees"][0]["email"] == "new.one@mail.example" and body["employees"][0]["branch"] == str(branch_a.id)
+    assert body["branches"]   # with the branches, so a new branch is made there too
+    uid = r.json()["id"]
+    # Switched off: sent switched off.
+    r = api_client.patch(f"/api/v1/users/{uid}/", {"is_active": False}, format="json", **h)
+    assert r.json()["tasks_sync"] == "sent" and wire["sent"][-1]["employees"][0]["is_active"] is False
+    api_client.patch(f"/api/v1/users/{uid}/", {"is_active": True}, format="json", **h)
+    # Moved to another branch: sent.
+    n = len(wire["sent"])
+    r = api_client.post(f"/api/v1/users/{uid}/transfer/", {"institute": str(branch_a2.institute_id),
+                                                            "branch": str(branch_a2.id)}, format="json", **h)
+    assert r.status_code == 201, r.content
+    assert len(wire["sent"]) == n + 1 and wire["sent"][-1]["employees"][0]["branch"] == str(branch_a2.id)
+    # A role: sent with it.
+    r = api_client.post("/api/v1/roles/assignments/", {"user_id": uid, "role_code": "branch_manager",
+                                                        "institute_id": str(branch_a2.institute_id),
+                                                        "branch_id": str(branch_a2.id)}, format="json", **h)
+    assert r.status_code == 201, r.content
+    assert wire["sent"][-1]["employees"][0]["role"] == "branch_manager"
+    # The tasks system down: the change here is saved, and the screen is told.
+    wire["fail"] = True
+    r = api_client.patch(f"/api/v1/users/{uid}/", {"first_name": "اسم"}, format="json", **h)
+    assert r.status_code == 200 and r.json()["tasks_sync"] == "failed"
+    wire["fail"] = False
+
+
+def test_own_profile_changes_are_not_sent(api_client, user_factory, branch_a, wire):
+    from .conftest import DEFAULT_PASSWORD
+    from .messaging_utils import auth
+
+    user_factory("emp.one", membership_unit=branch_a)
+    h = auth(api_client, "emp.one")
+    r = api_client.patch("/api/v1/users/me/profile/", {"phone": "0511111111", "current_password": DEFAULT_PASSWORD},
+                         format="json", **h)
+    assert r.status_code == 200, r.content
+    assert wire["sent"] == []
+
+
+def test_a_deleted_account_is_switched_off_there(api_client, user_factory, branch_a, wire):
+    from .messaging_utils import auth
+
+    admin = user_factory("sys.admin", membership_unit=branch_a)
+    assign_role(admin, "sys_admin")
+    unused = user_factory("never.used", membership_unit=branch_a)
+    h = auth(api_client, "sys.admin")
+    r = api_client.delete(f"/api/v1/users/{unused.id}/", **h)
+    assert r.status_code == 204, r.content
+    sent = wire["sent"][-1]["employees"]
+    assert [(e["key"], e["is_active"]) for e in sent] == [(str(unused.id), False)]
+
+
+def test_off_sends_nothing(api_client, user_factory, branch_a, settings, monkeypatch):
+    from .messaging_utils import auth
+
+    monkeypatch.setattr(tasks_sync.requests, "post", lambda *a, **k: pytest.fail("sent while off"))
+    admin = user_factory("sys.admin", membership_unit=branch_a)
+    assign_role(admin, "sys_admin")
+    r = api_client.post("/api/v1/users/", {"username": "x.y", "first_name": "س"}, format="json",
+                        **auth(api_client, "sys.admin"))
+    assert r.status_code == 201 and r.json()["tasks_sync"] == "off"

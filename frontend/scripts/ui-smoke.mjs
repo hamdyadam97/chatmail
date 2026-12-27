@@ -48,6 +48,7 @@ const work = mkdtempSync(path.join(tmpdir(), 'ui-smoke-'));
 // بريد خارجي: Brevo وهمي محلي يسجّل ما يُرسَل (لا يخرج بريد حقيقي من الاختبار).
 const MAIL_DOMAIN = 'm3had-system.test';
 const BREVO_PORT = 8098;
+const TASKS_PORT = 8097; // «صرخة – المهام» الوهمي: بيشتغل وقت فحصه بس، وباقي الوقت الإرسال بيترفض فورًا
 const brevoCalls = [];
 const env = {
   ...process.env,
@@ -60,6 +61,9 @@ const env = {
   EXTERNAL_MAIL_DOMAIN: MAIL_DOMAIN,
   BREVO_API_KEY: 'ui-smoke-key',
   BREVO_API_BASE: `http://127.0.0.1:${BREVO_PORT}`,
+  // «صرخة – المهام»: السيرفر الوهمي بيرد كأن نظام المهام واقف (503)، فيظهر التنبيه.
+  TASKS_SYNC_URL: `http://127.0.0.1:${TASKS_PORT}/api/staff-sync/`,
+  TASKS_SYNC_TOKEN: 'ui-smoke-tasks',
   // كل دخول من متصفح جديد يحتاج كود المسؤول — كما في الإنتاج.
   LOGIN_NEW_DEVICE_APPROVAL: '1',
   SUPPORT_WHATSAPP: '0500000001',
@@ -376,6 +380,39 @@ async function main() {
     await branchSelect.selectOption('none').catch(() => undefined);
     await admin.page.waitForFunction(() => !document.body.innerText.includes('ahmed'), null, { timeout: 15000 }).catch(() => undefined);
     check('الموظفون: فلتر «فرع الرياض» يعرض أحمد، و«بلا فرع» لا يعرضه', inRyd && !(await listed('ahmed')));
+
+    // «صرخة – المهام» (2026-12-27): الأدمن ينشئ موظف فيتبعت لنظام المهام لحظتها — هو بس، من غير كلمة
+    // مروره — ولو نظام المهام واقف بيظهر تنبيه والحساب متحفظ هنا عادي.
+    {
+      const calls = [];
+      const tasksMock = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          calls.push({ url: req.url, headers: req.headers, json: body ? JSON.parse(body) : null });
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end('{}');
+        });
+      });
+      await new Promise((ok) => tasksMock.listen(TASKS_PORT, '127.0.0.1', ok));
+      await admin.page.getByRole('button', { name: 'موظف جديد' }).click({ timeout: 10000 }).catch(() => undefined);
+      await admin.page.fill('#u-username', 'tasks.probe').catch(() => undefined);
+      await admin.page.fill('#u-first', 'تجربة').catch(() => undefined);
+      await admin.page.locator('#u-unit-inst').selectOption({ index: 1 }).catch(() => undefined);
+      await admin.page.getByRole('button', { name: 'إنشاء الحساب وإصدار كلمة مرور مؤقتة' }).click({ timeout: 10000 }).catch(() => undefined);
+      const warned = await admin.page.getByTestId('tasks-sync-warning').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      tasksMock.closeAllConnections();
+      await new Promise((ok) => tasksMock.close(ok));
+      const sent = calls[0]?.json;
+      const one = sent && sent.full === false && sent.employees.length === 1 && sent.employees[0].username === 'tasks.probe';
+      const noPassword = sent && !JSON.stringify(sent).includes('password');
+      const token = calls[0]?.headers?.authorization === 'Bearer ui-smoke-tasks';
+      const saved = await runPython("from apps.accounts.models import User; assert User.objects.filter(username='tasks.probe').exists()")
+        .then(() => true).catch(() => false);
+      check('الموظفون → المهام: إنشاء موظف بيبعته هو بس لحظتها (من غير كلمة مرور، بالمفتاح)، ولو المهام واقفة يظهر تنبيه والحساب متحفظ',
+        warned && one && noPassword && token && saved, `warned=${warned} calls=${calls.length} one=${one} noPw=${noPassword} token=${token} saved=${saved}`);
+      await admin.page.getByRole('button', { name: 'تم' }).click({ timeout: 5000 }).catch(() => undefined);
+    }
 
     // حذف نهائي لحساب لم يُستخدم (خطأ استيراد) — بكتابة اسم المستخدم للتأكيد.
     const closeDialog = () => admin.page.locator('[role="dialog"] button[aria-label="إغلاق"]').first().click({ timeout: 5000 }).catch(() => undefined);

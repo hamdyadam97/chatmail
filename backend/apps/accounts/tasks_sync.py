@@ -1,8 +1,13 @@
-"""The staff sent to «صرخة – المهام» (user decision of 2026-12-27): this system is
-the source of the employees; every few minutes (correspondence-tasks-sync.timer)
-it sends all of them, with their branches, to the tasks system, which adds the new
-ones (with a temporary password they change at the first sign-in), updates the
-rest, and switches off whoever was switched off or removed here.
+"""The staff sent to «صرخة – المهام» (user decisions of 2026-12-27): this system is
+the source of the employees. When the system administrator creates, edits,
+switches off, moves or re-roles someone here, that person is sent to the tasks
+system at once (`send_users`) — it adds the new ones (with a temporary password
+they change at the first sign-in) and updates the rest. What an employee changes
+in their own profile (password, phone, e-mail) is never sent.
+
+`sync_tasks_staff` sends everyone once (the first transfer, or to catch up after
+the tasks system was down); only that full send switches off, there, whoever is
+no longer sent.
 
 Each employee's e-mail there is their external mailbox address here
 (username@EXTERNAL_MAIL_DOMAIN), so the tasks system's «نسيت كلمة المرور» lands in
@@ -12,6 +17,7 @@ Departments: the four of every branch (التدريب، المالية، الت�
 plus الجودة / الموارد البشرية / any other only where someone works in it or heads
 it. Off unless TASKS_SYNC_URL and TASKS_SYNC_TOKEN are set. Names and phone
 numbers go to that server only, over HTTPS; nothing is logged but counts."""
+import logging
 import re
 
 import requests
@@ -30,6 +36,7 @@ HEAD_DEPARTMENT = {"finance": "المالية", "training": "التدريب", "m
 # (word in the department's name, the name in the tasks system) — first match wins.
 CANON = [("تدريب", "التدريب"), ("مالي", "المالية"), ("محاسب", "المالية"), ("تسويق", "التسويق"),
          ("جوده", "الجودة"), ("موارد", "الموارد البشرية"), ("اداري", "الإداري"), ("اداره", "الإداري")]
+logger = logging.getLogger(__name__)
 RANK = {"employee": 0, "branch_manager": 1, "regional_manager": 2, "executive": 3}
 ROLE_OF = {"branch_manager": "branch_manager", "regional_manager": "regional_manager", "executive": "executive",
            "sys_admin": "executive"}
@@ -67,8 +74,9 @@ def _membership(memberships):
     return next((m for m in running if m.is_primary), None) or (running[-1] if running else None)
 
 
-def build_payload() -> tuple[dict, int]:
-    """(what is sent, how many were left out for having no mailbox address)."""
+def build_payload(user_ids=None) -> tuple[dict, int]:
+    """(what is sent, how many were left out for having no mailbox address).
+    Everyone, or only `user_ids` (a removed one goes as switched off)."""
     from apps.branch_meetings.models import DepartmentHead
     from apps.external_mail.services import address_for
 
@@ -101,7 +109,9 @@ def build_payload() -> tuple[dict, int]:
                 departments[bid].append(dept)
 
     people, skipped = [], 0
-    for user in User.objects.filter(purged_at__isnull=True).select_related("position").order_by("username"):
+    users = User.objects.select_related("position").order_by("username")
+    users = users.filter(purged_at__isnull=True) if user_ids is None else users.filter(id__in=list(user_ids))
+    for user in users:
         email = address_for(user)
         if not email:
             skipped += 1
@@ -129,22 +139,68 @@ def build_payload() -> tuple[dict, int]:
             "full_name": user.full_name or f"{user.first_name} {user.last_name}".strip() or user.username,
             "mobile": user.phone,
             "job_title": (m.job_title if m and m.job_title else "") or (user.position.name if user.position else ""),
-            "is_active": user.is_active,
+            "is_active": user.is_active and user.purged_at is None,
             "branch": branch,
             "department": dept,
             "role": role,
             "scope": sorted(scope) if role in ("branch_manager", "regional_manager") else [],
         })
-    return {"branches": [{"key": bid, "name": name, "departments": departments[bid], "manager": managers.get(bid),
+    return {"full": user_ids is None, "branches": [{"key": bid, "name": name, "departments": departments[bid], "manager": managers.get(bid),
                           "heads": heads[bid]} for bid, name in names.items()],
             "employees": people}, skipped
+
+
+def _post(payload, timeout) -> dict:
+    resp = requests.post(settings.TASKS_SYNC_URL, json=payload, timeout=timeout,
+                         headers={"Authorization": f"Bearer {settings.TASKS_SYNC_TOKEN}"})
+    if resp.status_code != 200:
+        raise RuntimeError(f"tasks sync answered {resp.status_code}")
+    return resp.json()
 
 
 def push() -> dict:
     """Sends everyone; returns the tasks system's counts (raises on failure)."""
     payload, skipped = build_payload()
-    resp = requests.post(settings.TASKS_SYNC_URL, json=payload, timeout=120,
-                         headers={"Authorization": f"Bearer {settings.TASKS_SYNC_TOKEN}"})
-    if resp.status_code != 200:
-        raise RuntimeError(f"tasks sync answered {resp.status_code}")
-    return {**resp.json(), "sent": len(payload["employees"]), "no_address": skipped}
+    return {**_post(payload, 120), "sent": len(payload["employees"]), "no_address": skipped}
+
+
+def before_removal(user) -> dict | None:
+    """Built before an account is deleted or purged here (afterwards it has no address):
+    the same person, switched off — sent with `send_prepared` once the removal is saved."""
+    if not enabled():
+        return None
+    payload, _ = build_payload([user.id])
+    for e in payload["employees"]:
+        e["is_active"] = False
+    return payload if payload["employees"] else None
+
+
+def send_prepared(payload) -> str:
+    if not payload:
+        return "off" if not enabled() else "sent"
+    try:
+        _post(payload, 15)
+        return "sent"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("tasks sync of a removal failed: %s", type(exc).__name__)
+        return "failed"
+
+
+def send_users(user_ids) -> str:
+    """Sends these people now, after an administrator's change: "sent", "failed"
+    (the tasks system did not take it — `sync_tasks_staff` catches up), "no_address"
+    or "off". Never raises: the change here is already saved."""
+    if not enabled():
+        return "off"
+    ids = [str(i) for i in user_ids if i]
+    if not ids:
+        return "sent"
+    try:
+        payload, skipped = build_payload(ids)
+        if not payload["employees"]:
+            return "no_address" if skipped else "sent"
+        _post(payload, 15)
+        return "sent"
+    except Exception as exc:  # noqa: BLE001 — logged without the payload
+        logger.warning("tasks sync of %d failed: %s", len(ids), type(exc).__name__)
+        return "failed"

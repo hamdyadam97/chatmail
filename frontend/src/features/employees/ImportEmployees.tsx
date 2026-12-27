@@ -5,7 +5,7 @@ import { Button, Label } from '../../shared/ui';
 import { ApiError, toUserMessage } from '../../shared/api';
 import { saveBlob } from '../../shared/lib/download';
 import { cn } from '../../shared/lib/cn';
-import { adminApi, type ImportResult, type ImportRow } from '../admin/api';
+import { adminApi, TASKS_SYNC_WARNING, type ImportResult, type ImportRow } from '../admin/api';
 import { Modal } from '../admin/components';
 
 /** نص الخلية في CSV: بين علامتي تنصيص، ومنع حقن الصيغ في Excel. */
@@ -121,6 +121,11 @@ export function ImportEmployees({ onClose, onDone }: { onClose: () => void; onDo
               <p className="text-sm text-gray-700">
                 {result.applied ? 'أُنشئت الفروع: ' : 'ستُنشأ الفروع: '}
                 {result.new_branches.join('، ')}
+              </p>
+            )}
+            {result.applied && result.tasks_sync === 'failed' && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status" data-testid="tasks-sync-warning">
+                {TASKS_SYNC_WARNING.failed}
               </p>
             )}
             {result.applied && result.shared_temp_password && (

@@ -174,7 +174,7 @@ export const adminApi = {
     phone: string;
     optional_email?: string | null;
     membership?: { institute_id: string; branch_id?: string | null; department_id?: string | null; job_title?: string; employment_type?: EmploymentType };
-  }) => apiFetch<{ id: string; temp_password?: string }>('/users/', { method: 'POST', body }),
+  }) => apiFetch<{ id: string; temp_password?: string; tasks_sync?: TasksSync }>('/users/', { method: 'POST', body }),
   /** الاسم الذي يراه الجميع = الاسم الأول + اسم العائلة. */
   rename: (id: string, firstName: string, lastName: string) =>
     apiFetch<unknown>(`/users/${id}/`, { method: 'PATCH', body: { first_name: firstName, last_name: lastName } }),
@@ -301,4 +301,13 @@ export interface ImportResult {
   rows: ImportRow[];
   shared_temp_password: string | null;
   new_branches: string[];
+  tasks_sync?: TasksSync | null;
 }
+
+/** إرسال الموظف لـ«صرخة – المهام» لحظة ما الأدمن ينشئه أو يعدّله (قرار 2026-12-27). */
+export type TasksSync = 'sent' | 'failed' | 'no_address' | 'off';
+
+export const TASKS_SYNC_WARNING: Partial<Record<TasksSync, string>> = {
+  failed: 'اتحفظ هنا، بس ما وصلش لنظام المهام (ممكن يكون واقف). هيتبعت لما مدير النظام يشغّل أمر النقل sync_tasks_staff.',
+  no_address: 'اتحفظ هنا، بس ما اتبعتش لنظام المهام: اسم المستخدم ما ينفعش يبقى عنوان بريد.',
+};

@@ -174,6 +174,9 @@ class AssignmentListCreateView(APIView):
                 add_observer_to_all(assignment.user)
         if not created:
             raise serializers.ValidationError({"role_code": "الموظف يحمل هذا الدور في هذا النطاق بالفعل."})
+        from apps.accounts import tasks_sync
+
+        tasks_sync.send_users([data["user"].id])
         body = AssignmentReadSerializer(created, many=True).data
         return Response(body[0] if len(body) == 1 else body, status=status.HTTP_201_CREATED)
 
@@ -195,7 +198,11 @@ class AssignmentRevokeView(APIView):
             **request_context(request),
             metadata={"user": assignment.user.username, "role": assignment.role.code},
         )
+        user_id = assignment.user_id
         assignment.delete()
+        from apps.accounts import tasks_sync
+
+        tasks_sync.send_users([user_id])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

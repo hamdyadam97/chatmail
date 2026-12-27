@@ -9,10 +9,12 @@ import { saveBlob } from '../../shared/lib/download';
 import {
   adminApi,
   EMPLOYMENT_LABELS,
+  TASKS_SYNC_WARNING,
   unitLabel,
   type EmploymentType,
   type ManagedFilters,
   type ManagedUser,
+  type TasksSync,
   type UnitChoice,
 } from '../admin/api';
 import { Modal, UnitPicker, useOrg } from '../admin/components';
@@ -56,6 +58,7 @@ function CreateEmployee({ onClose, onCreated }: { onClose: () => void; onCreated
   const [employment, setEmployment] = useState<EmploymentType>('full_time');
   const [error, setError] = useState<string | null>(null);
   const [temp, setTemp] = useState<string | null>(null);
+  const [tasksSync, setTasksSync] = useState<TasksSync | undefined>();
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const create = useMutation({
@@ -76,6 +79,7 @@ function CreateEmployee({ onClose, onCreated }: { onClose: () => void; onCreated
           employment_type: employment,
         },
       });
+      setTasksSync(user.tasks_sync);
       // الخادم يعيد الكلمة المؤقتة الموحدة إن كانت مضبوطة، وإلا نُصدر واحدة عشوائية.
       if (user.temp_password) return { temp_password: user.temp_password };
       return adminApi.resetPassword(user.id);
@@ -93,6 +97,11 @@ function CreateEmployee({ onClose, onCreated }: { onClose: () => void; onCreated
         <div className="space-y-4">
           <p className="text-sm text-gray-700">أُنشئ الحساب. لا يحتاج الموظف بريدًا إلكترونيًا.</p>
           <TempPassword value={temp} />
+          {tasksSync && TASKS_SYNC_WARNING[tasksSync] && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status" data-testid="tasks-sync-warning">
+              {TASKS_SYNC_WARNING[tasksSync]}
+            </p>
+          )}
           <div className="flex justify-end">
             <Button onClick={onClose}>تم</Button>
           </div>

@@ -28,6 +28,7 @@ from apps.audit.services import log, request_context
 from apps.authorization.services import active_assignments, grant_default_role, has_permission
 from apps.org.models import Branch, Department, EmployeeMembership, Institute
 
+from .. import tasks_sync
 from ..models import User
 from .services import revoke_all_user_sessions
 from .user_views import _scope_unit_for_user
@@ -305,7 +306,8 @@ class MembershipsView(APIView):
                 grant_default_role(target, m.institute, granted_by=request.user, request=request)
             _deliver_announcements(target, request.user)
         _audit(request, "membership_added", target, membership_id=str(m.id), is_primary=m.is_primary)
-        return Response(_membership_dict(m), status=status.HTTP_201_CREATED)
+        return Response({**_membership_dict(m), "tasks_sync": tasks_sync.send_users([target.id])},
+                        status=status.HTTP_201_CREATED)
 
 
 class MembershipDetailSerializer(serializers.Serializer):
@@ -355,7 +357,7 @@ class MembershipDetailView(APIView):
                 m.save(update_fields=["ended_on"])
         _audit(request, "membership_changed", target, membership_id=str(m.id),
                ops=sorted(k for k, v in d.items() if v not in (None, False)))
-        return Response(_membership_dict(m))
+        return Response({**_membership_dict(m), "tasks_sync": tasks_sync.send_users([target.id])})
 
 
 class TransferView(APIView):
@@ -382,7 +384,8 @@ class TransferView(APIView):
             _deliver_announcements(target, request.user)
         _audit(request, "employee_transferred", target,
                from_membership=str(current.id) if current else None, to_membership=str(new.id))
-        return Response(_membership_dict(new), status=status.HTTP_201_CREATED)
+        return Response({**_membership_dict(new), "tasks_sync": tasks_sync.send_users([target.id])},
+                        status=status.HTTP_201_CREATED)
 
 
 class RevokeSessionsView(APIView):
@@ -462,6 +465,7 @@ class EmployeeImportView(APIView):
         return Response({
             "applied": applied, "created": created, "rows": out, "shared_temp_password": shared,
             "new_branches": new_branch_names,
+            "tasks_sync": tasks_sync.send_users([p["user_id"] for p in rows if p.get("user_id")]) if created else None,
         })
 
 

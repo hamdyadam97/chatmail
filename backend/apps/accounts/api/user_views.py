@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from apps.audit.services import log, primary_org_scope, request_context
 from apps.authorization.services import grant_default_role, has_permission
 
+from .. import tasks_sync
 from ..models import Honorific, Position, User
 from ..password_policy import generate_temp_password, validate_password_policy
 from .serializers import (
@@ -255,6 +256,7 @@ class UserDirectoryView(APIView):
             metadata={"unit_type": type(unit).__name__ if unit is not None else "central"},
         )
         body = DirectoryUserSerializer(user).data
+        body["tasks_sync"] = tasks_sync.send_users([user.id])
         if shared_temp:
             # Shown once to the creating admin; never logged or audited.
             body["temp_password"] = shared_temp
@@ -361,7 +363,9 @@ class UserDetailView(APIView):
                 from apps.announcements.services import deliver_to_member
 
                 deliver_to_member(target, actor=request.user)
-        return Response(DirectoryUserSerializer(target).data)
+        body = DirectoryUserSerializer(target).data
+        body["tasks_sync"] = tasks_sync.send_users([target.id])
+        return Response(body)
 
     def delete(self, request, user_id):
         """Permanent deletion — only for an account never used (accounts.deletion)."""
@@ -374,6 +378,7 @@ class UserDetailView(APIView):
         if target.id == request.user.id:
             raise PermissionDenied("لا يمكنك حذف حسابك.")
         username, target_id = target.username, target.id
+        removal = tasks_sync.before_removal(target)
         with transaction.atomic():
             used = delete_unused(target)
             if used:
@@ -391,6 +396,7 @@ class UserDetailView(APIView):
                 **request_context(request),
                 metadata={"username": username},
             )
+        tasks_sync.send_prepared(removal)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -416,6 +422,7 @@ class PurgeUserView(APIView):
         if str(body.get("confirm_username") or "").strip() != target.username:
             raise ValidationError({"confirm_username": "اكتب اسم المستخدم كما هو للتأكيد."})
         username = target.username
+        removal = tasks_sync.before_removal(target)
         with transaction.atomic():
             counts = purge(target)
             log(
@@ -427,6 +434,7 @@ class PurgeUserView(APIView):
                 **request_context(request),
                 metadata={"username": username, **counts},
             )
+        tasks_sync.send_prepared(removal)
         return Response({"purged": True, **counts})
 
 
