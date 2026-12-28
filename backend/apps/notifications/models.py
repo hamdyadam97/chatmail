@@ -80,6 +80,8 @@ class Notification(models.Model):
         ("task_order_late", "تكليف بإنشاء مهمة بلا تفاعل"),
         ("task_order_created", "أُنشئت المهمة المطلوبة"),
         ("task_order_decision", "قرار على تكليف بإنشاء مهمة"),
+        ("task_order_comment", "تعليق على تكليف بإنشاء مهمة"),
+        ("task_order_question", "استفسار على تكليف بإنشاء مهمة"),
         ("approval_receipt_correction_requested", "طلب تصحيح إيصال تنفيذ"),
         ("approval_receipt_correction_approved", "اعتماد تصحيح إيصال تنفيذ"),
         ("approval_receipt_correction_rejected", "رفض تصحيح إيصال تنفيذ"),

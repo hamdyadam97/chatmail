@@ -91,6 +91,8 @@ class TaskOrderEvent(models.Model):
         ("decision", "قرار صاحب التكليف"),
         ("created", "تم إنشاء المهمة"),
         ("replaced", "نُقل التكليف لموظف آخر"),
+        ("comment", "تعليق"),
+        ("question", "استفسار"),
     ]
     DECISIONS = [
         ("guidance", "توجيه"),

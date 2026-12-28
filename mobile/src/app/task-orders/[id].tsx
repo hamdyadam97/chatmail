@@ -9,7 +9,8 @@ import { Text, TextInput } from '@/components/Text';
 import { ConfirmTaskButton, TaskOrderChip } from '@/components/taskOrders';
 import { Button, Empty, Header, Loading, T, success, tap } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { taskOrdersApi, decisionText, DECISION_LABEL, EVENT_LABEL, type TaskDecision, type TaskOrder } from '@/lib/taskOrders';
+import { useAuth } from '@/lib/auth';
+import { taskOrdersApi, decisionText, DECISION_LABEL, DISCUSSION_KINDS, EVENT_LABEL, type TaskDecision, type TaskOrder } from '@/lib/taskOrders';
 import { fullDate } from '@/lib/format';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
@@ -120,6 +121,76 @@ function ReassignPanel({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => 
   );
 }
 
+/** «النقاش»: بين صاحب التكليف والمكلَّف فقط، قبل إنشاء المهمة وبعده. لا يوقف المهلة. */
+function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => void }) {
+  const { user } = useAuth();
+  const [text, setText] = useState('');
+  const [question, setQuestion] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const me = String(user?.id ?? '');
+  const other = me === o.ordered_by.id ? o.assignee : o.ordered_by;
+  const messages = (o.events ?? []).filter((e) => DISCUSSION_KINDS.includes(e.kind));
+  if (!messages.length && !o.can_comment) return null;
+  const send = async () => {
+    setBusy(true);
+    try {
+      const x = await taskOrdersApi.comment(o.id, text.trim(), question);
+      success();
+      setText('');
+      setQuestion(false);
+      onDone(x);
+    } catch (err) {
+      Alert.alert('تعذر الإرسال', errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={styles.card}>
+      <T style={styles.section}>النقاش</T>
+      <T style={styles.meta}>بينك وبين {other.full_name} فقط. لا يوقف المهلة.</T>
+      {!!o.question_waiting && (
+        <View style={styles.waiting}>
+          <Ionicons name="help-circle-outline" size={18} color={colors.navy} />
+          <T style={{ flex: 1, fontSize: font.small, color: colors.navy, fontWeight: '700' }}>
+            {o.question_waiting === 'me' ? 'استفسار بانتظار ردك' : `بانتظار رد ${other.full_name} على استفسارك`}
+          </T>
+        </View>
+      )}
+      {messages.map((e) => {
+        const mine = e.actor?.id === me;
+        return (
+          <View key={e.id} style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
+            <T style={styles.meta}>
+              {e.actor?.full_name}
+              {e.kind === 'question' ? ' · استفسار' : ''} · {fullDate(e.created_at)}
+            </T>
+            <T style={{ fontSize: font.body, color: colors.text }}>{e.note}</T>
+          </View>
+        );
+      })}
+      {o.can_comment && (
+        <>
+          <NoteInput value={text} onChange={setText} placeholder={`رسالة إلى ${other.full_name}`} />
+          <Pressable
+            onPress={() => {
+              tap();
+              setQuestion((q) => !q);
+            }}
+            style={{ flexDirection: row, alignItems: 'center', gap: 8 }}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: question }}
+          >
+            <Ionicons name={question ? 'checkbox' : 'square-outline'} size={22} color={colors.navy} />
+            <T style={{ fontSize: font.small, color: colors.text }}>استفسار (ينتظر رد {other.full_name})</T>
+          </Pressable>
+          <Button title="إرسال" icon="send" loading={busy} disabled={!text.trim()} onPress={send} />
+        </>
+      )}
+    </View>
+  );
+}
+
 export default function TaskOrderDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [o, setO] = useState<TaskOrder | null>(null);
@@ -178,10 +249,11 @@ export default function TaskOrderDetail() {
 
         {o.can_decide && <DecidePanel o={o} onDone={setO} />}
         {o.can_reassign && <ReassignPanel o={o} onDone={(x) => router.replace(`/task-orders/${x.id}`)} />}
+        <Discussion o={o} onDone={setO} />
 
         <View style={styles.card}>
           <T style={styles.section}>السجل</T>
-          {o.events?.map((e) => (
+          {o.events?.filter((e) => !DISCUSSION_KINDS.includes(e.kind)).map((e) => (
             <View key={e.id} style={styles.event}>
               <T style={{ fontWeight: '700', fontSize: font.small, color: e.kind === 'late' ? colors.danger : colors.text }}>
                 {e.kind === 'decision' ? `${EVENT_LABEL.decision}: ${decisionText(e)}` : EVENT_LABEL[e.kind]}
@@ -204,6 +276,10 @@ const styles = StyleSheet.create({
   body: { fontSize: font.body, color: colors.text, backgroundColor: colors.bg, padding: 10, borderRadius: radius.md },
   card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 14, gap: 10 },
   section: { fontWeight: '800', fontSize: font.body },
+  waiting: { flexDirection: row, alignItems: 'center', gap: 6, backgroundColor: colors.navySoft, borderRadius: radius.md, padding: 10 },
+  bubble: { borderRadius: radius.md, padding: 10, gap: 4, maxWidth: '88%' },
+  mine: { alignSelf: 'flex-start', backgroundColor: colors.navySoft },
+  theirs: { alignSelf: 'flex-end', backgroundColor: colors.chip },
   event: { borderRightWidth: 2, borderColor: colors.border, paddingHorizontal: 10, gap: 4 },
   noteInput: {
     minHeight: 80,

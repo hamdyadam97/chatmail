@@ -265,3 +265,54 @@ def test_the_manager_may_keep_the_task_for_himself(api_client, org):
     mail = TaskOrder.objects.get(id=r.json()["id"]).correspondence
     body = api_client.get(f"{CORR_URL}{mail.id}/", **org["h"]["to_creator"]).json()["content"]["body"]
     assert org["to_ex"].shown_name in body
+
+
+def test_discussion_between_the_two_sides_only(api_client, org):
+    """«النقاش» (user decision 2026-12-28): inside the order only, between whoever gave
+    it and whoever must create the task — not the performer, not the conversation.
+    An «استفسار» waits for the other side's answer; the limits keep running."""
+    h = org["h"]
+    first = _mail(api_client, org)
+    oid = _order(api_client, org, first["id"], performer_id=str(org["to_worker"].id)).json()["id"]
+    order = TaskOrder.objects.get(id=oid)
+    due = order.escalate_at
+    say = lambda who, **body: api_client.post(f"{API}{oid}/comment/", body, format="json", **h[who])  # noqa: E731
+
+    r = say("to_creator", text="هل المهمة باسمي أم باسم المنفذ؟", question=True)
+    assert r.status_code == 200, r.content
+    assert r.json()["question_waiting"] == "other" and r.json()["can_comment"]
+    assert "task_order_question" in _kinds(org["to_ex"])
+    mine = api_client.get(f"{API}{oid}/", **h["to_ex"]).json()
+    assert mine["question_waiting"] == "me" and mine["comments"] == 1
+    assert [e["note"] for e in mine["events"] if e["kind"] == "question"] == ["هل المهمة باسمي أم باسم المنفذ؟"]
+    assert next(o for o in api_client.get(API, **h["to_ex"]).json() if o["id"] == oid)["question_waiting"] == "me"
+
+    # Nobody else: the performer, the employee who wrote the mail, an outsider.
+    for who in ("to_worker", "to_emp", "to_new"):
+        assert say(who, text="تدخل").status_code == 403
+        assert api_client.get(f"{API}{oid}/", **h[who]).status_code == 403
+    assert say("to_ex", text="   ").status_code == 400
+
+    r = say("to_ex", text="باسم المنفذ، وأنت تنشئها.")
+    assert r.status_code == 200 and r.json()["question_waiting"] is None
+    assert "task_order_comment" in _kinds(org["to_creator"])
+    order.refresh_from_db()
+    assert order.escalate_at == due and order.status == "open"  # the limits keep running
+
+    # Sealed; nothing readable in notifications or audit.
+    ev = order.events.filter(kind="comment").get()
+    assert "المنفذ".encode() not in bytes(ev.note_enc)
+    assert not Notification.objects.filter(kind__startswith="task_order_", title_generic__contains="المنفذ").exists()
+    assert list(AuditLog.objects.filter(action="task_order_comment").values_list("metadata", flat=True)) == [
+        {"question": True}, {"question": False}]
+
+    # Still open after «تم إنشاء المهمة».
+    assert api_client.post(f"{API}{oid}/created/", {}, format="json", **h["to_creator"]).status_code == 200
+    assert say("to_creator", text="رقم المهمة على البرنامج 12").status_code == 200
+    assert say("to_ex", text="تمام، متابع").status_code == 200
+
+    # Moved to another employee: the old order is closed to messages.
+    other = _order(api_client, org, first["id"], assignee="to_worker").json()["id"]
+    api_client.post(f"{API}{other}/reassign/", {"assignee_id": str(org["to_new"].id)}, format="json", **h["to_ex"])
+    r = api_client.post(f"{API}{other}/comment/", {"text": "؟"}, format="json", **h["to_worker"])
+    assert r.status_code == 403

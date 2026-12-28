@@ -357,6 +357,51 @@ def reassign(user, order, *, assignee_id) -> TaskOrder:
     return new
 
 
+def other_side(order, user) -> int:
+    return order.assignee_id if user.id == order.ordered_by_id else order.ordered_by_id
+
+
+def can_comment(user, order) -> bool:
+    """Its two sides, before and after the task is created; not once moved to another employee."""
+    return is_party(user, order) and order.status != "replaced"
+
+
+def waiting_question(order, events=None):
+    """Who has to answer an «استفسار»: the other side of the latest question that
+    nobody on that side answered yet (any later message of theirs answers it). None if none."""
+    asker = None
+    for e in events if events is not None else order.events.order_by("created_at"):
+        if e.kind not in ("comment", "question") or e.actor_id is None:
+            continue
+        if asker is not None and e.actor_id != asker:
+            asker = None  # answered
+        if e.kind == "question":
+            asker = e.actor_id
+    if asker is None:
+        return None
+    return order.assignee_id if asker == order.ordered_by_id else order.ordered_by_id
+
+
+def comment(user, order, *, text: str, question: bool = False) -> TaskOrder:
+    """«النقاش»: a message between the order's two sides only, sealed on the order.
+    Does not stop or move the order's limits."""
+    if not can_comment(user, order):
+        raise PermissionDenied("Only the order's two sides, unless it moved to another employee.")
+    text = clean_note(text)
+    if not text:
+        raise ValidationError({"text": "اكتب الرسالة."})
+    kind = "question" if question else "comment"
+    with transaction.atomic():
+        # Under the row lock, so it cannot land on an order being moved to another employee.
+        if not TaskOrder.objects.select_for_update(of=("self",)).filter(pk=order.pk).exclude(status="replaced").exists():
+            raise Conflict("نُقل التكليف لموظف آخر.")
+        _record(order, kind, user, note=text)
+        notify([other_side(order, user)], f"task_order_{kind}", ref_type=REF, ref_id=order.id, actor=user)
+        log(actor=user, action="task_order_comment", target_type=REF, target_id=order.id,
+            metadata={"question": question})
+    return order
+
+
 # --- every minute (with the user reminders) ------------------------------------------
 
 def sweep(now=None) -> dict:

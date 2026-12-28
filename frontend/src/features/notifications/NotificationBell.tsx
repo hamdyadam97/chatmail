@@ -53,6 +53,8 @@ const INVALIDATES: Record<string, string[][]> = {
   task_order_late: [['task-orders']],
   task_order_created: [['task-orders']],
   task_order_decision: [['task-orders']],
+  task_order_comment: [['task-orders']],
+  task_order_question: [['task-orders']],
   branch_meeting_due: [['branch-meetings']],
   branch_meeting_started: [['branch-meetings']],
   branch_meeting_remind: [['branch-meetings']],

@@ -2,13 +2,23 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, ListPlus } from 'lucide-react';
+import { AlertTriangle, ArrowRight, HelpCircle, ListPlus, MessageSquare } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker, formatDate } from '../correspondence/components';
+import { useAuth } from '../auth/AuthContext';
 import { ConfirmButton, TaskStatusPill, useTaskOrderMeta } from './components';
-import { decisionText, DECISION_LABEL, EVENT_LABEL, taskOrdersApi, type TaskDecision, type TaskOrder, type TaskOrderSettings } from './api';
+import {
+  decisionText,
+  DECISION_LABEL,
+  DISCUSSION_KINDS,
+  EVENT_LABEL,
+  taskOrdersApi,
+  type TaskDecision,
+  type TaskOrder,
+  type TaskOrderSettings,
+} from './api';
 
 const FILTERS: Array<[string, string]> = [
   ['', 'الكل'],
@@ -60,7 +70,14 @@ export function TaskOrdersPage() {
             <Link key={o.id} to={`/task-orders/${o.id}`} className="block px-4 py-3 hover:bg-gray-50" data-testid="to-row">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-gray-900">{o.title || '(بلا عنوان)'}</span>
-                <TaskStatusPill o={o} />
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {o.question_waiting === 'me' && (
+                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800" data-testid="to-question-badge">
+                      استفسار بانتظار ردك
+                    </span>
+                  )}
+                  <TaskStatusPill o={o} />
+                </span>
               </div>
               <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                 <span>من {o.ordered_by.full_name}</span>
@@ -173,6 +190,91 @@ function ReassignPanel({ o }: { o: TaskOrder }) {
   );
 }
 
+/** «النقاش»: بين صاحب التكليف والمكلَّف فقط، قبل إنشاء المهمة وبعده. لا يوقف المهلة. */
+function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => void }) {
+  const { user } = useAuth();
+  const [text, setText] = useState('');
+  const [question, setQuestion] = useState(false);
+  const iGave = String(user?.id ?? '') === o.ordered_by.id;
+  const other = iGave ? o.assignee : o.ordered_by;
+  const messages = (o.events ?? []).filter((e) => DISCUSSION_KINDS.includes(e.kind));
+  const send = useMutation({
+    mutationFn: () => taskOrdersApi.comment(o.id, text, question),
+    onSuccess: (x) => {
+      setText('');
+      setQuestion(false);
+      onDone(x);
+    },
+  });
+  if (!messages.length && !o.can_comment) return null;
+  return (
+    <Card className="space-y-3 p-4" data-testid="to-discussion">
+      <div>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+          <MessageSquare className="h-4 w-4 text-primary-700" />
+          النقاش
+        </h3>
+        <p className="mt-0.5 text-xs text-gray-500">بينك وبين {other.full_name} فقط. لا يوقف المهلة.</p>
+      </div>
+      {o.question_waiting && (
+        <p
+          className="flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900"
+          data-testid="to-question-waiting"
+          data-who={o.question_waiting}
+        >
+          <HelpCircle className="h-4 w-4 shrink-0" />
+          {o.question_waiting === 'me' ? 'استفسار بانتظار ردك' : `بانتظار رد ${other.full_name} على استفسارك`}
+        </p>
+      )}
+      {messages.length > 0 && (
+        <ol className="space-y-2">
+          {messages.map((e) => {
+            const mine = e.actor?.id === String(user?.id ?? '');
+            return (
+              <li
+                key={e.id}
+                className={cn('max-w-[85%] rounded-xl px-3 py-2 text-sm', mine ? 'ms-auto bg-primary-50' : 'me-auto bg-gray-100')}
+                data-testid="to-message"
+                data-kind={e.kind}
+              >
+                <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
+                  <span className="font-medium text-gray-800">{e.actor?.full_name}</span>
+                  {e.kind === 'question' && <span className="rounded bg-violet-100 px-1.5 text-violet-800">استفسار</span>}
+                  <span>{formatDate(e.created_at)}</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-gray-900">{e.note}</p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {o.can_comment && (
+        <div className="space-y-2">
+          <Label htmlFor="to-comment">رسالة إلى {other.full_name}</Label>
+          <textarea
+            id="to-comment"
+            rows={2}
+            maxLength={4000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-sm text-gray-800">
+              <input type="checkbox" className="accent-primary-600" checked={question} onChange={(e) => setQuestion(e.target.checked)} data-testid="to-question" />
+              استفسار (ينتظر رد {other.full_name})
+            </label>
+            <Button size="sm" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate()} data-testid="to-comment-send">
+              إرسال
+            </Button>
+          </div>
+          {send.isError && <p className="text-sm text-red-600">{toUserMessage(send.error, 'تعذر الإرسال')}</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
@@ -229,11 +331,12 @@ function TaskOrderDetail({ id }: { id: string }) {
 
       {o.can_decide && <DecidePanel o={o} onDone={done} />}
       {o.can_reassign && <ReassignPanel o={o} />}
+      <Discussion o={o} onDone={done} />
 
       <Card className="p-4">
         <h3 className="mb-3 text-sm font-semibold text-gray-900">السجل</h3>
         <ol className="space-y-3">
-          {o.events?.map((e) => (
+          {o.events?.filter((e) => !DISCUSSION_KINDS.includes(e.kind)).map((e) => (
             <li key={e.id} className="border-s-2 border-gray-200 ps-3" data-testid="to-event" data-kind={e.kind}>
               <div className="flex flex-wrap items-center gap-x-2 text-sm">
                 <span className={cn('font-medium', e.kind === 'late' ? 'text-red-700' : 'text-gray-900')}>

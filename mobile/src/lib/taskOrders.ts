@@ -9,7 +9,9 @@ export interface TaskOrderUserRef {
 
 export type TaskOrderStatus = 'open' | 'created' | 'replaced';
 export type TaskDecision = 'guidance' | 'warning' | 'deduction' | 'extension';
-export type TaskEventKind = 'ordered' | 'late' | 'decision' | 'created' | 'replaced';
+export type TaskEventKind = 'ordered' | 'late' | 'decision' | 'created' | 'replaced' | 'comment' | 'question';
+/** «النقاش» بين صاحب التكليف والمكلَّف فقط. */
+export const DISCUSSION_KINDS: TaskEventKind[] = ['comment', 'question'];
 
 export interface TaskOrderEvent {
   id: string;
@@ -44,7 +46,11 @@ export interface TaskOrder {
   can_confirm?: boolean;
   can_decide?: boolean;
   can_reassign?: boolean;
+  can_comment?: boolean;
+  /** استفسار لم يُرد عليه: me = بانتظار ردي، other = بانتظار رد الطرف الآخر. */
+  question_waiting?: 'me' | 'other' | null;
   // التفاصيل فقط:
+  comments?: number;
   note?: string;
   events?: TaskOrderEvent[];
 }
@@ -69,6 +75,8 @@ export const EVENT_LABEL: Record<TaskEventKind, string> = {
   decision: 'قرار صاحب التكليف',
   created: 'تم إنشاء المهمة',
   replaced: 'نُقل التكليف لموظف آخر',
+  comment: 'تعليق',
+  question: 'استفسار',
 };
 
 export function decisionText(e: Pick<TaskOrderEvent, 'decision' | 'amount'>): string {
@@ -89,6 +97,8 @@ export const taskOrdersApi = {
   created: (id: string) => api<TaskOrder>(`/task-orders/${id}/created/`, { method: 'POST' }),
   decide: (id: string, body: { decision: TaskDecision; amount: number | null; note: string }) =>
     api<TaskOrder>(`/task-orders/${id}/decide/`, { method: 'POST', body }),
+  comment: (id: string, text: string, question: boolean) =>
+    api<TaskOrder>(`/task-orders/${id}/comment/`, { method: 'POST', body: { text, question } }),
   reassign: (id: string, assigneeId: string) =>
     api<TaskOrder>(`/task-orders/${id}/reassign/`, { method: 'POST', body: { assignee_id: assigneeId } }),
 };

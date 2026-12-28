@@ -4,7 +4,9 @@ import type { UserRef } from '../approvals/api';
 
 export type TaskOrderStatus = 'open' | 'created' | 'replaced';
 export type TaskDecision = 'guidance' | 'warning' | 'deduction' | 'extension';
-export type TaskEventKind = 'ordered' | 'late' | 'decision' | 'created' | 'replaced';
+export type TaskEventKind = 'ordered' | 'late' | 'decision' | 'created' | 'replaced' | 'comment' | 'question';
+/** «النقاش» بين صاحب التكليف والمكلَّف فقط. */
+export const DISCUSSION_KINDS: TaskEventKind[] = ['comment', 'question'];
 
 export interface TaskOrderEvent {
   id: string;
@@ -39,7 +41,11 @@ export interface TaskOrder {
   can_confirm?: boolean;
   can_decide?: boolean;
   can_reassign?: boolean;
+  can_comment?: boolean;
+  /** استفسار لم يُرد عليه: me = بانتظار ردي، other = بانتظار رد الطرف الآخر. */
+  question_waiting?: 'me' | 'other' | null;
   // التفاصيل فقط:
+  comments?: number;
   note?: string;
   events?: TaskOrderEvent[];
 }
@@ -73,6 +79,8 @@ export const EVENT_LABEL: Record<TaskEventKind, string> = {
   decision: 'قرار صاحب التكليف',
   created: 'تم إنشاء المهمة',
   replaced: 'نُقل التكليف لموظف آخر',
+  comment: 'تعليق',
+  question: 'استفسار',
 };
 
 export function decisionText(e: Pick<TaskOrderEvent, 'decision' | 'amount'>): string {
@@ -94,6 +102,7 @@ export const taskOrdersApi = {
     post<TaskOrder>('', body),
   created: (id: string) => post<TaskOrder>(`${id}/created/`),
   decide: (id: string, body: { decision: TaskDecision; amount: number | null; note: string }) => post<TaskOrder>(`${id}/decide/`, body),
+  comment: (id: string, text: string, question: boolean) => post<TaskOrder>(`${id}/comment/`, { text, question }),
   reassign: (id: string, assigneeId: string) => post<TaskOrder>(`${id}/reassign/`, { assignee_id: assigneeId }),
   settings: () => apiFetch<TaskOrderSettings>('/task-orders/settings/'),
   saveSettings: (body: TaskOrderSettings) => apiFetch<TaskOrderSettings>('/task-orders/settings/', { method: 'PUT', body }),

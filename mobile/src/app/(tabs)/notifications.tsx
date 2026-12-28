@@ -50,6 +50,8 @@ const ICONS: Record<string, IconName> = {
   task_order_late: 'warning-outline',
   task_order_created: 'checkmark-done-outline',
   task_order_decision: 'hammer-outline',
+  task_order_comment: 'chatbubble-ellipses-outline',
+  task_order_question: 'help-circle-outline',
   branch_meeting_due: 'people-outline',
   branch_meeting_started: 'people',
   branch_meeting_remind: 'timer-outline',

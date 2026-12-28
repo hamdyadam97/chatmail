@@ -92,6 +92,7 @@ export default function TaskOrders() {
                 </T>
                 <TaskOrderChip o={o} />
               </View>
+              {o.question_waiting === 'me' && <T style={styles.question}>استفسار بانتظار ردك</T>}
               <T style={styles.meta}>
                 من {o.ordered_by.full_name} · ينشئها {o.assignee.full_name}
                 {o.performer ? ` · ينجزها ${o.performer.full_name}` : ''} · {shortDate(o.created_at)}
@@ -105,6 +106,7 @@ export default function TaskOrders() {
 }
 
 const styles = StyleSheet.create({
+  question: { alignSelf: 'flex-start', fontSize: font.tiny, fontWeight: '700', color: colors.navy, backgroundColor: colors.navySoft, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
   filters: { gap: 8, paddingHorizontal: 16, paddingVertical: 10 },
   filter: { paddingHorizontal: 14, height: 34, borderRadius: 17, justifyContent: 'center', backgroundColor: colors.chip },
   filterText: { fontSize: font.small, fontWeight: '700', color: colors.textSoft },

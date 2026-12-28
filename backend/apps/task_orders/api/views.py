@@ -61,7 +61,11 @@ def order_dict(order, viewer, *, full: bool = False) -> dict:
         "can_confirm": services.can_confirm(viewer, order),
         "can_decide": services.can_decide(viewer, order),
         "can_reassign": services.can_reassign(viewer, order),
+        "can_comment": services.can_comment(viewer, order),
     })
+    events = sorted(order.events.all(), key=lambda e: e.created_at)  # prefetched in lists
+    waiting = services.waiting_question(order, events)
+    out["question_waiting"] = None if waiting is None else ("me" if waiting == viewer.id else "other")
     if full:
         out["note"] = services.note_of(order)
         out["events"] = [
@@ -69,6 +73,7 @@ def order_dict(order, viewer, *, full: bool = False) -> dict:
              "amount": e.amount, "note": services.note_of(e), "created_at": _iso(e.created_at)}
             for e in order.events.select_related("actor").order_by("created_at")
         ]
+        out["comments"] = sum(e.kind in ("comment", "question") for e in events)
     return out
 
 
@@ -112,7 +117,7 @@ class ListCreateView(APIView):
                 rows = rows.filter(status=st)
             elif st:
                 raise ValidationError({"status": "حالة غير معروفة."})
-        return Response([order_dict(o, request.user) for o in rows[:LIST_LIMIT]])
+        return Response([order_dict(o, request.user) for o in rows.prefetch_related("events")[:LIST_LIMIT]])
 
     def post(self, request):
         s = _OrderSerializer(data=request.data)
@@ -138,8 +143,14 @@ class _ReassignSerializer(serializers.Serializer):
     assignee_id = serializers.UUIDField()
 
 
+class _CommentSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=services.MAX_NOTE)
+    question = serializers.BooleanField(required=False, default=False)
+
+
 class ActionView(APIView):
-    """POST created | decide {decision, amount?, note?} | reassign {assignee_id} (answers the new order)"""
+    """POST created | decide {decision, amount?, note?} | reassign {assignee_id} (answers the new order)
+    | comment {text, question?} — «النقاش» between the two sides only"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, order_id, action):
@@ -154,6 +165,10 @@ class ActionView(APIView):
             s = _ReassignSerializer(data=request.data)
             s.is_valid(raise_exception=True)
             order_id = services.reassign(request.user, order, **s.validated_data).id
+        elif action == "comment":
+            s = _CommentSerializer(data=request.data)
+            s.is_valid(raise_exception=True)
+            services.comment(request.user, order, **s.validated_data)
         else:
             return Response({"detail": "إجراء غير معروف."}, status=status.HTTP_404_NOT_FOUND)
         return Response(order_dict(services.get_viewable(request.user, order_id), request.user, full=True))

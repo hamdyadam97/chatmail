@@ -59,6 +59,8 @@ export type NotificationKind =
   | 'task_order_late'
   | 'task_order_created'
   | 'task_order_decision'
+  | 'task_order_comment'
+  | 'task_order_question'
   | 'branch_meeting_due'
   | 'branch_meeting_started'
   | 'branch_meeting_remind'

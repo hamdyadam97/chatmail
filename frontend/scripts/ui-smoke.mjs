@@ -2603,6 +2603,39 @@ async function main() {
       check('إنشاء مهمة: محمد يجد التكليف ويؤكد «تم إنشاء المهمة»، ويرى المحادثة ورسالة التكليف في واردها (وإشعاران وتدقيق)',
         moListed && moCreated && moReads && moMail > 0 && db1, `listed=${moListed} created=${moCreated} reads=${moReads} mail=${moMail} db=${db1}`);
 
+      // «النقاش» بين خالد ومحمد فقط (وبعد إنشاء المهمة أيضًا): محمد يستفسر، وخالد يرى «بانتظار ردك» في القائمة والصفحة ويرد.
+      const moOrder = m2.locator('[data-testid="to-row"]', { hasText: toSubject }).first();
+      await m2.goto(`${UI}/task-orders`);
+      await moOrder.click({ timeout: 15000 }).catch(() => undefined);
+      await m2.fill('#to-comment', 'رقم المهمة على البرنامج 7 — هل أضيف المورد الثالث؟').catch(() => undefined);
+      await m2.getByTestId('to-question').check({ timeout: 5000 }).catch(() => undefined);
+      await m2.getByTestId('to-comment-send').click({ timeout: 10000 }).catch(() => undefined);
+      const askedWaits = await m2.locator('[data-testid="to-question-waiting"][data-who="other"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const mgOrder = mp.locator('[data-testid="to-row"]', { hasText: toSubject }).first();
+      await mp.goto(`${UI}/task-orders`);
+      const badge = await mgOrder.locator('[data-testid="to-question-badge"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await mgOrder.click({ timeout: 5000 }).catch(() => undefined);
+      const waitsForMe = await mp.locator('[data-testid="to-question-waiting"][data-who="me"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const asked = await mp.locator('[data-testid="to-message"][data-kind="question"]:has-text("المورد الثالث")').count().catch(() => 0);
+      await mp.fill('#to-comment', 'نعم، أضفه.').catch(() => undefined);
+      await mp.getByTestId('to-comment-send').click({ timeout: 10000 }).catch(() => undefined);
+      const answered = await mp.locator('[data-testid="to-message"]:has-text("نعم، أضفه.")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noLongerWaits = (await mp.getByTestId('to-question-waiting').count().catch(() => 1)) === 0;
+      await m2.reload();
+      const moSeesAnswer = await m2.locator('[data-testid="to-message"]:has-text("نعم، أضفه.")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      if (!(askedWaits && badge && waitsForMe && answered && moSeesAnswer)) console.log(`    لقطة: ${await shot(manager, 'to-discussion')}`);
+      const db1b = await runPython(
+        'from apps.task_orders.models import TaskOrder as O; from apps.notifications.models import Notification as N; '
+          + 'o = O.objects.get(assignee__username="mohamed", ordered_by__username="manager"); '
+          + 'q = o.events.get(kind="question"); assert "المورد".encode() not in bytes(q.note_enc); '
+          + 'assert N.objects.filter(user__username="manager", kind="task_order_question", ref_id=o.id).exists(); '
+          + 'assert N.objects.filter(user__username="mohamed", kind="task_order_comment", ref_id=o.id).exists(); '
+          + 'assert not N.objects.filter(kind__in=["task_order_question", "task_order_comment"]).exclude(user__username__in=["manager", "mohamed"]).exists()',
+      ).then(() => true).catch(() => false);
+      check('النقاش على التكليف: محمد يستفسر بعد الإنشاء، وخالد يرى «بانتظار ردك» ويرد، والرد يصل لمحمد وحده (مختوم)',
+        askedWaits && badge && waitsForMe && asked > 0 && answered && noLongerWaits && moSeesAnswer && db1b,
+        `asked=${askedWaits} badge=${badge} me=${waitsForMe} q=${asked} answered=${answered} cleared=${noLongerWaits} mo=${moSeesAnswer} db=${db1b}`);
+
       // خالد يكلّف سارة على المحادثة نفسها، ولا تؤكد حتى بعد المهلة.
       await mp.goto(sourceUrl);
       await mp.getByTestId('task-order-btn').click({ timeout: 15000 }).catch(() => undefined);
