@@ -12,6 +12,9 @@ import { errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { taskOrdersApi, decisionText, DECISION_LABEL, DISCUSSION_KINDS, EVENT_LABEL, type TaskDecision, type TaskOrder } from '@/lib/taskOrders';
 import { fullDate } from '@/lib/format';
+import { openAttachment } from '@/lib/files';
+import { pickFile, type LocalFile } from '@/lib/upload';
+import type { AttachmentMeta } from '@/lib/types';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
 
@@ -122,10 +125,30 @@ function ReassignPanel({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => 
 }
 
 /** «النقاش»: بين صاحب التكليف والمكلَّف فقط، قبل إنشاء المهمة وبعده. لا يوقف المهلة. */
+const MAX_FILES = 5;
+
+function FileRow({ meta }: { meta: AttachmentMeta }) {
+  return (
+    <Pressable
+      onPress={() => {
+        tap();
+        void openAttachment(meta).catch((err) => Alert.alert('تعذر فتح الملف', errorText(err)));
+      }}
+      style={({ pressed }) => [styles.file, { flexDirection: row }, pressed && { backgroundColor: colors.navySoft }]}
+    >
+      <Ionicons name="document-attach-outline" size={18} color={colors.navy} />
+      <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+        {meta.name}
+      </T>
+    </Pressable>
+  );
+}
+
 function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => void }) {
   const { user } = useAuth();
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
+  const [files, setFiles] = useState<LocalFile[]>([]);
   const [busy, setBusy] = useState(false);
   const me = String(user?.id ?? '');
   const other = me === o.ordered_by.id ? o.assignee : o.ordered_by;
@@ -134,10 +157,11 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
   const send = async () => {
     setBusy(true);
     try {
-      const x = await taskOrdersApi.comment(o.id, text.trim(), question);
+      const x = await taskOrdersApi.comment(o.id, text.trim(), question, files);
       success();
       setText('');
       setQuestion(false);
+      setFiles([]);
       onDone(x);
     } catch (err) {
       Alert.alert('تعذر الإرسال', errorText(err));
@@ -165,7 +189,10 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
               {e.actor?.full_name}
               {e.kind === 'question' ? ' · استفسار' : ''} · {fullDate(e.created_at)}
             </T>
-            <T style={{ fontSize: font.body, color: colors.text }}>{e.note}</T>
+            {!!e.note && <T style={{ fontSize: font.body, color: colors.text }}>{e.note}</T>}
+            {(e.files ?? []).map((f) => (
+              <FileRow key={f.id} meta={f} />
+            ))}
           </View>
         );
       })}
@@ -184,7 +211,28 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
             <Ionicons name={question ? 'checkbox' : 'square-outline'} size={22} color={colors.navy} />
             <T style={{ fontSize: font.small, color: colors.text }}>استفسار (ينتظر رد {other.full_name})</T>
           </Pressable>
-          <Button title="إرسال" icon="send" loading={busy} disabled={!text.trim()} onPress={send} />
+          {files.map((f, i) => (
+            <View key={`${f.uri}-${i}`} style={[styles.file, { flexDirection: row }]}>
+              <Ionicons name="document-outline" size={18} color={colors.textMuted} />
+              <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+                {f.name}
+              </T>
+              <Pressable onPress={() => setFiles((prev) => prev.filter((_, j) => j !== i))} hitSlop={10} accessibilityLabel={`شيل ${f.name}`}>
+                <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          ))}
+          {files.length < MAX_FILES && (
+            <Pressable
+              onPress={() => pickFile((f) => setFiles((prev) => [...prev, f].slice(0, MAX_FILES)))}
+              style={({ pressed }) => [styles.file, { flexDirection: row, justifyContent: 'center' }, pressed && { backgroundColor: colors.navySoft }]}
+              accessibilityRole="button"
+            >
+              <Ionicons name="attach" size={18} color={colors.navy} />
+              <T style={{ fontSize: font.small, color: colors.navy, fontWeight: '700' }}>إرفاق ملف أو صورة</T>
+            </Pressable>
+          )}
+          <Button title="إرسال" icon="send" loading={busy} disabled={!text.trim() && !files.length} onPress={send} />
         </>
       )}
     </View>
@@ -272,6 +320,7 @@ export default function TaskOrderDetail() {
 
 const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '800', lineHeight: 30 },
+  file: { alignItems: 'center', gap: 8, padding: 8, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, marginTop: 6 },
   meta: { fontSize: font.tiny, color: colors.textMuted },
   body: { fontSize: font.body, color: colors.text, backgroundColor: colors.bg, padding: 10, borderRadius: radius.md },
   card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: 14, gap: 10 },

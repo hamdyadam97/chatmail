@@ -2,11 +2,13 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, HelpCircle, ListPlus, MessageSquare } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Download, HelpCircle, ListPlus, MessageSquare, Paperclip, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker, formatDate } from '../correspondence/components';
+import { downloadAttachment } from '../correspondence/content';
+import type { AttachmentMeta } from '../correspondence/api';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmButton, TaskStatusPill, useTaskOrderMeta } from './components';
 import {
@@ -191,18 +193,45 @@ function ReassignPanel({ o }: { o: TaskOrder }) {
 }
 
 /** «النقاش»: بين صاحب التكليف والمكلَّف فقط، قبل إنشاء المهمة وبعده. لا يوقف المهلة. */
+function FileChip({ meta }: { meta: AttachmentMeta }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await downloadAttachment(meta);
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"
+      data-testid="to-message-file"
+    >
+      {busy ? <Spinner size="sm" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
+      <span className="truncate">{meta.name}</span>
+    </button>
+  );
+}
+
+const MAX_FILES = 5;
+
 function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => void }) {
   const { user } = useAuth();
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const iGave = String(user?.id ?? '') === o.ordered_by.id;
   const other = iGave ? o.assignee : o.ordered_by;
   const messages = (o.events ?? []).filter((e) => DISCUSSION_KINDS.includes(e.kind));
   const send = useMutation({
-    mutationFn: () => taskOrdersApi.comment(o.id, text, question),
+    mutationFn: () => taskOrdersApi.comment(o.id, text, question, files),
     onSuccess: (x) => {
       setText('');
       setQuestion(false);
+      setFiles([]);
       onDone(x);
     },
   });
@@ -242,7 +271,12 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
                   {e.kind === 'question' && <span className="rounded bg-violet-100 px-1.5 text-violet-800">استفسار</span>}
                   <span>{formatDate(e.created_at)}</span>
                 </div>
-                <p className="mt-1 whitespace-pre-wrap text-gray-900">{e.note}</p>
+                {e.note && <p className="mt-1 whitespace-pre-wrap text-gray-900">{e.note}</p>}
+                {(e.files ?? []).length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {(e.files ?? []).map((f) => <FileChip key={f.id} meta={f} />)}
+                  </div>
+                )}
               </li>
             );
           })}
@@ -259,14 +293,43 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
             onChange={(e) => setText(e.target.value)}
             className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
           />
+          {files.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5" data-testid="to-files">
+              {files.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-gray-100 py-1 pe-1 ps-2.5 text-xs text-gray-800">
+                  <span className="truncate">{f.name}</span>
+                  <button type="button" className="rounded p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-800" aria-label={`شيل ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 text-sm text-gray-800">
               <input type="checkbox" className="accent-primary-600" checked={question} onChange={(e) => setQuestion(e.target.checked)} data-testid="to-question" />
               استفسار (ينتظر رد {other.full_name})
             </label>
-            <Button size="sm" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate()} data-testid="to-comment-send">
-              إرسال
-            </Button>
+            <span className="flex items-center gap-2">
+              <label className={cn('inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 focus-within:ring-2 focus-within:ring-primary-500', files.length >= MAX_FILES && 'pointer-events-none opacity-50')}>
+                <Paperclip className="h-4 w-4" />
+                إرفاق ملف
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  disabled={files.length >= MAX_FILES}
+                  onChange={(e) => {
+                    setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, MAX_FILES));
+                    e.target.value = '';
+                  }}
+                  data-testid="to-file-input"
+                />
+              </label>
+              <Button size="sm" disabled={!text.trim() && !files.length} loading={send.isPending} onClick={() => send.mutate()} data-testid="to-comment-send">
+                إرسال
+              </Button>
+            </span>
           </div>
           {send.isError && <p className="text-sm text-red-600">{toUserMessage(send.error, 'تعذر الإرسال')}</p>}
         </div>

@@ -1,6 +1,7 @@
 /** `/api/v1/task-orders/*` — «إنشاء مهمة»: مدير يكلّف موظفًا بإنشاء مهمة على برنامج المهام بخصوص محادثة أو طلب. */
-import { apiFetch } from '../../shared/api';
+import { ApiError, apiFetch, rawFetch } from '../../shared/api';
 import type { UserRef } from '../approvals/api';
+import type { AttachmentMeta } from '../correspondence/api';
 
 export type TaskOrderStatus = 'open' | 'created' | 'replaced';
 export type TaskDecision = 'guidance' | 'warning' | 'deduction' | 'extension';
@@ -17,6 +18,8 @@ export interface TaskOrderEvent {
   amount: number | null;
   note: string;
   created_at: string;
+  /** ملفات رسالة النقاش — تتنزل للطرفين بس. */
+  files?: AttachmentMeta[];
 }
 
 export interface TaskOrder {
@@ -102,7 +105,17 @@ export const taskOrdersApi = {
     post<TaskOrder>('', body),
   created: (id: string) => post<TaskOrder>(`${id}/created/`),
   decide: (id: string, body: { decision: TaskDecision; amount: number | null; note: string }) => post<TaskOrder>(`${id}/decide/`, body),
-  comment: (id: string, text: string, question: boolean) => post<TaskOrder>(`${id}/comment/`, { text, question }),
+  comment: async (id: string, text: string, question: boolean, files: File[] = []): Promise<TaskOrder> => {
+    if (!files.length) return post<TaskOrder>(`${id}/comment/`, { text, question });
+    const form = new FormData();
+    form.append('text', text);
+    form.append('question', question ? 'true' : 'false');
+    for (const f of files) form.append('files', f, f.name);
+    const res = await rawFetch(`/task-orders/${id}/comment/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data as TaskOrder;
+  },
   reassign: (id: string, assigneeId: string) => post<TaskOrder>(`${id}/reassign/`, { assignee_id: assigneeId }),
   settings: () => apiFetch<TaskOrderSettings>('/task-orders/settings/'),
   saveSettings: (body: TaskOrderSettings) => apiFetch<TaskOrderSettings>('/task-orders/settings/', { method: 'PUT', body }),

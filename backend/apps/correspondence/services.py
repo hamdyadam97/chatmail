@@ -874,6 +874,11 @@ def can_download(user, stored_file) -> bool:
 
         if can_download_proof(user, stored_file):
             return True
+        # A file of a task order's discussion: the order's two sides.
+        from apps.task_orders.services import can_download_file as task_order_file
+
+        if task_order_file(user, stored_file):
+            return True
         # A file of an announcement (bound to its message): whoever reads the announcement.
         from apps.announcements.services import can_download_file
 

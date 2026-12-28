@@ -37,6 +37,7 @@ from .worktime import add_work_hours
 
 ORDER_ROLES = ("executive", "regional_manager", "branch_manager", "sys_admin")
 MAX_NOTE = 4000
+MAX_FILES = 5           # on one discussion message
 MAX_HOURS = 200
 MAX_DEDUCTION_DAYS = 30
 DECISIONS = dict(TaskOrderEvent.DECISIONS)
@@ -157,9 +158,9 @@ def clean_note(text) -> str:
     return str(text or "").strip()[:MAX_NOTE]
 
 
-def _record(order, kind, actor, *, note="", decision="", amount=None) -> None:
+def _record(order, kind, actor, *, note="", decision="", amount=None) -> TaskOrderEvent:
     event_id = uuid.uuid4()
-    TaskOrderEvent.objects.create(
+    return TaskOrderEvent.objects.create(
         id=event_id, order=order, kind=kind, actor=actor, decision=decision, amount=amount,
         note_enc=_seal(note, event_id),
     )
@@ -382,24 +383,38 @@ def waiting_question(order, events=None):
     return order.assignee_id if asker == order.ordered_by_id else order.ordered_by_id
 
 
-def comment(user, order, *, text: str, question: bool = False) -> TaskOrder:
-    """«النقاش»: a message between the order's two sides only, sealed on the order.
-    Does not stop or move the order's limits."""
+def comment(user, order, *, text: str = "", question: bool = False, files=()) -> TaskOrder:
+    """«النقاش»: a message between the order's two sides only, sealed on the order,
+    with files if any (`files`: [(bytes, name, mime)]). Does not stop or move the
+    order's limits."""
+    from apps.correspondence.services import store_blob
+
     if not can_comment(user, order):
         raise PermissionDenied("Only the order's two sides, unless it moved to another employee.")
     text = clean_note(text)
-    if not text:
-        raise ValidationError({"text": "اكتب الرسالة."})
+    files = [f for f in (files or []) if f[0]]
+    if len(files) > MAX_FILES:
+        raise ValidationError({"files": f"حتى {MAX_FILES} ملفات في الرسالة."})
+    if not text and not files:
+        raise ValidationError({"text": "اكتب الرسالة أو أرفق ملفًا."})
     kind = "question" if question else "comment"
     with transaction.atomic():
         # Under the row lock, so it cannot land on an order being moved to another employee.
         if not TaskOrder.objects.select_for_update(of=("self",)).filter(pk=order.pk).exclude(status="replaced").exists():
             raise Conflict("نُقل التكليف لموظف آخر.")
-        _record(order, kind, user, note=text)
+        event = _record(order, kind, user, note=text)
+        if files:
+            event.files.set([store_blob(user, data, name=name, mime=mime) for data, name, mime in files])
         notify([other_side(order, user)], f"task_order_{kind}", ref_type=REF, ref_id=order.id, actor=user)
         log(actor=user, action="task_order_comment", target_type=REF, target_id=order.id,
-            metadata={"question": question})
+            metadata={"question": question, "files": len(files)})
     return order
+
+
+def can_download_file(user, stored_file) -> bool:
+    """A file of the discussion: the order's two sides."""
+    return TaskOrderEvent.objects.filter(files=stored_file).filter(
+        Q(order__ordered_by=user) | Q(order__assignee=user)).exists()
 
 
 # --- every minute (with the user reminders) ------------------------------------------

@@ -2636,6 +2636,34 @@ async function main() {
         askedWaits && badge && waitsForMe && asked > 0 && answered && noLongerWaits && moSeesAnswer && db1b,
         `asked=${askedWaits} badge=${badge} me=${waitsForMe} q=${asked} answered=${answered} cleared=${noLongerWaits} mo=${moSeesAnswer} db=${db1b}`);
 
+      // ملف في النقاش (2026-12-28): خالد يرفق ملفًا من غير نص، ومحمد ينزّله؛ والملف مختوم وللطرفين بس.
+      {
+        await mp.setInputFiles('[data-testid="to-file-input"]', { name: 'قائمة الموردين.txt', mimeType: 'text/plain', buffer: Buffer.from('supplier-list-ok') }).catch(() => undefined);
+        const picked = await mp.locator('[data-testid="to-files"]:has-text("قائمة الموردين.txt")').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+        await mp.getByTestId('to-comment-send').click({ timeout: 10000 }).catch(() => undefined);
+        const sent = await mp.locator('[data-testid="to-message"] [data-testid="to-message-file"]:has-text("قائمة الموردين.txt")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        await m2.reload();
+        const chip = m2.locator('[data-testid="to-message"] [data-testid="to-message-file"]:has-text("قائمة الموردين.txt")').first();
+        await chip.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const [dl] = await Promise.all([m2.waitForEvent('download', { timeout: 20000 }).catch(() => null), chip.click().catch(() => undefined)]);
+        let content = '';
+        if (dl) {
+          const file = path.join(ARTIFACTS, 'task-order-file.txt');
+          await dl.saveAs(file);
+          const { readFileSync } = await import('node:fs');
+          content = readFileSync(file, 'utf8');
+        }
+        const fileDb = await runPython(
+          'from apps.task_orders.models import TaskOrderEvent as E; from apps.correspondence.services import can_download; from apps.accounts.models import User; '
+            + 'e = E.objects.filter(order__assignee__username="mohamed", order__ordered_by__username="manager", files__isnull=False).get(); '
+            + 'f = e.files.get(); assert "الموردين".encode() not in bytes(f.meta_enc); '
+            + 'assert can_download(User.objects.get(username="mohamed"), f) and not can_download(User.objects.get(username="sara"), f)',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!sent) console.log(`    لقطة: ${await shot(manager, 'to-file')}`);
+        check('النقاش على التكليف: خالد يرفق ملفًا من غير نص، ومحمد ينزّله بمحتواه، والملف مختوم ولا ينزّله غير الطرفين',
+          picked && sent && content === 'supplier-list-ok' && fileDb, `picked=${picked} sent=${sent} content=${content} db=${fileDb}`);
+      }
+
       // خالد يكلّف سارة على المحادثة نفسها، ولا تؤكد حتى بعد المهلة.
       await mp.goto(sourceUrl);
       await mp.getByTestId('task-order-btn').click({ timeout: 15000 }).catch(() => undefined);

@@ -304,7 +304,7 @@ def test_discussion_between_the_two_sides_only(api_client, org):
     assert "المنفذ".encode() not in bytes(ev.note_enc)
     assert not Notification.objects.filter(kind__startswith="task_order_", title_generic__contains="المنفذ").exists()
     assert list(AuditLog.objects.filter(action="task_order_comment").values_list("metadata", flat=True)) == [
-        {"question": True}, {"question": False}]
+        {"question": True, "files": 0}, {"question": False, "files": 0}]
 
     # Still open after «تم إنشاء المهمة».
     assert api_client.post(f"{API}{oid}/created/", {}, format="json", **h["to_creator"]).status_code == 200
@@ -316,3 +316,44 @@ def test_discussion_between_the_two_sides_only(api_client, org):
     api_client.post(f"{API}{other}/reassign/", {"assignee_id": str(org["to_new"].id)}, format="json", **h["to_ex"])
     r = api_client.post(f"{API}{other}/comment/", {"text": "؟"}, format="json", **h["to_worker"])
     assert r.status_code == 403
+
+
+def test_discussion_files_for_the_two_sides_only(api_client, org):
+    """A discussion message may carry files (user decision 2026-12-28): sealed like
+    every attachment, downloaded by the order's two sides only."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.correspondence.models import StoredFile
+
+    h = org["h"]
+    first = _mail(api_client, org)
+    oid = _order(api_client, org, first["id"], performer_id=str(org["to_worker"].id)).json()["id"]
+    url = f"{API}{oid}/comment/"
+    # A file alone is a message; several from the web, one from the app (`file`).
+    r = api_client.post(url, {"files": [SimpleUploadedFile("صورة الشاشة.png", b"\x89PNG data", content_type="image/png"),
+                                        SimpleUploadedFile("المتطلبات.pdf", b"%PDF-1.4 x", content_type="application/pdf")]},
+                        format="multipart", **h["to_creator"])
+    assert r.status_code == 200, r.content
+    msg = next(e for e in r.json()["events"] if e["kind"] == "comment")
+    assert msg["note"] == "" and sorted(f["name"] for f in msg["files"]) == ["المتطلبات.pdf", "صورة الشاشة.png"]
+    r = api_client.post(url, {"text": "ده المطلوب؟", "question": "true",
+                              "file": SimpleUploadedFile("نموذج.docx", b"PK data", content_type="application/msword")},
+                        format="multipart", **h["to_ex"])
+    assert r.status_code == 200, r.content
+    q = next(e for e in r.json()["events"] if e["kind"] == "question")
+    assert q["note"] == "ده المطلوب؟" and [f["name"] for f in q["files"]] == ["نموذج.docx"]
+    assert r.json()["question_waiting"] == "other"
+    # Downloads: the two sides; not the performer, the mail's writer or an outsider.
+    fid = msg["files"][0]["id"]
+    for who in ("to_creator", "to_ex"):
+        assert api_client.get(f"/api/v1/attachments/{fid}/", **h[who]).status_code == 200, who
+    for who in ("to_worker", "to_emp", "to_new"):
+        assert api_client.get(f"/api/v1/attachments/{fid}/", **h[who]).status_code == 403, who
+    # Sealed name and content; too many files, or nothing at all, refused.
+    stored = StoredFile.objects.get(id=fid)
+    assert "المتطلبات".encode() not in bytes(stored.meta_enc) and "الشاشة".encode() not in bytes(stored.meta_enc)
+    six = [SimpleUploadedFile(f"{i}.txt", b"x") for i in range(6)]
+    assert api_client.post(url, {"files": six}, format="multipart", **h["to_ex"]).status_code == 400
+    assert api_client.post(url, {"text": ""}, format="multipart", **h["to_ex"]).status_code == 400
+    assert list(AuditLog.objects.filter(action="task_order_comment").values_list("metadata", flat=True)) == [
+        {"question": False, "files": 2}, {"question": True, "files": 1}]

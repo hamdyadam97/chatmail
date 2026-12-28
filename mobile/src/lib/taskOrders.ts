@@ -1,5 +1,7 @@
 /** «إنشاء مهمة»: مدير يكلّف موظفًا بإنشاء مهمة على برنامج المهام بخصوص محادثة أو طلب. */
-import { api } from './api';
+import { api, API_BASE, ApiError, authHeaders, refreshSession } from './api';
+import type { AttachmentMeta } from './types';
+import type { LocalFile } from './upload';
 
 export interface TaskOrderUserRef {
   id: string;
@@ -22,6 +24,29 @@ export interface TaskOrderEvent {
   amount: number | null;
   note: string;
   created_at: string;
+  /** ملفات رسالة النقاش — تتنزل للطرفين بس. */
+  files?: AttachmentMeta[];
+}
+
+/** رسالة النقاش بملفات (multipart، المفتاح files). */
+async function commentWithFiles(id: string, text: string, question: boolean, files: LocalFile[]): Promise<TaskOrder> {
+  const send = async () => {
+    const form = new FormData();
+    form.append('text', text);
+    form.append('question', question ? 'true' : 'false');
+    for (const f of files) form.append('files', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
+    return fetch(`${API_BASE}/task-orders/${id}/comment/`, { method: 'POST', headers: await authHeaders(), body: form });
+  };
+  let res: Response;
+  try {
+    res = await send();
+    if (res.status === 401 && (await refreshSession())) res = await send();
+  } catch {
+    throw new ApiError(0, null, 'تعذر الإرسال — تأكد من الإنترنت');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as TaskOrder;
 }
 
 export interface TaskOrder {
@@ -97,8 +122,10 @@ export const taskOrdersApi = {
   created: (id: string) => api<TaskOrder>(`/task-orders/${id}/created/`, { method: 'POST' }),
   decide: (id: string, body: { decision: TaskDecision; amount: number | null; note: string }) =>
     api<TaskOrder>(`/task-orders/${id}/decide/`, { method: 'POST', body }),
-  comment: (id: string, text: string, question: boolean) =>
-    api<TaskOrder>(`/task-orders/${id}/comment/`, { method: 'POST', body: { text, question } }),
+  comment: (id: string, text: string, question: boolean, files: LocalFile[] = []) =>
+    files.length
+      ? commentWithFiles(id, text, question, files)
+      : api<TaskOrder>(`/task-orders/${id}/comment/`, { method: 'POST', body: { text, question } }),
   reassign: (id: string, assigneeId: string) =>
     api<TaskOrder>(`/task-orders/${id}/reassign/`, { method: 'POST', body: { assignee_id: assigneeId } }),
 };

@@ -10,7 +10,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.correspondence.services import can_read, correspondence_content
+from django.conf import settings
+
+from apps.correspondence.services import can_read, correspondence_content, file_meta
 
 from .. import services
 
@@ -70,8 +72,9 @@ def order_dict(order, viewer, *, full: bool = False) -> dict:
         out["note"] = services.note_of(order)
         out["events"] = [
             {"id": str(e.id), "kind": e.kind, "actor": _user_ref(e.actor), "decision": e.decision,
-             "amount": e.amount, "note": services.note_of(e), "created_at": _iso(e.created_at)}
-            for e in order.events.select_related("actor").order_by("created_at")
+             "amount": e.amount, "note": services.note_of(e), "created_at": _iso(e.created_at),
+             "files": [file_meta(f) for f in e.files.all()]}
+            for e in order.events.select_related("actor").prefetch_related("files").order_by("created_at")
         ]
         out["comments"] = sum(e.kind in ("comment", "question") for e in events)
     return out
@@ -144,13 +147,23 @@ class _ReassignSerializer(serializers.Serializer):
 
 
 class _CommentSerializer(serializers.Serializer):
-    text = serializers.CharField(max_length=services.MAX_NOTE)
+    text = serializers.CharField(max_length=services.MAX_NOTE, required=False, allow_blank=True, default="")
     question = serializers.BooleanField(required=False, default=False)
+
+
+def _uploads(request) -> list[tuple[bytes, str, str]]:
+    """`files` (the web, several) or `file` (the app, one)."""
+    uploads = request.FILES.getlist("files") + request.FILES.getlist("file")
+    if len(uploads) > services.MAX_FILES:
+        raise ValidationError({"files": f"حتى {services.MAX_FILES} ملفات في الرسالة."})
+    if sum(u.size for u in uploads) > settings.ENCRYPTED_ATTACHMENT_MAX_BYTES:
+        raise ValidationError({"files": "مجموع الملفات أكبر من الحد المسموح."})
+    return [(u.read(), u.name or "ملف", u.content_type or "application/octet-stream") for u in uploads]
 
 
 class ActionView(APIView):
     """POST created | decide {decision, amount?, note?} | reassign {assignee_id} (answers the new order)
-    | comment {text, question?} — «النقاش» between the two sides only"""
+    | comment {text, question?, files[]?} (JSON or multipart) — «النقاش» between the two sides only"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, order_id, action):
@@ -168,7 +181,7 @@ class ActionView(APIView):
         elif action == "comment":
             s = _CommentSerializer(data=request.data)
             s.is_valid(raise_exception=True)
-            services.comment(request.user, order, **s.validated_data)
+            services.comment(request.user, order, **s.validated_data, files=_uploads(request))
         else:
             return Response({"detail": "إجراء غير معروف."}, status=status.HTTP_404_NOT_FOUND)
         return Response(order_dict(services.get_viewable(request.user, order_id), request.user, full=True))

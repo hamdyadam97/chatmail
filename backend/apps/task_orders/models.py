@@ -110,6 +110,9 @@ class TaskOrderEvent(models.Model):
     decision = models.CharField(max_length=12, choices=DECISIONS, blank=True, default="")
     amount = models.PositiveSmallIntegerField(null=True, blank=True)  # days of «خصم», working hours of «مهلة إضافية»
     note_enc = models.BinaryField(null=True, blank=True)
+    # Files on a discussion message (2026-12-28): sealed like every attachment,
+    # downloadable by the order's two sides only.
+    files = models.ManyToManyField("correspondence.StoredFile", blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
