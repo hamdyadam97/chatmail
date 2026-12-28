@@ -81,6 +81,9 @@ class MeetingConfig(models.Model):
     # «تقييم الأسبوع» (2026-12-23): {part: weight} (empty = the defaults) and the alert line.
     week_weights = models.JSONField(default=dict, blank=True)
     week_alert = models.PositiveSmallIntegerField(default=70)
+    # «التسويق حسب البرنامج» (2026-12-28): [{"key", "label"}]; each one has two
+    # number fields on the marketing report (see ReportField.program).
+    programs = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -249,6 +252,10 @@ class ReportField(models.Model):
     removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="+")
     removed_at = models.DateTimeField(null=True, blank=True)
+    # A marketing programme's daily figure (MeetingConfig.programs): the key of
+    # the programme and which figure — kept by «برامج التسويق», not removed by hand.
+    program = models.CharField(max_length=24, blank=True, default="")
+    metric = models.CharField(max_length=12, blank=True, default="")
 
     class Meta:
         db_table = "branch_meeting_fields"
@@ -681,3 +688,19 @@ class MarketerTarget(models.Model):
     class Meta:
         db_table = "branch_marketer_targets"
         constraints = [models.UniqueConstraint(fields=["marketer", "month"], name="uq_branch_marketer_target")]
+
+
+class ProgramTarget(models.Model):
+    """A branch's monthly target of registrations per marketing programme,
+    sealed {programme key: number} — set by its manager or the executive."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    month = models.DateField()  # the first of the month
+    targets_enc = models.BinaryField()
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_program_targets"
+        constraints = [models.UniqueConstraint(fields=["branch", "month"], name="uq_branch_program_target")]

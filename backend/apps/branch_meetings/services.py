@@ -628,6 +628,8 @@ def remove_field(actor, field_id) -> ReportField:
     field = ReportField.objects.select_related("branch").filter(id=field_id, active=True).first()
     if field is None:
         raise ValidationError({"detail": "الخانة غير موجودة أو أُزيلت."})
+    if field.program:
+        raise ValidationError({"detail": "خانة برنامج — تتشال من «برامج التسويق» في الإعدادات."})
     if not can_edit_fields(actor, field.department, field.branch):
         raise PermissionDenied("الخانات المشتركة للمسؤول، وخانات الفرع لمديره ورئيس القسم.")
     field.active, field.removed_by, field.removed_at = False, actor, _now()

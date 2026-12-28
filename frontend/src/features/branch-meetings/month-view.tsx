@@ -9,7 +9,7 @@ import { toUserMessage } from '../../shared/api';
 import { branchMeetingsApi, REASON_LABEL, STATUS_LABEL, type HistoryRow, type MeetingStatus, type ReportRow } from './api';
 import { MonthNav } from './month-nav';
 import { PdfButton, PrintHeading } from './report-tools';
-import { AnimatedNumber, Change, DataTable, STATUS_MARK, StatusLegend, useBranchColor, useTip, type Column } from './viz';
+import { AnimatedNumber, Change, DataTable, STATUS_MARK, StatusLegend, toneHex, useBranchColor, useTip, type Column } from './viz';
 import { dayLabel, isoDay, monthDays, pct, thisMonth, weekday } from './time';
 import { monthLabel, shiftMonth } from './wka';
 
@@ -69,6 +69,7 @@ function BranchMonth({ row: r, month, focus, onBack }: { row: ReportRow; month: 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="ghost" className="print:hidden" onClick={onBack}><ArrowRight className="h-4 w-4" />كل الفروع</Button>
         <h3 className="flex-1 font-semibold text-gray-900">{r.branch.institute} — {r.branch.name} · {monthLabel(month)}</h3>
+        <Link to={`/branch-meetings/month/${r.branch.id}?month=${month}`} className="rounded-lg bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700 print:hidden" data-testid="bm-report-detail">التقرير المفصّل</Link>
         <PdfButton title={`تقرير اجتماعات ${r.branch.name} - ${monthLabel(month)}`} />
       </div>
       <div className="grid items-center gap-x-8 gap-y-3 lg:grid-cols-[auto_minmax(0,1fr)]">
@@ -119,6 +120,47 @@ function BranchMonth({ row: r, month, focus, onBack }: { row: ReportRow; month: 
         </div>
       )}
     </div>
+  );
+}
+
+/** «التسويق حسب البرنامج» لكل الفروع اللي بتتابع شهرها كامل: المسجلين قدام المستهدف. */
+function ProgramsCompare({ month }: { month: string }) {
+  const { data } = useQuery({ queryKey: ['branch-meetings', 'programs', month], queryFn: () => branchMeetingsApi.programs(month) });
+  if (!data?.rows.length || !data.programs.length) return null;
+  return (
+    <section className="space-y-2" data-testid="bm-programs-compare">
+      <h3 className="font-semibold text-gray-900">التسويق حسب البرنامج</h3>
+      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-gray-500">
+            <tr className="border-b border-gray-200">
+              <th scope="col" className="px-3 py-2 text-start font-medium">الفرع</th>
+              {data.programs.map((p) => <th key={p.key} scope="col" className="px-3 py-2 text-start font-medium">{p.label}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {data.rows.map((r) => (
+              <tr key={r.branch.id} data-testid="bm-programs-row">
+                <td className="whitespace-nowrap px-3 py-2 font-medium text-gray-900">
+                  <Link to={`/branch-meetings/month/${r.branch.id}?month=${month}`} className="hover:underline">{r.branch.name}</Link>
+                </td>
+                {data.programs.map((p) => {
+                  const x = r.programs.find((y) => y.key === p.key);
+                  return (
+                    <td key={p.key} className="whitespace-nowrap px-3 py-2 tabular-nums">
+                      <bdi className="font-semibold text-gray-900">{x?.registered ?? 0}</bdi>
+                      {x?.target ? <span className="text-gray-500"> / {x.target} </span> : null}
+                      {x?.achievement != null && <bdi className="text-xs font-semibold" style={{ color: toneHex(x.achievement) }}>{pct(x.achievement)}</bdi>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-gray-500">كل خانة = المسجلين في البرنامج الشهر ده / المستهدف ونسبة تحقيقه. اضغط على الفرع تشوف تقريره المفصّل.</p>
+    </section>
   );
 }
 
@@ -179,6 +221,7 @@ export function Report() {
             </ul>
             <p className="text-xs text-gray-500">كل شريط = أيام عمل الشهر لحد دلوقتي. اضغط على أي جزء تشوف اجتماعاته. النسبة = اللي اتعقد (تم + ناقص + إثبات ضعيف) ÷ أيام العمل من غير المعفاة، والسهم = الفرق عن الشهر اللي فات لو ليه بيانات.</p>
           </section>
+          <ProgramsCompare month={month} />
           <DataTable rows={rows} columns={columns} rowKey={(r) => r.branch.id} initial={{ key: 'rate', desc: true }} search={rows.length > 5 ? (r) => `${r.branch.institute} ${r.branch.name}` : undefined} searchLabel="بحث باسم الفرع" rowProps={() => ({ 'data-testid': 'bm-report-row' })} />
         </>
       )}

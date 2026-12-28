@@ -3000,6 +3000,27 @@ async function main() {
       check('متابعة الفروع: خانات التقارير الافتراضية موجودة (التدريب والموارد البشرية)، والمسؤول يزود خانة رقمية مشتركة',
         defaultsShown && sharedAdded && hrDefaults, `defaults=${defaultsShown} added=${sharedAdded} hr=${hrDefaults}`);
 
+      // «برامج التسويق» (2026-12-28): الخمسة الافتراضية، والمسؤول يزود برنامج فيتعمل له خانتين في تقرير التسويق.
+      {
+        const pc = ap.getByTestId('bm-programs');
+        await pc.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const defaults = await pc.getByTestId('bm-program-label').count().catch(() => 0);
+        await pc.getByTestId('bm-program-add').click({ timeout: 10000 }).catch(() => undefined);
+        await pc.getByTestId('bm-program-label').last().fill('الإنجليزي للأطفال').catch(() => undefined);
+        await pc.getByTestId('bm-programs-save').click({ timeout: 10000 }).catch(() => undefined);
+        const savedMsg = await pc.locator('text=اتحفظت.').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        await fieldsCard.getByRole('button', { name: 'قسم التسويق' }).click({ timeout: 10000 }).catch(() => undefined);
+        const progField = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="الإنجليزي للأطفال — المسجلين"]:has-text("برامج التسويق")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const progDb = await runPython(
+          'from apps.branch_meetings.models import MeetingConfig, ReportField; ' +
+            'ps = MeetingConfig.objects.get(pk=1).programs; assert [p["label"] for p in ps][-1] == "الإنجليزي للأطفال" and len(ps) == 6, ps; ' +
+            'assert ReportField.objects.filter(program=ps[-1]["key"], active=True, kind="number").count() == 2',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!savedMsg || !progField) console.log(`    لقطة: ${await shot(admin, 'bm-programs')}`);
+        check('متابعة الفروع: «برامج التسويق» فيها الخمسة الافتراضية، والمسؤول يزود برنامج فيظهر له خانتين أرقام في تقرير التسويق من غير زرار إزالة',
+          defaults === 5 && savedMsg && progField && progDb, `defaults=${defaults} saved=${savedMsg} field=${progField} db=${progDb}`);
+      }
+
       // مدير الفرع بره الفرع: يبدأ الاجتماع «عن بُعد» بسبب من الويب، والكود يظهر على شاشته.
       const mp = manager.page;
       await mp.goto(`${UI}/home`);
@@ -3164,6 +3185,64 @@ async function main() {
       check('متابعة الفروع: المدير التنفيذي يقرأ المحضر والقرارات، والتقرير الشهري يعدّ «ناقص»، والمحتوى مختوم والإشعارات بلا محتوى ولا موقع في السجل',
         execReads && execDecisions.includes('الثانية لحين الصيانة') && /الرياض/.test(reportRow) && reportRow.includes('100%') && bmDb,
         `reads=${execReads} decisions=${execDecisions.slice(0, 20)} report=${reportRow.replace(/\s+/g, ' ').slice(0, 60)} db=${bmDb}`);
+
+      // «تقرير الشهر المفصّل» (2026-12-28): التوصيات وحالها، وتقارير الأقسام، والتسويق حسب البرنامج قدام المستهدف.
+      // أرقام التسويق تُكتب هنا مباشرة (سارة رئيسة التسويق غابت عن الاجتماع).
+      await runPython(
+        'from apps import vault; from apps.accounts.models import User; ' +
+          'from apps.branch_meetings.models import BranchMeeting, MeetingItem, ReportField; ' +
+          `m = BranchMeeting.objects.get(id=${JSON.stringify(bmId)}); ` +
+          'f = lambda metric: ReportField.objects.get(program="diplomas", metric=metric, active=True); ' +
+          'i = MeetingItem(meeting=m, department="marketing", author=User.objects.get(username="sara")); ' +
+          'i.body_enc = vault.seal_json({"values": [{"field_id": str(f(k).id), "label": f(k).label, "kind": "number", "value": v} for k, v in (("inquiries", "10"), ("registered", "4"))]}, purpose="branch-meeting-item", owner=i.id); ' +
+          'i.save()',
+      ).catch((e) => console.log(`    ${String(e).slice(0, 300)}`));
+      {
+        await mp.goto(`${UI}/branch-meetings?tab=report`);
+        await mp.locator('[data-testid="bm-report-row"]:has-text("الرياض")').first().getByTestId('bm-report-open').click({ timeout: 15000 }).catch(() => undefined);
+        await mp.getByTestId('bm-report-detail').click({ timeout: 15000 }).catch(() => undefined);
+        await mp.waitForURL(/\/branch-meetings\/month\/[0-9a-f-]{36}/, { timeout: 15000 }).catch(() => undefined);
+        const branchId = (mp.url().split('/month/')[1] ?? '').split('?')[0];
+        await mp.getByTestId('bm-month-title').waitFor({ timeout: 15000 }).catch(() => undefined);
+        await mp.locator('[data-testid="bm-month-rate"]:has-text("50%")').waitFor({ timeout: 10000 }).catch(() => undefined);
+        const rate = await mp.getByTestId('bm-month-rate').innerText({ timeout: 10000 }).catch(() => '');
+        await mp.getByTestId('bm-month-actions').getByRole('button', { name: /^الكل/ }).click({ timeout: 10000 }).catch(() => undefined);
+        const doneState = await mp.locator('[data-testid="bm-month-action"][data-status="done"]:has-text("تجهيز القاعة") [data-testid="bm-month-action-state"]').innerText({ timeout: 10000 }).catch(() => '');
+        const openState = await mp.locator('[data-testid="bm-month-action"][data-status="open"]:has-text("مراجعة عقود")').innerText({ timeout: 10000 }).catch(() => '');
+        const reg = await mp.locator('[data-testid="bm-program"][data-program="diplomas"] [data-testid="bm-program-registered"]').innerText({ timeout: 10000 }).catch(() => '');
+        await mp.getByTestId('bm-targets-edit').click({ timeout: 10000 }).catch(() => undefined);
+        await mp.locator('[data-testid="bm-target-input"][data-program="diplomas"]').fill('8').catch(() => undefined);
+        await mp.getByTestId('bm-targets-save').click({ timeout: 10000 }).catch(() => undefined);
+        const ach = await mp.locator('[data-testid="bm-program"][data-program="diplomas"] [data-testid="bm-program-achievement"]').innerText({ timeout: 15000 }).catch(() => '');
+        const trainingDept = await mp.locator('[data-testid="bm-month-dept"][data-dept="training"]').innerText({ timeout: 10000 }).catch(() => '');
+        if (!ach.includes('50%')) console.log(`    لقطة: ${await shot(manager, 'bm-month-detail')}`);
+        check('تقرير الشهر المفصّل: المدير يفتحه من تقرير الشهر، فيه التوصية اللي تمت (في نفس اليوم) والمفتوحة بأيامها ومهمتها، وتقرير التدريب، ويحدد مستهدف الدبلومات فتطلع النسبة',
+          rate.includes('50%') && doneState.includes('تمت') && openState.includes('مفتوحة من') && openState.includes('أحمد') && reg.trim() === '4' && ach.includes('50%') && trainingDept.includes('اختبار الدفعة الثانية'),
+          `rate=${rate} done=${doneState} open=${openState.replace(/\s+/g, ' ').slice(0, 80)} reg=${reg} ach=${ach} dept=${trainingDept.length}`);
+
+        // رئيس قسم التدريب: قسمه بس — توصية التدريب وتقريره، من غير التسويق ولا القرارات ولا التوصية العامة.
+        await op.goto(`${UI}/branch-meetings?tab=today`);
+        await op.locator('[data-testid="bm-card"][data-branch*="الرياض"]').getByTestId('bm-month-link').click({ timeout: 15000 }).catch(() => undefined);
+        const scopeText = await op.getByTestId('bm-month-scope').innerText({ timeout: 15000 }).catch(() => '');
+        await op.getByTestId('bm-month-actions').getByRole('button', { name: /^الكل/ }).click({ timeout: 10000 }).catch(() => undefined);
+        const headActions = await op.getByTestId('bm-month-action').allInnerTexts().catch(() => []);
+        const headPrograms = await op.getByTestId('bm-month-programs').count().catch(() => 1);
+        const headDepts = await op.getByTestId('bm-month-dept').evaluateAll((els) => els.map((e) => e.getAttribute('data-dept'))).catch(() => []);
+        check('تقرير الشهر المفصّل: رئيس قسم التدريب يفتحه من بطاقة اليوم ويشوف قسمه بس (توصيته وتقريره، من غير التسويق ولا التوصية العامة)',
+          scopeText.includes('قسم التدريب') && headActions.length === 1 && headActions[0].includes('تجهيز القاعة') && headPrograms === 0 && headDepts.join() === 'training',
+          `scope=${scopeText} actions=${headActions.length} programs=${headPrograms} depts=${headDepts.join()}`);
+
+        // المدير التنفيذي: مقارنة البرامج بين الفروع في تقرير الشهر.
+        await xp.goto(`${UI}/branch-meetings?tab=report`);
+        const cmp = await xp.locator('[data-testid="bm-programs-row"]:has-text("الرياض")').first().innerText({ timeout: 15000 }).catch(() => '');
+        const tgtDb = await runPython(
+          'from apps.branch_meetings.models import ProgramTarget; from apps.audit.models import AuditLog; ' +
+            `t = ProgramTarget.objects.get(branch_id=${JSON.stringify(branchId)}); assert b"diplomas" not in bytes(t.targets_enc) and t.set_by.username == "manager"; ` +
+            'assert list(AuditLog.objects.filter(action="branch_program_targets").values_list("metadata", flat=True)) == [{"programs": 1}]',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        check('التسويق حسب البرنامج: المدير التنفيذي يشوف الفروع جنب بعض في تقرير الشهر (4 من 8 = 50%)، والمستهدف مختوم والسجل بالعدد بس',
+          /4\s*\/\s*8/.test(cmp) && cmp.includes('50%') && tgtDb, `row=${cmp.replace(/\s+/g, ' ').slice(0, 80)} db=${tgtDb}`);
+      }
 
       // التقرير الشامل الأسبوعي: اليوم يُجعل آخر يوم عمل في الأسبوع (الأيام بعده إجازة) فيقدر المدير يسلّم.
       await runPython(

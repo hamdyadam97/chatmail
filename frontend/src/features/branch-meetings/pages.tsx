@@ -35,7 +35,7 @@ import {
   type RemoteReason,
   type TodayCard,
 } from './api';
-import { PdfButton, SAMPLE_ID, sampleWeekly, useAutoPrint } from './report-tools';
+import { fieldSummary, groupEntries, PdfButton, SAMPLE_ID, sampleWeekly, useAutoPrint } from './report-tools';
 import { BranchWkaPage, WkaOverview } from './wka';
 import { Overview } from './overview';
 import { History } from './history';
@@ -45,6 +45,7 @@ import { AnimatedNumber, Bar, Ring, SectionNav, STATUS_MARK, Timeline, TipLayer,
 import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel, weekday } from './time';
 import { WkaAnalysisPage } from './wka-analysis';
 import { BranchCardPage } from './highlights';
+import { MonthDetailPage } from './month-detail';
 import { ComparePage } from './compare';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
@@ -194,6 +195,11 @@ function TodayLane({ card, window: w, now, working }: { card: TodayCard; window:
           {card.meeting_id && (
             <Link to={`/branch-meetings/${card.meeting_id}`} className="whitespace-nowrap text-sm font-medium text-primary-700 hover:underline" data-testid="bm-open">
               فتح المحضر
+            </Link>
+          )}
+          {card.role !== 'witness' && (
+            <Link to={`/branch-meetings/month/${card.branch.id}`} className="whitespace-nowrap text-sm text-gray-600 hover:text-primary-700 hover:underline" data-testid="bm-month-link">
+              تقرير الشهر
             </Link>
           )}
         </div>
@@ -354,6 +360,63 @@ function BranchSettingsRow({ b, draft, heads, quality, witnesses, onDraft, onHea
   );
 }
 
+/** «برامج التسويق»: لكل برنامج خانتين أرقام في تقرير التسويق اليومي (الاستفسارات والمسجلين)،
+ *  ومنهم نسب البرامج في تقرير الشهر. البرنامج اللي يتشال يختفي من التقارير الجديدة بس. */
+function ProgramsCard({ data }: { data: MeetingSettings }) {
+  const queryClient = useQueryClient();
+  const [items, setItems] = useState<Array<{ key?: string; label: string }> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const list = items ?? data.programs;
+  const save = useMutation({
+    mutationFn: () => branchMeetingsApi.savePrograms(list.filter((p) => p.label.trim())),
+    onSuccess: () => {
+      setItems(null);
+      setError(null);
+      setSaved(true);
+      void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر حفظ البرامج')),
+  });
+  const change = (next: Array<{ key?: string; label: string }>) => {
+    setItems(next);
+    setSaved(false);
+  };
+  return (
+    <Card className="space-y-3 p-4" data-testid="bm-programs">
+      <div>
+        <h3 className="font-semibold text-gray-900">برامج التسويق</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          لكل برنامج خانتين في تقرير قسم التسويق اليومي: الاستفسارات والمسجلين. منهم بتطلع نسبة تحقيق المستهدف والتحويل لكل برنامج في تقرير الشهر. مدير الفرع أو المدير التنفيذي يحدد مستهدف كل شهر. تغيير الاسم بيحافظ على أرقامه القديمة.
+        </p>
+      </div>
+      <ul className="space-y-2">
+        {list.map((p, i) => (
+          <li key={p.key ?? `new-${i}`} className="flex items-center gap-2">
+            <Input aria-label={`اسم البرنامج ${i + 1}`} value={p.label} maxLength={60} onChange={(e) => change(list.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} data-testid="bm-program-label" />
+            <Button size="sm" variant="ghost" aria-label={`شيل ${p.label || 'البرنامج'}`} onClick={() => change(list.filter((_, j) => j !== i))}>
+              <X className="h-4 w-4" />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button size="sm" variant="outline" disabled={list.length >= 12} onClick={() => change([...list, { label: '' }])} data-testid="bm-program-add">
+          <Plus className="h-4 w-4" />
+          برنامج جديد
+        </Button>
+        <span className="flex items-center gap-2">
+          {saved && <span className="text-xs text-emerald-700">اتحفظت.</span>}
+          <Button size="sm" disabled={items === null} loading={save.isPending} onClick={() => save.mutate()} data-testid="bm-programs-save">
+            حفظ البرامج
+          </Button>
+        </span>
+      </div>
+    </Card>
+  );
+}
+
 /** «خانات تقارير الأقسام» المشتركة لكل الفروع: تُضاف وتُزال من هنا؛ التقارير المكتوبة تحتفظ بقيمها. */
 function SharedFieldsCard({ data }: { data: MeetingSettings }) {
   const queryClient = useQueryClient();
@@ -400,9 +463,13 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
             <span>
               {f.label} <span className="text-xs text-gray-500">({KIND_LABEL[f.kind]}{f.required ? ' · مطلوبة' : ''})</span>
             </span>
-            <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => remove.mutate(f.id)} data-testid="bm-shared-field-remove">
-              إزالة
-            </button>
+            {f.program ? (
+              <span className="text-xs text-gray-500">من «برامج التسويق»</span>
+            ) : (
+              <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => remove.mutate(f.id)} data-testid="bm-shared-field-remove">
+                إزالة
+              </button>
+            )}
           </li>
         ))}
         {!fields.length && <li className="py-2 text-gray-400">لا خانات لهذا القسم.</li>}
@@ -519,6 +586,7 @@ function SettingsPanel() {
           { id: 'set-times', label: 'المواعيد والحدود' },
           { id: 'set-branches', label: 'الفروع ورؤساء الأقسام', end: <bdi className="text-xs text-gray-500">{data.branches.length}</bdi> },
           { id: 'set-fields', label: 'خانات التقارير', end: <bdi className="text-xs text-gray-500">{data.fields.length}</bdi> },
+          { id: 'set-programs', label: 'برامج التسويق', end: <bdi className="text-xs text-gray-500">{data.programs.length}</bdi> },
           { id: 'set-leaves', label: 'الإجازات', end: <bdi className="text-xs text-gray-500">{data.leaves.length}</bdi> },
           { id: 'set-holidays', label: 'الإجازات الرسمية', end: <bdi className="text-xs text-gray-500">{data.holidays.length}</bdi> },
         ]}
@@ -619,6 +687,7 @@ function SettingsPanel() {
       </div>
 
       <div id="set-fields" className="scroll-mt-14"><SharedFieldsCard data={data} /></div>
+      <div id="set-programs" className="scroll-mt-14"><ProgramsCard key={data.programs.map((p) => p.key + p.label).join('|')} data={data} /></div>
 
       <Card id="set-leaves" className="scroll-mt-14 space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">الإجازات</h3>
@@ -1430,12 +1499,6 @@ const DAY_STATUS: Record<WeeklyReport['days'][number]['status'], string> = {
   upcoming: 'لم يأتِ بعد',
 };
 
-function fieldSummary(f: WeeklyReport['departments'][number]['fields'][number]): string {
-  if (f.kind === 'number') return `${f.sum ?? 0}`;
-  if (f.kind === 'yesno') return `نعم ${f.yes} · لا ${f.no}`;
-  return `${f.count} يوم`;
-}
-
 function WeeklyNotes({ report }: { report: WeeklyReport }) {
   const queryClient = useQueryClient();
   const [notes, setNotes] = useState<string | null>(null);
@@ -1625,13 +1688,6 @@ function WeekSummary({ r }: { r: WeeklyReport }) {
   );
 }
 
-/** نفس النص في أكتر من يوم يتكتب مرة واحدة ومعاه كل أيامه. */
-function groupEntries(entries: Array<{ date: string; value: string }>): Array<{ value: string; dates: string[] }> {
-  const by = new Map<string, string[]>();
-  for (const e of entries) by.set(e.value, [...(by.get(e.value) ?? []), e.date]);
-  return [...by].map(([value, dates]) => ({ value, dates }));
-}
-
 function WeeklyPage({ id }: { id: string }) {
   const sample = import.meta.env.DEV && id === SAMPLE_ID;
   const { data: r, isLoading, error } = useQuery({ queryKey: ['branch-meetings', 'weekly', id], queryFn: async () => (sample ? sampleWeekly(saturdayOf(new Date())) : branchMeetingsApi.weekly(id)) });
@@ -1770,4 +1826,4 @@ export function BranchWeeklyPage() {
   return id ? <WeeklyPage key={id} id={id} /> : null;
 }
 
-export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage, WkaAnalysis: WkaAnalysisPage, BranchCard: BranchCardPage, Compare: ComparePage };
+export const BranchMeetingsPages = { List: BranchMeetingsPage, Detail: BranchMeetingDetailPage, Weekly: BranchWeeklyPage, Wka: BranchWkaPage, WkaAnalysis: WkaAnalysisPage, BranchCard: BranchCardPage, Compare: ComparePage, MonthDetail: MonthDetailPage };

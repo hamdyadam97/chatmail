@@ -82,6 +82,7 @@ export const router = createBrowserRouter([
       { path: 'branch-meetings/wka/:id', element: <BranchMeetingsPages.Wka /> },
       { path: 'branch-meetings/branch/:id', element: <BranchMeetingsPages.BranchCard /> },
       { path: 'branch-meetings/compare', element: <BranchMeetingsPages.Compare /> },
+      { path: 'branch-meetings/month/:id', element: <BranchMeetingsPages.MonthDetail /> },
       { path: 'branch-meetings/:id', element: <BranchMeetingsPages.Detail /> },
       { path: 'announcements', element: <AnnouncementsPages.Announcements /> },
       { path: 'announcements/new', element: <AnnouncementsPages.Compose /> },

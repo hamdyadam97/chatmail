@@ -50,6 +50,20 @@ export function useAutoPrint(title: string | null): void {
   }, [wanted, title]);
 }
 
+/** ملخص خانة في تقرير مجمّع: الأرقام مجموعها، ونعم/لا عددها، والنص بعدد أيامه. */
+export function fieldSummary(f: WeeklyReport['departments'][number]['fields'][number]): string {
+  if (f.kind === 'number') return `${f.sum ?? 0}`;
+  if (f.kind === 'yesno') return `نعم ${f.yes} · لا ${f.no}`;
+  return `${f.count} يوم`;
+}
+
+/** نفس النص في أكتر من يوم يتكتب مرة واحدة ومعاه كل أيامه. */
+export function groupEntries(entries: Array<{ date: string; value: string }>): Array<{ value: string; dates: string[] }> {
+  const by = new Map<string, string[]>();
+  for (const e of entries) by.set(e.value, [...(by.get(e.value) ?? []), e.date]);
+  return [...by].map(([value, dates]) => ({ value, dates }));
+}
+
 export const SAMPLE_ID = 'sample';
 
 /** مثال لشكل التقرير في بيئة التطوير بس — بيانات مخترعة، ومش بتتسجل في أي مكان. */

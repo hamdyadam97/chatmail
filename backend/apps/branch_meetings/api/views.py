@@ -18,8 +18,8 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import (ai_compare, class_visits, marketers, services, visits, week_eval, weekly, wka, wka_analysis, wka_spec,
-               wka_submit)
+from .. import (ai_compare, class_visits, marketers, month_report, services, visits, week_eval, weekly, wka,
+               wka_analysis, wka_spec, wka_submit)
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -40,7 +40,7 @@ DEPT_LABEL = dict(DEPARTMENTS)
 
 def _field_ref(f) -> dict:
     return {"id": str(f.id), "department": f.department, "label": f.label, "kind": f.kind, "required": f.required,
-            "scope": "branch" if f.branch_id else "shared"}
+            "scope": "branch" if f.branch_id else "shared", "program": f.program}
 
 
 def action_dict(a, m, viewer) -> dict:
@@ -76,7 +76,8 @@ def item_dict(m, key, item, fields, *, viewer, open_, is_manager, head) -> dict:
     if open_:
         for f in fields:
             rows.append({**_field_ref(f), "value": by_field.get(str(f.id), {}).get("value", ""),
-                         "can_remove": can_fields and (f.branch_id is not None or services.can_manage(viewer))})
+                         "can_remove": can_fields and not f.program
+                         and (f.branch_id is not None or services.can_manage(viewer))})
         live = {str(f.id) for f in fields}
         extra = [v for v in saved if v.get("field_id") not in live and v.get("value")]
     else:
@@ -423,6 +424,7 @@ def settings_payload() -> dict:
                    for lv in MeetingLeave.objects.filter(end__gte=since).select_related("user").order_by("start")],
         "holidays": [{"id": str(h.id), "date": h.date.isoformat(), "label": h.label}
                      for h in MeetingHoliday.objects.filter(date__gte=since).order_by("date")],
+        "programs": month_report.programs(cfg),
     }
 
 
@@ -449,6 +451,60 @@ class SettingsView(APIView):
             witnesses={b: [str(u) for u in ids] for b, ids in (witnesses or {}).items()},
         )
         return Response({**settings_payload(), "can_assign": services.can_assign(request.user)})
+
+
+class MonthDetailView(APIView):
+    """GET ?branch=<id>&month=YYYY-MM: «تقرير الشهر المفصّل» of one branch — the
+    members of its meetings that month; a head sees their department only."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        raw = request.query_params.get("branch")
+        branch = Branch.objects.select_related("institute").filter(id=raw).first() if _is_uuid(raw) else None
+        if branch is None:
+            raise ValidationError({"branch": "اختر الفرع."})
+        return Response(month_report.detail(request.user, branch, _month(request)))
+
+
+class ProgramsView(APIView):
+    """GET ?month=YYYY-MM: the marketing programmes per branch the viewer follows
+    (their whole month); PUT {programs: [{key?, label}]}: the list (administrators)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(month_report.programs_overview(request.user, _month(request)))
+
+    def put(self, request):
+        items = request.data.get("programs") if isinstance(request.data, dict) else None
+        return Response({"programs": month_report.save_programs(request.user, items)})
+
+
+class ProgramTargetsView(APIView):
+    """PUT {branch_id, month: YYYY-MM, targets: {programme: number | null}}: the
+    month's registration targets — the branch manager or the executive."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request):
+        d = request.data if isinstance(request.data, dict) else {}
+        branch = Branch.objects.filter(id=d.get("branch_id"), is_active=True).first() if _is_uuid(d.get("branch_id")) else None
+        if branch is None:
+            raise ValidationError({"branch_id": "اختر الفرع."})
+        try:
+            month = date.fromisoformat(f"{d.get('month')}-01")
+        except (TypeError, ValueError):
+            raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
+        month_report.save_targets(request.user, branch, month, d.get("targets"))
+        return Response({"programs": month_report.program_stats(branch, month)})
+
+
+def _is_uuid(raw) -> bool:
+    import uuid
+
+    try:
+        uuid.UUID(str(raw))
+        return True
+    except ValueError:
+        return False
 
 
 class MeetingActionView(APIView):

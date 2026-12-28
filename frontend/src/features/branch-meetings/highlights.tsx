@@ -215,7 +215,7 @@ function MonthStrip({ month, rows }: { month: string; rows: Array<{ id: string; 
   );
 }
 
-function Stat({ label, children, note }: { label: string; children: ReactNode; note?: string }) {
+export function Stat({ label, children, note }: { label: string; children: ReactNode; note?: string }) {
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
       <p className="text-xs font-medium text-gray-600">{label}</p>
@@ -371,6 +371,8 @@ export function BranchCardPage() {
         )}
       </div>
       <p className="text-center text-xs text-gray-500 print:hidden">
+        <Link to={`/branch-meetings/month/${id}?month=${month}`} className="font-medium text-primary-700 hover:underline" data-testid="bc-month-detail">التقرير المفصّل: التوصيات وتقارير الأقسام والتسويق</Link>
+        {' · '}
         <Link to={`/branch-meetings?tab=report&branch=${id}`} className="text-primary-700 hover:underline">تقرير الشهر كامل</Link>
       </p>
     </div>

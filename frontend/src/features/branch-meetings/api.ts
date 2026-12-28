@@ -58,6 +58,8 @@ export interface ReportField {
   kind: FieldKind;
   required: boolean;
   scope: 'shared' | 'branch' | 'removed' | 'saved';
+  /** خانة برنامج تسويق: تتدار من «برامج التسويق» مش من هنا. */
+  program?: string;
 }
 
 export interface ItemField extends ReportField {
@@ -269,6 +271,64 @@ export interface MeetingSettings {
   fields: ReportField[];
   leaves: Array<{ id: string; user: UserRef; start: string; end: string }>;
   holidays: Array<{ id: string; date: string; label: string }>;
+  programs: MarketingProgram[];
+}
+
+export interface MarketingProgram {
+  key: string;
+  label: string;
+}
+
+/** أرقام برنامج تسويق في شهر لفرع. */
+export interface ProgramStat extends MarketingProgram {
+  inquiries: number | null;
+  registered: number | null;
+  target: number | null;
+  achievement: number | null;
+  conversion: number | null;
+  last_registered: number | null;
+  change: number | null;
+  projection: number | null;
+}
+
+export interface MonthAction {
+  id: string;
+  date: string;
+  department: Department | '';
+  text: string;
+  status: MeetingAction['status'];
+  done_at: string | null;
+  done_by: string | null;
+  done_days: number | null;
+  done_in_month: boolean;
+  open_days: number | null;
+  overdue: boolean;
+  carried: boolean;
+  orders: Array<{ assignee: string; status: 'open' | 'created' | 'replaced' }>;
+}
+
+/** «تقرير الشهر المفصّل» لفرع: رئيس القسم بيشوف قسمه بس (scope = department). */
+export interface MonthDetail {
+  branch: BranchRef;
+  month: string;
+  scope: 'full' | 'department';
+  departments: Array<{ key: Department; label: string }>;
+  meetings: { working_days: number; rate: number | null; held: number; partial: number; weak: number; missed: number; exempt: number; open: number } | null;
+  days: Array<{ date: string; status: MeetingStatus; mode: string; absent: number; meeting_id: string | null; reports: number }>;
+  actions: MonthAction[];
+  actions_summary: { total: number; done: number; open: number; dropped: number; overdue: number; rate: number | null; avg_days: number | null; overdue_after: number };
+  reports: WeeklyReport['departments'];
+  decisions: Array<{ date: string; text: string }>;
+  directives: Array<{ date: string; department: Department; label: string; text: string }>;
+  programs: ProgramStat[] | null;
+  can_target: boolean;
+  marketers: Array<{ key: string; label: string; total: number | null }> | null;
+}
+
+export interface ProgramsOverview {
+  month: string;
+  programs: MarketingProgram[];
+  rows: Array<{ branch: BranchRef; programs: ProgramStat[] }>;
 }
 
 export const STATUS_LABEL: Record<CardStatus, string> = {
@@ -688,6 +748,12 @@ export const branchMeetingsApi = {
   weeklySubmit: (id: string) => apiFetch<WeeklyReport>(`/branch-meetings/weekly/${id}/submit/`, { method: 'POST', body: {} }),
   history: (month: string) => apiFetch<HistoryRow[]>(`/branch-meetings/history/?month=${month}`),
   report: (month: string) => apiFetch<{ month: string; rows: ReportRow[] }>(`/branch-meetings/report/?month=${month}`),
+  monthDetail: (branch: string, month: string) => apiFetch<MonthDetail>(`/branch-meetings/month-detail/?branch=${branch}&month=${month}`),
+  programs: (month: string) => apiFetch<ProgramsOverview>(`/branch-meetings/programs/?month=${month}`),
+  savePrograms: (programs: Array<{ key?: string; label: string }>) =>
+    apiFetch<{ programs: MarketingProgram[] }>('/branch-meetings/programs/', { method: 'PUT', body: { programs } }),
+  saveTargets: (body: { branch_id: string; month: string; targets: Record<string, number | null> }) =>
+    apiFetch<{ programs: ProgramStat[] }>('/branch-meetings/programs/targets/', { method: 'PUT', body }),
   settings: () => apiFetch<MeetingSettings>('/branch-meetings/settings/'),
   saveSettings: (body: Record<string, unknown>) => apiFetch<MeetingSettings>('/branch-meetings/settings/', { method: 'PUT', body }),
   addLeave: (body: { user_id: string; start: string; end: string }) =>
