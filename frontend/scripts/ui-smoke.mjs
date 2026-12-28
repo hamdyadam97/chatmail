@@ -3207,17 +3207,15 @@ async function main() {
       if (!orderShown) console.log(`    لقطة: ${await shot(manager, 'bm-order')}`);
       check('متابعة الفروع: المدير ينشئ مهمة من التوصية لأحمد (تكليف «إنشاء مهمة» عادي)، وأحمد يفتح منه محضر الاجتماع',
         orderShown && orderDb && toMeeting === `/branch-meetings/${bmId}`, `shown=${orderShown} db=${orderDb} order=${orderId.slice(0, 8)} link=${toMeeting}`);
+      // من غير «حفظ القرارات» (2026-12-28): القفل نفسه يحفظ القرارات المكتوبة الأول، وما تضيعش.
       await mp.fill('#bm-decisions', 'نقل التدريب للقاعة الثانية لحين الصيانة').catch(() => undefined);
-      await mp.getByTestId('bm-decisions-save').click({ timeout: 10000 }).catch(() => undefined);
-      await mp.getByTestId('bm-decisions-save').waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);
-      await mp.waitForFunction(() => document.querySelector('[data-testid="bm-decisions-save"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
       await mp.getByTestId('bm-close').click({ timeout: 10000 }).catch(() => undefined);
       const partial = await mp.locator('h2 + [data-testid="bm-status"][data-status="partial"], [data-testid="bm-meeting"] [data-testid="bm-status"][data-status="partial"]')
         .first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       const absentText = await mp.locator('text=غاب بدون إجازة').first().innerText({ timeout: 10000 }).catch(() => '');
       const proofsText = await mp.getByTestId('bm-proofs').innerText({ timeout: 5000 }).catch(() => '');
       if (!partial) console.log(`    لقطة: ${await shot(manager, 'bm-close')}`);
-      check('متابعة الفروع: المدير يكتب القرارات ويقفل المحضر، فيحدد النظام «ناقص» لغياب سارة بلا إجازة',
+      check('متابعة الفروع: المدير يكتب القرارات ويقفل المحضر علطول (القفل بيحفظها)، فيحدد النظام «ناقص» لغياب سارة بلا إجازة',
         partial && absentText.includes('سارة') && proofsText.includes('2'), `partial=${partial} absent=${absentText.slice(0, 40)} proofs=${proofsText.slice(0, 30)}`);
 
       // المدير التنفيذي: مشارك من البداية — يقرأ المحضر، والتقرير الشهري يعدّه.

@@ -452,7 +452,21 @@ export default function MeetingScreen() {
                 {m.proofs < m.min_proofs && (
                   <T style={{ color: colors.goldText, fontSize: font.tiny }}>أقل من {m.min_proofs} إثبات من داخل الفرع — القفل الآن يجعله «إثبات ضعيف».</T>
                 )}
-                <Button title="قفل المحضر" loading={busy === 'close'} onPress={() => void act('close', () => branchMeetingsApi.close(m.id))} />
+                <Button
+                  title="قفل المحضر"
+                  loading={busy === 'close'}
+                  disabled={busy === 'decisions'}
+                  onPress={() =>
+                    void act('close', async () => {
+                      // القرارات المكتوبة ولسه ما اتحفظتش تتحفظ الأول، وإلا تضيع مع القفل.
+                      if (decisions !== null) {
+                        setM(await branchMeetingsApi.decisions(m.id, decisions));
+                        setDecisions(null);
+                      }
+                      return branchMeetingsApi.close(m.id);
+                    })
+                  }
+                />
               </View>
             )}
             {!m.open && m.absent.length > 0 && <T style={{ color: colors.danger }}>غاب بدون إجازة: {m.absent.map((u) => u.full_name).join('، ')}</T>}

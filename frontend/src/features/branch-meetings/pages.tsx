@@ -1088,16 +1088,13 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
   );
 }
 
-function Decisions({ meeting }: { meeting: Meeting }) {
-  const queryClient = useQueryClient();
-  const [text, setText] = useState<string | null>(null);
-  const save = useMutation({
-    mutationFn: () => branchMeetingsApi.decisions(meeting.id, text ?? ''),
-    onSuccess: (m) => {
-      queryClient.setQueryData(['branch-meetings', 'meeting', meeting.id], m);
-      setText(null);
-    },
-  });
+/** المسودة والحفظ في صفحة المحضر نفسها، عشان «قفل المحضر» يحفظ القرارات اللي لسه ما اتحفظتش قبل ما يقفل. */
+function Decisions({ meeting, text, setText, save }: {
+  meeting: Meeting;
+  text: string | null;
+  setText: (t: string) => void;
+  save: { mutate: () => void; isPending: boolean };
+}) {
   const editable = meeting.open && meeting.is_manager;
   return (
     <Card className="space-y-2 p-4">
@@ -1347,10 +1344,25 @@ function MeetingDetail({ id }: { id: string }) {
     refetchInterval: (q) => (q.state.data?.open ? 10_000 : false),
   });
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [decisionsDraft, setDecisionsDraft] = useState<string | null>(null);
+  const saveDecisions = useMutation({
+    mutationFn: () => branchMeetingsApi.decisions(id, decisionsDraft ?? ''),
+    onSuccess: (out) => {
+      queryClient.setQueryData(['branch-meetings', 'meeting', id], out);
+      setDecisionsDraft(null);
+    },
+  });
   const close = useMutation({
     // A refresh already on its way would bring back the open minutes (and the code panel).
     onMutate: () => queryClient.cancelQueries({ queryKey: ['branch-meetings', 'meeting', id] }),
-    mutationFn: () => branchMeetingsApi.close(id),
+    // القرارات المكتوبة ولسه ما اتحفظتش تتحفظ الأول، وإلا تضيع مع القفل (والحفظ بعد القفل = 409).
+    mutationFn: async () => {
+      if (decisionsDraft !== null) {
+        queryClient.setQueryData(['branch-meetings', 'meeting', id], await branchMeetingsApi.decisions(id, decisionsDraft));
+        setDecisionsDraft(null);
+      }
+      return branchMeetingsApi.close(id);
+    },
     onSuccess: (out) => {
       queryClient.setQueryData(['branch-meetings', 'meeting', id], out);
       void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'today'] });
@@ -1452,7 +1464,7 @@ function MeetingDetail({ id }: { id: string }) {
               <ItemBox key={item.department} meeting={m} item={item} />
             ))}
           </Card>
-          <Decisions key={m.decisions} meeting={m} />
+          <Decisions meeting={m} text={decisionsDraft} setText={setDecisionsDraft} save={{ mutate: () => saveDecisions.mutate(), isPending: saveDecisions.isPending }} />
           <ActionsCard meeting={m} />
           {m.can_check_in && (
             <p className="flex items-center gap-1.5 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
@@ -1467,7 +1479,7 @@ function MeetingDetail({ id }: { id: string }) {
               {m.proofs < m.min_proofs && <p className="text-xs text-amber-700">أقل من {m.min_proofs} إثبات من داخل الفرع — القفل الآن يجعله «إثبات ضعيف».</p>}
               {closeError && <p className="text-sm text-red-600">{closeError}</p>}
               <div className="flex justify-end">
-                <Button size="sm" loading={close.isPending} onClick={() => close.mutate()} data-testid="bm-close">
+                <Button size="sm" disabled={saveDecisions.isPending} loading={close.isPending} onClick={() => close.mutate()} data-testid="bm-close">
                   قفل المحضر
                 </Button>
               </div>
