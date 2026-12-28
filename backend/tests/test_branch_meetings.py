@@ -435,7 +435,13 @@ def test_hr_department_and_quality_follower(api_client, org, clock):
     h, branch = org["h"], org["branch"]
     mid = _start(api_client, org).json()["id"]
     depts = [i["department"] for i in api_client.get(f"{API}{mid}/", **h["bm_mgr"]).json()["items"]]
-    assert "hr" not in depts and depts == ["finance", "training", "marketing", "admin"]
+    assert "hr" not in depts and depts == ["finance", "training", "marketing", "admin", "general"]
+    # «القبول والتسجيل» keeps the registration fields; «القسم الإداري» (2026-12-28) is the ordinary administration.
+    items = {i["department"]: i for i in api_client.get(f"{API}{mid}/", **h["bm_mgr"]).json()["items"]}
+    assert items["admin"]["label"] == "القبول والتسجيل" and items["general"]["label"] == "القسم الإداري"
+    assert "أعداد المسجلين من المعهد" in [f["label"] for f in items["admin"]["fields"]]
+    assert [f["label"] for f in items["general"]["fields"]] == ["الصيانة والمرافق", "المشتريات والعهد", "المراسلات والخطابات",
+                                                               "ملاحظات إدارية"]
     # «متابعة الجودة»: set in the settings; reads today's meeting from then on.
     assert api_client.get(f"{API}{mid}/", **h["bm_out"]).status_code == 403
     r = api_client.put(f"{API}settings/", {

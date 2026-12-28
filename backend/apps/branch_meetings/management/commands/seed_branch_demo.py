@@ -11,7 +11,7 @@ Demo accounts (password <Username>@12345, like seed_demo):
   manager    مدير فرع الرياض          finance    رئيس القسم المالي (الرياض)
   manager2   مدير فرع جدة             training   رئيس قسم التدريب (الرياض)
   manager3   مدير فرع الدمام          marketing  رئيس قسم التسويق (الرياض)
-  regional   المدير الإقليمي          office     رئيس القسم الإداري (الرياض)
+  regional   المدير الإقليمي          office     رئيس القبول والتسجيل (الرياض)
   executive  المدير التنفيذي          ahmed      شاهد الاجتماع (الرياض)
 
 Runs once: a later run does nothing (so it never overwrites what was tried)
@@ -46,7 +46,7 @@ USERS = [
     ("finance", "منى", "السبيعي", "رئيسة القسم المالي", "RYD"),
     ("training", "عبدالله", "المطيري", "رئيس قسم التدريب", "RYD"),
     ("marketing", "ريم", "العنزي", "رئيسة قسم التسويق", "RYD"),
-    ("office", "سلطان", "القرني", "رئيس القسم الإداري", "RYD"),
+    ("office", "سلطان", "القرني", "رئيس القبول والتسجيل", "RYD"),
     ("regional", "ماجد", "الشمري", "المدير الإقليمي", "RYD"),
     ("executive", "عبدالرحمن", "الراشد", "المدير التنفيذي", "RYD"),
 ]

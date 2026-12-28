@@ -3000,6 +3000,17 @@ async function main() {
       check('متابعة الفروع: خانات التقارير الافتراضية موجودة (التدريب والموارد البشرية)، والمسؤول يزود خانة رقمية مشتركة',
         defaultsShown && sharedAdded && hrDefaults, `defaults=${defaultsShown} added=${sharedAdded} hr=${hrDefaults}`);
 
+      // «القبول والتسجيل» (خانات التسجيل القديمة) و«القسم الإداري» الجديد بخاناته العامة (2026-12-28).
+      {
+        await fieldsCard.getByRole('button', { name: 'القبول والتسجيل' }).click({ timeout: 10000 }).catch(() => undefined);
+        const admissions = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="أعداد المسجلين من المعهد"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+        await fieldsCard.getByRole('button', { name: 'القسم الإداري' }).click({ timeout: 10000 }).catch(() => undefined);
+        const general = await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="الصيانة والمرافق"]').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+        const generalNoReg = (await fieldsCard.locator('[data-testid="bm-shared-field"][data-label="أعداد المسجلين من المعهد"]').count().catch(() => 1)) === 0;
+        check('متابعة الفروع: خانات التسجيل بقت في «القبول والتسجيل»، و«القسم الإداري» الجديد بخاناته الإدارية العادية',
+          admissions && general && generalNoReg, `admissions=${admissions} general=${general} clean=${generalNoReg}`);
+      }
+
       // «برامج التسويق» (2026-12-28): الخمسة الافتراضية، والمسؤول يزود برنامج فيتعمل له خانتين في تقرير التسويق.
       {
         const pc = ap.getByTestId('bm-programs');

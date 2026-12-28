@@ -8,7 +8,7 @@ export interface MeetingUserRef {
   username: string;
 }
 
-export type Department = 'finance' | 'training' | 'marketing' | 'admin' | 'hr';
+export type Department = 'finance' | 'training' | 'marketing' | 'admin' | 'general' | 'hr';
 export type FieldKind = 'number' | 'text' | 'yesno';
 export type RemoteReason = 'visit' | 'work_task' | 'outside_meeting' | 'other_branch';
 export type MeetingStatus = 'open' | 'held' | 'partial' | 'weak' | 'missed' | 'exempt';
@@ -154,7 +154,8 @@ export const DEPT_LABEL: Record<Department, string> = {
   finance: 'القسم المالي',
   training: 'قسم التدريب',
   marketing: 'قسم التسويق',
-  admin: 'القسم الإداري',
+  admin: 'القبول والتسجيل',
+  general: 'القسم الإداري',
   hr: 'الموارد البشرية',
 };
 

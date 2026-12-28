@@ -30,7 +30,7 @@ from apps.branch_audits.services import executive_ids
 from apps.notifications.services import notify
 
 from . import services as s
-from .models import BranchMeeting, ClassVisit, MeetingItem, MeetingNotice, Trainer, WeeklyReport
+from .models import BranchMeeting, ClassVisit, DepartmentHead, MeetingItem, MeetingNotice, Trainer, WeeklyReport
 from .weekly import DONE_STATUSES, REF, achievement, deadline, week_days, week_of
 
 PARTS = [
@@ -128,8 +128,12 @@ def evaluate(branch, start, now=None, cfg=None) -> dict:
     for i in MeetingItem.objects.filter(meeting__in=held).values_list("meeting_id", "department"):
         items.setdefault(i[0], set()).add(i[1])
     expected = written = 0
+    # «القسم الإداري» (2026-12-28) counts only where it has a head (or wrote) —
+    # a branch is not marked down before the administrator names one.
+    headed = set(DepartmentHead.objects.filter(branch=branch).values_list("department", flat=True))
     for m in held:
-        shown = s.shown_departments(branch, items.get(m.id, set()))
+        shown = [k for k in s.shown_departments(branch, items.get(m.id, set()))
+                 if k != "general" or k in headed or k in items.get(m.id, set())]
         expected += len(shown)
         written += len(items.get(m.id, set()) & set(shown))
     parts["reports"] = (_pct(written, expected), f"{written} تقرير قسم من {expected}" if expected else "لا اجتماعات منعقدة")

@@ -41,12 +41,15 @@ DEPARTMENTS = [
     ("finance", "القسم المالي"),
     ("training", "قسم التدريب"),
     ("marketing", "قسم التسويق"),
-    ("admin", "القسم الإداري"),
+    # «admin» is admissions and registration (user decision 2026-12-28: its fields
+    # were all registration); the branch's ordinary administration is «general».
+    ("admin", "القبول والتسجيل"),
+    ("general", "القسم الإداري"),
     ("hr", "الموارد البشرية"),
 ]
 # Always on the minutes; any other department shows only where it has a head
 # (or already has an item) — not every branch has «الموارد البشرية».
-CORE_DEPARTMENTS = ("finance", "training", "marketing", "admin")
+CORE_DEPARTMENTS = ("finance", "training", "marketing", "admin", "general")
 
 FIELD_KINDS = [
     ("number", "رقم"),
