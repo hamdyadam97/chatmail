@@ -687,6 +687,25 @@ async function main() {
     const listStays = await ahmed.page.locator('h2:has-text("الوارد")').isVisible();
     check('رسالة جديدة في لوحة القراءة والقائمة باقية', listStays && (await ahmed.page.locator('#subject').isVisible()));
     if (process.env.SHOTS) console.log(`    لقطة الإنشاء: ${await shot(ahmed, 'compose')}`);
+    // البحث عن المستلم (2026-12-28): يفهم الهمزات والتشكيل وكل كلمة لوحدها، وكل النتايج بسكرول ومعاها عددها.
+    {
+      await ahmed.page.fill('#to', 'مُحمّد شهري');
+      const smart = await ahmed.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+      const counted = (await ahmed.page.getByTestId('recipient-count').innerText().catch(() => '')).includes('نتيجة');
+      await ahmed.page.fill('#to', 'ساره');
+      const hamza = await ahmed.page.locator('[role="listbox"] [role="option"]:has-text("سارة")').first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+      await ahmed.page.fill('#to', '');
+      const all = await ahmed.page.getByTestId('recipient-suggestion').count().catch(() => 0);
+      const countFile = path.join(ARTIFACTS, 'directory-count.txt');
+      await runPython(
+        `from apps.accounts.models import User; open(r"${countFile}", "w").write(str(User.objects.filter(is_active=True).exclude(username="ahmed").count()))`,
+      ).catch(() => undefined);
+      const { readFileSync } = await import('node:fs');
+      const expected = Math.min(100, Number(readFileSync(countFile, 'utf8')));
+      const scrolls = await ahmed.page.getByTestId('recipient-suggestions').evaluate((el) => getComputedStyle(el).overflowY).catch(() => '');
+      check('البحث عن المستلم: «مُحمّد شهري» يلاقي محمد الشهري و«ساره» تلاقي سارة، بعدد النتايج، والقايمة فيها كل الدليل بسكرول من غير حد 8',
+        smart && counted && hamza && all === expected && scrolls === 'auto', `smart=${smart} count=${counted} hamza=${hamza} all=${all}/${expected} overflow=${scrolls}`);
+    }
     await ahmed.page.fill('#to', 'محمد');
     const option = ahmed.page.locator('[role="listbox"] [role="option"]:has-text("محمد الشهري")').first();
     check('اقتراح المستلم يعرض الاسم الكامل مع الفرع', (await option.innerText().catch(() => '')).includes('فرع الرياض'));

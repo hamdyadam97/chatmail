@@ -4,6 +4,7 @@ import { Globe, Lock, X } from 'lucide-react';
 import { Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { unitLabel } from '../../shared/lib/userUnit';
+import { normalizeArabic, searchPeople } from '../../shared/lib/peopleSearch';
 import { useAuth } from '../auth/AuthContext';
 import { chatApi } from '../chat/api';
 import { externalApi, parseRecipient, type ExternalRecipient } from '../external/service';
@@ -41,6 +42,8 @@ interface RecipientPickerProps {
   onPending?: (text: string) => void;
 }
 
+const MAX_SHOWN = 100;
+
 export function RecipientPicker({ label, value, onChange, exclude = [], id, inline = false, external, onPending }: RecipientPickerProps) {
   const { user } = useAuth();
   const { data: users, isLoading } = useDirectory();
@@ -61,9 +64,10 @@ export function RecipientPicker({ label, value, onChange, exclude = [], id, inli
     if (!external) return [];
     const q = query.trim().toLowerCase();
     if (!q) return [];
+    const nq = normalizeArabic(q);
     return (contacts ?? [])
       .filter((c) => !takenExt.has(c.address))
-      .filter((c) => c.address.includes(q) || c.name.toLowerCase().includes(q))
+      .filter((c) => c.address.includes(q) || normalizeArabic(c.name).includes(nq))
       .slice(0, 6);
   }, [external, contacts, takenExt, query]);
   const addExternal = (r: ExternalRecipient) => {
@@ -81,19 +85,12 @@ export function RecipientPicker({ label, value, onChange, exclude = [], id, inli
 
   const byId = useMemo(() => new Map((users ?? []).map((u) => [String(u.id), u])), [users]);
   const hidden = useMemo(() => new Set([String(user?.id), ...exclude, ...value]), [user, exclude, value]);
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (users ?? [])
-      .filter((u) => !hidden.has(String(u.id)))
-      .filter(
-        (u) =>
-          !q ||
-          (u.full_name ?? '').toLowerCase().includes(q) ||
-          (u.username ?? '').toLowerCase().includes(q) ||
-          unitLabel(u).toLowerCase().includes(q),
-      )
-      .slice(0, 8);
-  }, [users, hidden, query]);
+  // كل المطابقين (بسكرول) والأقرب أولًا؛ من غير بحث أو لو كتير قوي بنعرض أول MAX_SHOWN ونقول كام.
+  const found = useMemo(
+    () => searchPeople((users ?? []).filter((u) => !hidden.has(String(u.id))), query, (u) => u.full_name ?? u.username, (u) => [u.username, unitLabel(u)]),
+    [users, hidden, query],
+  );
+  const matches = found.slice(0, MAX_SHOWN);
 
   return (
     <div className={cn('relative', inline && 'flex items-center gap-2')}>
@@ -190,7 +187,21 @@ export function RecipientPicker({ label, value, onChange, exclude = [], id, inli
         />
       </div>
       {open && (
-        <div role="listbox" aria-label={`اقتراحات ${label}`} className="absolute inset-x-0 top-full z-20 mt-1 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+        <div
+          role="listbox"
+          aria-label={`اقتراحات ${label}`}
+          data-testid="recipient-suggestions"
+          className="absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+        >
+          {!isLoading && query.trim() && found.length > 0 && (
+            <p className="px-3 pb-1 pt-0.5 text-xs text-gray-500" data-testid="recipient-count">
+              {found.length > MAX_SHOWN
+                ? `${found.length} نتيجة — أول ${MAX_SHOWN}، اكتب كلمة كمان (أو الفرع) عشان تضيّق`
+                : found.length === 1
+                  ? 'نتيجة واحدة'
+                  : `${found.length} نتيجة`}
+            </p>
+          )}
           {isLoading && (
             <div className="flex justify-center py-3">
               <Spinner size="sm" />
@@ -212,6 +223,7 @@ export function RecipientPicker({ label, value, onChange, exclude = [], id, inli
                 onChange([...value, String(u.id)]);
                 setQuery('');
               }}
+              data-testid="recipient-suggestion"
               className="flex w-full items-start gap-2 px-3 py-2 text-start text-sm text-gray-700 hover:bg-gray-50"
             >
               <span className="min-w-0 flex-1">

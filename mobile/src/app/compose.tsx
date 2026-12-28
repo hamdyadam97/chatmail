@@ -13,6 +13,7 @@ import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { AttachmentMeta, DirectoryUser, MailDetail } from '@/lib/types';
 import { pickFile, uploadAttachment } from '@/lib/upload';
+import { countLabel, MAX_SHOWN, searchPeople } from '@/lib/peopleSearch';
 import { FormatBar, richChildren } from '@/components/RichText';
 import { shiftMarks, toggleMark, type Rich } from '@/lib/richtext';
 
@@ -159,14 +160,12 @@ export default function ComposeScreen() {
   };
 
   const chosen = useMemo(() => new Set([...to, ...cc].map((u) => String(u.id)).concat(String(user?.id))), [to, cc, user]);
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return users
-      .filter((u) => !chosen.has(String(u.id)))
-      .filter((u) => (u.full_name ?? '').toLowerCase().includes(q) || (u.username ?? '').toLowerCase().includes(q) || unit(u).toLowerCase().includes(q))
-      .slice(0, 20);
-  }, [users, query, chosen]);
+  // كل المطابقين (الصفحة نفسها بتتسكرل)، والأقرب أولًا، وبحث يفهم احمد = أحمد.
+  const found = useMemo(
+    () => (query.trim() ? searchPeople(users.filter((u) => !chosen.has(String(u.id))), query, (u) => u.full_name || u.username, (u) => [u.username, unit(u)]) : []),
+    [users, query, chosen],
+  );
+  const matches = found.slice(0, MAX_SHOWN);
 
   const pick = (u: DirectoryUser) => {
     tap();
@@ -274,6 +273,7 @@ export default function ComposeScreen() {
                 }}
               />
             )}
+            {found.length > 0 && <T style={styles.count}>{countLabel(found.length)}</T>}
             {matches.length > 0 && (
               <View style={styles.suggestions}>
                 {matches.map((u) => (
@@ -441,6 +441,7 @@ const styles = StyleSheet.create({
   ccToggle: { color: colors.navy, fontSize: font.small, fontWeight: '600' },
   pill: { alignItems: 'center', gap: 4, backgroundColor: colors.navySoft, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
   pillText: { color: colors.navy, fontSize: font.small, fontWeight: '600' },
+  count: { fontSize: font.tiny, color: colors.textMuted, paddingHorizontal: 16, paddingTop: 6 },
   suggestions: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.bg },
   suggestion: { alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
   files: { flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },

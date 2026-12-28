@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { DirectoryUser } from '@/lib/types';
+import { countLabel, MAX_SHOWN, searchPeople } from '@/lib/peopleSearch';
 
 const unit = (u: DirectoryUser) =>
   [u.position, u.primary_membership?.branch || u.primary_membership?.institute].filter(Boolean).join(' · ');
@@ -45,15 +46,13 @@ export function PeoplePicker({
       .catch(() => undefined);
   }, []);
 
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
+  // كل المطابقين والأقرب أولًا، وبحث يفهم احمد = أحمد.
+  const found = useMemo(() => {
+    if (!query.trim()) return [];
     const taken = new Set([...value.map((u) => String(u.id)), String(user?.id)]);
-    return users
-      .filter((u) => !taken.has(String(u.id)))
-      .filter((u) => (u.full_name ?? '').toLowerCase().includes(q) || (u.username ?? '').toLowerCase().includes(q) || unit(u).toLowerCase().includes(q))
-      .slice(0, 8);
+    return searchPeople(users.filter((u) => !taken.has(String(u.id))), query, (u) => u.full_name || u.username, (u) => [u.username, unit(u)]);
   }, [users, query, value, user]);
+  const matches = found.slice(0, MAX_SHOWN);
 
   return (
     <View style={{ gap: 8 }}>
@@ -75,6 +74,7 @@ export function PeoplePicker({
         autoCorrect={false}
         style={[styles.input, textRight]}
       />
+      {found.length > 0 && <T style={{ fontSize: font.tiny, color: colors.textMuted, paddingHorizontal: 4 }}>{countLabel(found.length)}</T>}
       {matches.length > 0 && (
         <View style={styles.list}>
           {matches.map((u) => (

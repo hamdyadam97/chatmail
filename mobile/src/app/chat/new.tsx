@@ -13,6 +13,7 @@ import { api, errorText } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { chatApi } from '@/lib/chat';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
+import { searchPeople } from '@/lib/peopleSearch';
 import type { DirectoryUser } from '@/lib/types';
 
 const unit = (u: DirectoryUser) =>
@@ -34,12 +35,10 @@ export default function NewChatScreen() {
       .catch(() => setUsers([]));
   }, [user?.id]);
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (users ?? [])
-      .filter((u) => !q || (u.full_name ?? '').toLowerCase().includes(q) || (u.username ?? '').toLowerCase().includes(q) || unit(u).toLowerCase().includes(q))
-      .slice(0, 100);
-  }, [users, query]);
+  const shown = useMemo(
+    () => searchPeople(users ?? [], query, (u) => u.full_name || u.username, (u) => [u.username, unit(u)]).slice(0, 100),
+    [users, query],
+  );
 
   const openDm = async (u: DirectoryUser) => {
     setOpening(String(u.id));

@@ -12,6 +12,7 @@ import { Button, ErrorBox, Header, T, success, tap } from '@/components/ui';
 import { api, errorText } from '@/lib/api';
 import { ALERT_OPTIONS, KIND_ICONS, KIND_LABELS, REPEAT_OPTIONS, remindersApi, type Recurrence, type ReminderKind } from '@/lib/reminders';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
+import { MAX_SHOWN, searchPeople } from '@/lib/peopleSearch';
 import type { DirectoryUser, MailDetail } from '@/lib/types';
 import { useAuth } from '@/lib/auth';
 
@@ -114,12 +115,8 @@ export default function NewReminderScreen() {
   }, [dayOffset, hour, minute]);
 
   const chosen = new Set(people.map((u) => String(u.id)).concat(String(user?.id)));
-  const q = query.trim().toLowerCase();
-  const matches = q
-    ? users
-        .filter((u) => !chosen.has(String(u.id)))
-        .filter((u) => (u.full_name ?? '').toLowerCase().includes(q) || (u.username ?? '').toLowerCase().includes(q))
-        .slice(0, 8)
+  const matches = query.trim()
+    ? searchPeople(users.filter((u) => !chosen.has(String(u.id))), query, (u) => u.full_name || u.username, (u) => [u.username]).slice(0, MAX_SHOWN)
     : [];
 
   const save = async () => {
