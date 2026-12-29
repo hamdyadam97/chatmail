@@ -1983,6 +1983,11 @@ async function main() {
         `assert N.objects.filter(kind="approval_reminder", ref_id=${JSON.stringify(execReqId)}).exists()`,
     ).then(() => true).catch(() => false);
     check('المدير التنفيذي: «تذكير بالتوقيع» يصل لمن لم يوقّع في الخطوة الحالية', reminded && reminderDb, `ui=${reminded} db=${reminderDb}`);
+    // «إعادة للمراجعة» بقت متاحة للتنفيذي قبل دوره (2026-12-29)، والتأجيل لأ.
+    const earlyReturn = await archivist.page.locator('[data-testid="early-decision"] [data-testid="decide-returned"]').count();
+    const earlyDefer = await archivist.page.locator('[data-testid="early-decision"] button:has-text("تأجيل")').count();
+    check('المدير التنفيذي قبل دوره: «إعادة للمراجعة» ظاهرة جنب الاعتماد والرفض (من غير تأجيل)',
+      earlyReturn === 1 && earlyDefer === 0, `return=${earlyReturn} defer=${earlyDefer}`);
     await archivist.page.getByRole('button', { name: 'رفض', exact: true }).click({ timeout: 15000 }).catch(() => undefined);
     await archivist.page.getByRole('button', { name: 'تأكيد', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
     const execDone = await archivist.page.locator('text=تم تخطيها').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -1998,6 +2003,46 @@ async function main() {
     check('«نسخة للعلم»: يُبلَّغ بالنتيجة (رُفض)', watchNotified);
     check('المدير التنفيذي: يرى الطلب فورًا «بانتظار المدير المباشر» ويرفضه مباشرة (تُتخطى خطوة المدير)',
       execFiled && execChip && earlyBox && execDone && execDb, `filed=${execFiled} chip=${execChip} box=${earlyBox} done=${execDone} db=${execDb}`);
+
+    // «طلب إعادة فتح» (2026-12-29): أحمد يطلب بالسبب، والمدير التنفيذي يوافق، وأحمد يعيد الإرسال
+    // فيبدأ من أول خطوة في دورة جديدة والقديمة في السجل.
+    {
+      await ahmed.page.goto(`${UI}/approvals/${execReqId}`);
+      const askBox = await ahmed.page.locator('[data-testid="reopen-request-box"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await ahmed.page.fill('#reopen-reason', 'أرفقت عرض السعر المطلوب').catch(() => undefined);
+      await ahmed.page.getByTestId('reopen-send').click({ timeout: 10000 }).catch(() => undefined);
+      const waiting = await ahmed.page.locator('[data-testid="reopen-pending"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await archivist.page.goto(`${UI}/approvals`);
+      const chip = await archivist.page.locator(`a[href$="${execReqId}"] [data-testid="reopen-chip"]`)
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await archivist.page.goto(`${UI}/approvals/${execReqId}`);
+      const reason = await archivist.page.locator('[data-testid="reopen-reason"]:has-text("أرفقت عرض السعر المطلوب")')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await archivist.page.fill('#reopen-note', 'راجعه تاني').catch(() => undefined);
+      await archivist.page.getByTestId('reopen-approve').click({ timeout: 10000 }).catch(() => undefined);
+      await archivist.page.locator('[data-testid="reopen-decide-box"]').waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+      await ahmed.page.reload();
+      const panel = await ahmed.page.locator('[data-testid="resubmit-panel"]:has-text("وافق المدير التنفيذي على إعادة فتح الطلب")')
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await ahmed.page.fill('#resubmit-note', 'أرفقت عرض السعر').catch(() => undefined);
+      await ahmed.page.getByRole('button', { name: 'إعادة الإرسال' }).click({ timeout: 10000 }).catch(() => undefined);
+      await ahmed.page.locator('[data-testid="resubmit-panel"]').waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+      const db = await runPython(
+        `from apps.approvals.models import ApprovalRequest as R; r = R.objects.get(id=${JSON.stringify(execReqId)}); ` +
+          'kinds = list(r.events.order_by("created_at").values_list("kind", flat=True)); ' +
+          'assert r.status == "pending" and r.round == 2 and r.current_step_order == 1 and r.reopen_state == "", (r.status, r.round); ' +
+          'assert [s.status for s in r.steps.order_by("step_order")] == ["active", "waiting"]; ' +
+          'assert kinds[-3:] == ["reopen_requested", "reopen_approved", "resubmitted"] and "rejected" in kinds, kinds; ' +
+          'from apps.notifications.models import Notification as N; ' +
+          'assert N.objects.filter(kind="approval_reopened", ref_id=r.id, user__username="ahmed").exists(); ' +
+          // ننضّف: الطلب يتلغي عشان ما يأثرش على اللي بعده.
+          'from apps.approvals import services as s; s.cancel_request(r.requested_by, r)',
+      ).then(() => true).catch((e) => String(e).slice(-300));
+      if (!(askBox && waiting && chip && reason && panel && db === true)) console.log(`    لقطة: ${await shot(ahmed, 'reopen')}`);
+      check('طلب مرفوض: مقدّمه يطلب إعادة الفتح بالسبب، والمدير التنفيذي يوافق، ويرجع يبدأ من أول خطوة بدورة جديدة',
+        askBox && waiting && chip && reason && panel && db === true,
+        `ask=${askBox} waiting=${waiting} chip=${chip} reason=${reason} panel=${panel} db=${db}`);
+    }
 
     // معتمدان لنفس الخطوة؛ أحمد يزيل أحدهما فيختفي الطلب من عنده.
     await runPython(

@@ -123,6 +123,11 @@ function RowBody({ r, showWaiting = true }: { r: ApprovalRequest; showWaiting?: 
           بانتظار المدير المباشر
         </span>
       )}
+      {r.reopen_state === 'pending' && (
+        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800" data-testid="reopen-chip">
+          طلب إعادة فتح
+        </span>
+      )}
       {r.status === 'pending' &&
         r.steps.some((s) => s.status === 'active' && s.approvers.some((a) => a.deferred_at && !a.decision)) && (
           <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs text-sky-700">مؤجَّل</span>
@@ -143,7 +148,7 @@ const MINE_FILTERS: Array<[MineFilter, string]> = [
 ];
 
 function mineStage(r: ApprovalRequest, me: string | undefined): MineFilter | null {
-  if (r.status === 'pending' && (r.my_slot || r.my_early_step != null)) return 'waiting';
+  if ((r.status === 'pending' && (r.my_slot || r.my_early_step != null)) || r.can_decide_reopen) return 'waiting';
   for (const s of r.steps) {
     for (const a of s.approvers) {
       if (a.decision && (a.user.id === me || a.decision.approver.id === me)) {
@@ -1241,7 +1246,7 @@ function ApprovalDetail({ id }: { id: string }) {
 
   const isRequester = request.requested_by.id === String(user?.id);
   const contentReady = Boolean(detail?.content);
-  // المدير التنفيذي قبل وصول دوره: اعتماد أو رفض مباشر فقط.
+  // المدير التنفيذي قبل وصول دوره: اعتماد أو إعادة للمراجعة أو رفض مباشر (بلا تأجيل).
   const early = !request.my_slot && request.my_early_step != null;
 
   return (
@@ -1377,6 +1382,9 @@ function ApprovalDetail({ id }: { id: string }) {
         {request.can_resend_audit && <ResendAuditPanel request={request} onDone={() => void refresh()} />}
         {request.status === 'completed' && request.audit_state === 'flagged' && !request.can_resend_audit && <AuditNoteCard request={request} />}
         {request.can_reopen_audit && <ReopenAuditBox request={request} onDone={() => void refresh()} />}
+        {request.status === 'rejected' && request.reopen_state !== undefined && (
+          <ReopenBox request={request} isRequester={isRequester} onDone={() => void refresh()} />
+        )}
         {request.can_resubmit && <ResubmitPanel request={request} onDone={() => void refresh()} />}
         {request.can_withdraw && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm" data-testid="withdraw-box">
@@ -1423,8 +1431,8 @@ function ApprovalDetail({ id }: { id: string }) {
             {early && (
               <div className="space-y-2">
                 <p className="text-sm font-medium text-amber-900">
-                  الطلب بانتظار موافقة المدير المباشر. يمكنك الانتظار حتى يصلك دورك، أو اعتماده أو رفضه مباشرة الآن — تُتخطى
-                  الخطوات السابقة ويُبلَّغ أصحابها.
+                  الطلب بانتظار موافقة المدير المباشر. يمكنك الانتظار حتى يصلك دورك، أو اعتماده أو إعادته لمقدّمه أو رفضه
+                  مباشرة الآن — تُتخطى الخطوات السابقة ويُبلَّغ أصحابها، والطلب المُعاد يرجع إليك أنت بعد تعديله.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="outline" loading={remind.isPending} onClick={() => remind.mutate()} data-testid="remind-approvers">
@@ -1549,16 +1557,14 @@ function ApprovalDetail({ id }: { id: string }) {
                 <Button size="sm" disabled={!contentReady} onClick={() => setConfirming('approved')}>
                   {early ? 'اعتماد مباشر' : 'اعتماد'}
                 </Button>
+                <Button size="sm" variant="outline" disabled={!contentReady} onClick={() => setConfirming('returned')} data-testid="decide-returned">
+                  إعادة للمراجعة
+                </Button>
                 {!early && (
-                  <>
-                    <Button size="sm" variant="outline" disabled={!contentReady} onClick={() => setConfirming('returned')}>
-                      إعادة للمراجعة
-                    </Button>
-                    <Button size="sm" variant="outline" disabled={!contentReady} onClick={() => setConfirming('deferred')}>
-                      <Clock className="h-4 w-4" />
-                      تأجيل
-                    </Button>
-                  </>
+                  <Button size="sm" variant="outline" disabled={!contentReady} onClick={() => setConfirming('deferred')}>
+                    <Clock className="h-4 w-4" />
+                    تأجيل
+                  </Button>
                 )}
                 <Button size="sm" variant="danger" disabled={!contentReady} onClick={() => setConfirming('rejected')}>
                   رفض
@@ -2289,6 +2295,97 @@ function ReceiptHistorySection({ request }: { request: ApprovalRequest }) {
   );
 }
 
+/** «طلب إعادة فتح» للطلب المرفوض (قرار 2026-12-29): مقدّمه يطلب بالسبب خلال 30 يومًا،
+ *  والمدير التنفيذي يوافق (يرجع لمقدّمه يعدّله ويبدأ من أول خطوة) أو يرفض (نهائي). */
+function ReopenBox({ request, isRequester, onDone }: { request: ApprovalRequest; isRequester: boolean; onDone: () => void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const done = () => {
+    setText('');
+    setError(null);
+    onDone();
+  };
+  const ask = useMutation({
+    mutationFn: () => approvalsApi.requestReopen(request.id, text.trim()),
+    onSuccess: done,
+    onError: (err) => setError(toUserMessage(err, 'تعذر إرسال طلب إعادة الفتح')),
+  });
+  const decide = useMutation({
+    mutationFn: (approve: boolean) => approvalsApi.decideReopen(request.id, approve, text.trim()),
+    onSuccess: done,
+    onError: (err) => setError(toUserMessage(err, 'تعذر حفظ القرار')),
+  });
+  const asked = [...request.events].reverse().find((e) => e.kind === 'reopen_requested');
+  const refused = [...request.events].reverse().find((e) => e.kind === 'reopen_refused');
+
+  if (request.can_decide_reopen) {
+    return (
+      <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/60 p-4" data-testid="reopen-decide-box">
+        <p className="text-sm font-medium text-amber-900">
+          طلب {request.requested_by.full_name} إعادة فتح هذا الطلب المرفوض{asked ? ` — ${formatDate(asked.created_at)}` : ''}
+        </p>
+        {asked?.note && <p className="whitespace-pre-wrap rounded-md bg-white p-2 text-sm text-gray-800" data-testid="reopen-reason">{asked.note}</p>}
+        <p className="text-xs text-gray-600">
+          الموافقة ترجع الطلب لمقدّمه يعدّله ويرفع ملفًا جديدًا إن لزم، ثم يبدأ من أول خطوة ويقرره كل المعتمدين من جديد. الرفض نهائي.
+        </p>
+        <div>
+          <Label htmlFor="reopen-note">ملاحظة لمقدّم الطلب (اختياري)</Label>
+          <textarea id="reopen-note" value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} rows={2}
+            className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm" />
+        </div>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" loading={decide.isPending && decide.variables === true} disabled={decide.isPending}
+            onClick={() => decide.mutate(true)} data-testid="reopen-approve">
+            <RotateCcw className="h-4 w-4" />
+            موافقة على إعادة الفتح
+          </Button>
+          <Button size="sm" variant="danger" loading={decide.isPending && decide.variables === false} disabled={decide.isPending}
+            onClick={() => decide.mutate(false)} data-testid="reopen-refuse">
+            رفض
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (request.reopen_state === 'pending') {
+    return (
+      <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 text-sm text-amber-900" data-testid="reopen-pending">
+        {isRequester ? 'طلبت إعادة فتح هذا الطلب' : `طلب ${request.requested_by.full_name} إعادة فتح هذا الطلب`} — بانتظار قرار المدير التنفيذي.
+      </div>
+    );
+  }
+  if (request.reopen_state === 'refused' && isRequester) {
+    return (
+      <div className="rounded-lg border border-red-200 bg-red-50/60 p-3 text-sm text-red-800" data-testid="reopen-refused">
+        رفض {refused?.actor.full_name ?? 'المدير التنفيذي'} إعادة فتح الطلب{refused?.note ? ` — «${refused.note}»` : ''}. لتكمل، قدّم طلبًا جديدًا.
+      </div>
+    );
+  }
+  if (!request.can_request_reopen) return null;
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-4" data-testid="reopen-request-box">
+      <p className="text-sm text-gray-800">
+        الطلب مرفوض، والتعليقات تحت للاستفسار بس ولا ترجّعه للاعتماد. لو عندك سبب لإعادة النظر فيه، اطلب من المدير التنفيذي إعادة
+        فتحه{request.reopen_deadline ? ` (متاح حتى ${formatDate(request.reopen_deadline)})` : ''}. لو وافق، تعدّله وترفع ملفًا جديدًا
+        ويبدأ من أول خطوة.
+      </p>
+      <div>
+        <Label htmlFor="reopen-reason">سبب طلب إعادة الفتح</Label>
+        <textarea id="reopen-reason" value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} rows={2}
+          className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm" />
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <div className="flex justify-end">
+        <Button size="sm" variant="outline" disabled={!text.trim()} loading={ask.isPending} onClick={() => ask.mutate()} data-testid="reopen-send">
+          <RotateCcw className="h-4 w-4" />
+          طلب إعادة فتح
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** مقدّم طلب أُعيد إليه: يكتب ما عدّله، ويرفق ملفًا جديدًا إن لزم (طلب بتوقيع). */
 function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
@@ -2298,7 +2395,9 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
   const [removed, setRemoved] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const returnedAt = request.steps.find((s) => s.status === 'returned')?.step_order;
-  const newRound = Boolean(file) || added.some((a) => a.kind === 'sign');
+  // أُعيد فتحه بعد الرفض: يبدأ من أول خطوة ويقرره الكل من جديد، بملف جديد أو بدونه.
+  const reopened = request.reopen_state === 'approved';
+  const newRound = reopened || Boolean(file) || added.some((a) => a.kind === 'sign');
   const send = useMutation({
     mutationFn: () =>
       approvalsApi.resubmit(request.id, { note, file, add: added.map(({ file: f, kind }) => ({ file: f, kind })), remove: removed }),
@@ -2316,7 +2415,7 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
     <div className="space-y-3 rounded-lg border border-orange-200 bg-orange-50/50 p-4" data-testid="resubmit-panel">
       <p className="flex items-center gap-2 text-sm font-medium text-gray-900">
         <RotateCcw className="h-4 w-4 text-orange-700" />
-        أُعيد إليك الطلب للمراجعة — عدّله وأعد إرساله
+        {reopened ? 'وافق المدير التنفيذي على إعادة فتح الطلب — عدّله وأعد إرساله' : 'أُعيد إليك الطلب للمراجعة — عدّله وأعد إرساله'}
       </p>
       <div>
         <Label htmlFor="resubmit-note">ما الذي عدّلته؟ (يظهر للمعتمدين)</Label>
@@ -2402,7 +2501,9 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
         </div>
       )}
       <p className="text-xs text-gray-600" data-testid="resubmit-hint">
-        {newRound
+        {reopened
+          ? 'يبدأ الطلب من الخطوة الأولى ويقرره كل المعتمدين من جديد، والدورة السابقة تبقى في سجل الطلب.'
+          : newRound
           ? 'ملف جديد للتوقيع: يبدأ الطلب من الخطوة الأولى ويوقّع كل المعتمدين من جديد، لأن أحدًا لم يوقّع عليه بعد.'
           : `يعود الطلب إلى الخطوة ${returnedAt ?? ''} التي أعادته، وتبقى الاعتمادات والتوقيعات السابقة${added.length || removed.length ? ' (تغيير المرفقات للاطلاع لا يلغيها)' : ''}.`}
       </p>

@@ -56,6 +56,11 @@ export interface ApprovalRequest {
   files?: RequestFile[];
   events: ApprovalEvent[];
   can_resubmit: boolean;
+  /** «طلب إعادة فتح» للطلب المرفوض: مقدّمه يطلب خلال 30 يومًا، والمدير التنفيذي يقرر. */
+  reopen_state?: '' | 'pending' | 'approved' | 'refused';
+  reopen_deadline?: string | null;
+  can_request_reopen?: boolean;
+  can_decide_reopen?: boolean;
   can_withdraw?: boolean;
   deliver_to?: UserRef[];
   deliver_cc?: UserRef[];
@@ -177,6 +182,9 @@ export const EVENT_LABELS: Record<string, string> = {
   audit_flagged: 'أبدى ملاحظة تدقيق — أُعيد للمنفّذ',
   audit_resent: 'ردّ على ملاحظة التدقيق وأعاده للتدقيق',
   audit_auto_passed: 'انتهت مهلة تدقيقه — أُغلق «تدقيق تلقائي»',
+  reopen_requested: 'طلب إعادة فتح الطلب المرفوض',
+  reopen_approved: 'وافق على إعادة فتح الطلب — يبدأ من أول خطوة بعد إعادة الإرسال',
+  reopen_refused: 'رفض إعادة فتح الطلب',
 };
 
 /** عنوان الطلب للعرض (بلا اسم النوع المكرر). */
@@ -212,6 +220,11 @@ export const approvalsApi = {
     api<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo } }),
   withdraw: (id: string) => api<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
   cancel: (id: string, note = '') => api<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST', body: { note } }),
+  /** مقدّم الطلب المرفوض يطلب إعادة فتحه بالسبب، والمدير التنفيذي يوافق أو يرفض. */
+  requestReopen: (id: string, reason: string) =>
+    api<ApprovalRequest>(`/approvals/${id}/reopen/`, { method: 'POST', body: { reason } }),
+  decideReopen: (id: string, approve: boolean, note: string) =>
+    api<ApprovalRequest>(`/approvals/${id}/reopen/decide/`, { method: 'POST', body: { approve, note } }),
   /** «تعذّر التنفيذ» بالسبب (المنفّذ). */
   notExecuted: (id: string, note: string) =>
     api<ApprovalRequest>(`/approvals/${id}/not-executed/`, { method: 'POST', body: { note } }),

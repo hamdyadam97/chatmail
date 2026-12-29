@@ -258,15 +258,21 @@ def _notify_step(req, step_order) -> None:
 # signed request). Waiting for the direct manager stays the default.
 
 OVERRIDE_ROLE = "executive"
-OVERRIDE_DECISIONS = ("approved", "rejected")
+# «إعادة للمراجعة» too (user decision 2026-12-29): back to the requester, and
+# their resubmission comes straight back to the executive's step.
+OVERRIDE_DECISIONS = ("approved", "rejected", "returned")
+
+
+def _executive_assignments():
+    now = timezone.now()
+    return UserRoleAssignment.objects.filter(
+        user__is_active=True, role__code=OVERRIDE_ROLE,
+        institute__isnull=True, branch__isnull=True, department__isnull=True,
+    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
 
 
 def is_executive(user) -> bool:
-    now = timezone.now()
-    return UserRoleAssignment.objects.filter(
-        user=user, user__is_active=True, role__code=OVERRIDE_ROLE,
-        institute__isnull=True, branch__isnull=True, department__isnull=True,
-    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now)).exists()
+    return _executive_assignments().filter(user=user).exists()
 
 
 def early_step(user, req):
@@ -510,7 +516,7 @@ def decide(*, user, request_id, decision: str, password: str | None = None, page
             if early is None:
                 raise PermissionDenied("You are not an approver of the current step (or already decided).")
             if decision not in OVERRIDE_DECISIONS:
-                raise ValidationError({"decision": "للمدير التنفيذي قبل وصول دوره: اعتماد أو رفض فقط."})
+                raise ValidationError({"decision": "للمدير التنفيذي قبل وصول دوره: اعتماد أو إعادة للمراجعة أو رفض فقط."})
             skipped_waiting = _skip_to(req, early, user)
             step, slot, overridden = early, (str(user.id), None), True
         slot_user_id, delegation = slot
@@ -2136,8 +2142,12 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
             req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
             if req.status != "returned":
                 raise Conflict("لا يُعاد إرسال إلا طلب أُعيد للمراجعة.")
-            returning = req.decisions.filter(decision="returned", round=req.round).select_related("step").first()
-            if returning is None:
+            # Reopened after a rejection: everyone decides again, from step 1.
+            reopened = req.reopen_state == "approved"
+            returning = None if reopened else (
+                req.decisions.filter(decision="returned", round=req.round).select_related("step").first()
+            )
+            if returning is None and not reopened:
                 raise Conflict("لا يوجد قرار إعادة لهذا الطلب.")
             ApprovalStepApprover.objects.filter(step__request=req).update(deferred_at=None)
             if remove_ids:
@@ -2147,7 +2157,7 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
                 _add_files(req, added, start=(last if last is not None else -1) + 1)
             if new_main:
                 req.source_file, req.page_count = new_main
-            if new_file:
+            if new_file or reopened:
                 req.round += 1
                 _reset_signatures(req)
                 start = 1
@@ -2160,6 +2170,7 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
             req.status = "pending"
             req.decided_at = None
             req.current_step_order = start
+            req.reopen_state = ""
             req.save()
             _record(req, "resubmitted_file" if new_file else "resubmitted", user, start, note=note)
             _notify_step(req, start)
@@ -2167,7 +2178,100 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
         raise Conflict("يوجد طلب اعتماد قائم لهذه المراسلة.")
     log(actor=user, action="approval_resubmitted", target_type="approval_request", target_id=req.id,
         metadata={"new_file": new_file, "files_changed": files_changed, "added": len(added), "removed": len(remove_ids),
-                  "step_order": start, "round": req.round, "note": bool(note)})
+                  "step_order": start, "round": req.round, "note": bool(note), "reopened": reopened})
+    return req
+
+
+# --- «طلب إعادة فتح» after a rejection (user decision 2026-12-29) ----------------------------------
+#
+# The requester asks, with the reason, within REOPEN_DAYS of the rejection; the
+# executive approves or refuses. Approved: the request is «معاد للمراجعة» and
+# the requester resubmits (note, new file) — a new round from step 1, the
+# earlier round kept in the timeline. Refused: final for this rejection.
+
+REOPEN_DAYS = 30
+
+
+def reopen_deadline(req):
+    return req.decided_at + timedelta(days=REOPEN_DAYS) if req.decided_at else None
+
+
+def can_request_reopen(user, req) -> bool:
+    deadline = reopen_deadline(req)
+    return (
+        req.status == "rejected" and req.requested_by_id == user.id and req.reopen_state == ""
+        and not req.presigned_by_id and req.workflow_id is not None
+        and deadline is not None and timezone.now() <= deadline
+    )
+
+
+def can_decide_reopen(user, req) -> bool:
+    return (req.status == "rejected" and req.reopen_state == "pending"
+            and user.id != req.requested_by_id and is_executive(user))
+
+
+def request_reopen(user, req, *, reason: str) -> ApprovalRequest:
+    reason = clean_note(reason)
+    if not reason:
+        raise ValidationError({"reason": "اكتب سبب طلب إعادة الفتح."})
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().select_related("correspondence").get(pk=req.pk)
+        if not can_request_reopen(user, req):
+            if req.requested_by_id != user.id:
+                raise PermissionDenied("يطلب إعادة الفتح مقدّم الطلب فقط.")
+            if req.reopen_state == "pending":
+                raise Conflict("طلب إعادة الفتح بانتظار قرار المدير التنفيذي.")
+            if req.reopen_state == "refused":
+                raise Conflict("رُفض طلب إعادة الفتح من قبل — قدّم طلبًا جديدًا.")
+            raise Conflict(f"إعادة الفتح للطلب المرفوض خلال {REOPEN_DAYS} يومًا من رفضه.")
+        executives = [
+            a.user for a in _executive_assignments().exclude(user=user).select_related("user")
+        ]
+        executives = list({u.id: u for u in executives}.values())
+        if not executives:
+            raise Conflict("لا يوجد مدير تنفيذي يقرر طلب إعادة الفتح.")
+        req.reopen_state = "pending"
+        req.reopen_requested_at = timezone.now()
+        req.save(update_fields=["reopen_state", "reopen_requested_at"])
+        _record(req, "reopen_requested", user, req.current_step_order or 1, note=reason)
+        # Read access comes only from participation: the executive becomes a CC reader.
+        for u in executives:
+            _add_cc_reader(req, u)
+        notify([u.id for u in executives], "approval_reopen_requested", ref_type="approval_request", ref_id=req.id,
+               actor=user)
+    log(actor=user, action="approval_reopen_requested", target_type="approval_request", target_id=req.id,
+        metadata={"executives": len(executives)})
+    return req
+
+
+def decide_reopen(user, req, *, approve: bool, note: str = "") -> ApprovalRequest:
+    note = clean_note(note)
+    with transaction.atomic():
+        req = ApprovalRequest.objects.select_for_update().get(pk=req.pk)
+        if not can_decide_reopen(user, req):
+            if req.reopen_state != "pending" or req.status != "rejected":
+                raise Conflict("لا يوجد طلب إعادة فتح بانتظار القرار.")
+            raise PermissionDenied("يقرر إعادة الفتح المدير التنفيذي.")
+        step_order = req.current_step_order or 1
+        if approve:
+            req.reopen_state = "approved"
+            req.status = "returned"
+            req.save(update_fields=["reopen_state", "status"])
+            _record(req, "reopen_approved", user, step_order, note=note)
+            # The requester resubmits; whoever rejected learns it is open again.
+            rejecters = set(req.decisions.filter(decision="rejected", round=req.round).values_list("approver_id", flat=True))
+            notify([req.requested_by_id], "approval_reopened", ref_type="approval_request", ref_id=req.id, actor=user)
+            others = sorted(rejecters - {user.id, req.requested_by_id}, key=str)
+            if others:
+                notify(others, "approval_reopened", ref_type="approval_request", ref_id=req.id, actor=user)
+        else:
+            req.reopen_state = "refused"
+            req.save(update_fields=["reopen_state"])
+            _record(req, "reopen_refused", user, step_order, note=note)
+            notify([req.requested_by_id], "approval_reopen_refused", ref_type="approval_request", ref_id=req.id,
+                   actor=user)
+    log(actor=user, action="approval_reopen_decided", target_type="approval_request", target_id=req.id,
+        metadata={"approved": approve, "note": bool(note)})
     return req
 
 
@@ -2250,5 +2354,11 @@ def pending_for(user) -> list[ApprovalRequest]:
             .exclude(id__in=seen).select_related("correspondence", "requested_by").distinct()
         )
         items += [r for r in early if can_read(user, r.correspondence) and early_step(user, r)]
+        # «طلب إعادة فتح» of a rejected request: the executive decides it.
+        reopen = (
+            ApprovalRequest.objects.filter(status="rejected", reopen_state="pending")
+            .exclude(requested_by=user).select_related("correspondence", "requested_by")
+        )
+        items += [r for r in reopen if can_read(user, r.correspondence)]
         items.sort(key=lambda r: r.created_at)
     return items

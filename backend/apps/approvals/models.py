@@ -188,6 +188,14 @@ class ApprovalRequest(models.Model):
     audit_due_at = models.DateTimeField(null=True, blank=True)
     audit_reminded_at = models.DateTimeField(null=True, blank=True)
     audit_auto = models.BooleanField(default=False)
+    # «طلب إعادة فتح» (user decision 2026-12-29): after a rejection the requester
+    # asks within REOPEN_DAYS, the executive decides. "" none, "pending" asked,
+    # "approved" reopened (status back to returned until resubmitted — then a
+    # new round from step 1 and "" again), "refused" final for this rejection.
+    REOPEN_STATES = [("", "—"), ("pending", "بانتظار قرار إعادة الفتح"), ("approved", "أُعيد فتحه"),
+                     ("refused", "رُفضت إعادة الفتح")]
+    reopen_state = models.CharField(max_length=8, choices=REOPEN_STATES, default="", blank=True)
+    reopen_requested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "approval_requests"
@@ -355,6 +363,10 @@ class ApprovalEvent(models.Model):
         ("receipt_correction_requested", "طلب تصحيح إيصال التنفيذ"),
         ("receipt_correction_approved", "اعتماد تصحيح إيصال التنفيذ"),
         ("receipt_correction_rejected", "رفض تصحيح إيصال التنفيذ"),
+        # After a rejection: the requester asks to reopen (the reason is the note), the executive decides.
+        ("reopen_requested", "طلب إعادة فتح"),
+        ("reopen_approved", "موافقة على إعادة الفتح"),
+        ("reopen_refused", "رفض إعادة الفتح"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

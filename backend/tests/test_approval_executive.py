@@ -42,8 +42,7 @@ def test_executive_sees_it_at_once_and_approves_directly(api_client, org):
     bm_view = api_client.get(f"{API}{rid}/", **h["sr_bm"]).json()
     assert bm_view["my_slot"] and bm_view["my_early_step"] is None
 
-    # before their turn: approve or reject only (no defer / return)
-    assert _decide(api_client, h["sr_exec"], rid, "returned").status_code == 400
+    # before their turn: approve, return or reject — no defer (return: test_executive_returns_directly)
     assert api_client.post(f"{API}{rid}/defer/", {}, format="json", **h["sr_exec"]).status_code == 403
 
     _sign_up(api_client, h["sr_exec"])

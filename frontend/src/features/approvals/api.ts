@@ -41,7 +41,11 @@ export type VerifyResult =
 export type EventKind =
   | Decision | 'deferred' | 'resubmitted' | 'resubmitted_file' | 'skipped' | 'carried' | 'reminded' | 'withdrawn' | 'comment'
   | 'executed' | 'not_executed' | 'cancelled' | 'presigned' | 'disputed' | 'audit_passed' | 'audit_flagged' | 'audit_resent' | 'audit_auto_passed' | 'audit_reopened'
-  | 'receipt_replaced' | 'receipt_removed' | 'receipt_correction_requested' | 'receipt_correction_approved' | 'receipt_correction_rejected';
+  | 'receipt_replaced' | 'receipt_removed' | 'receipt_correction_requested' | 'receipt_correction_approved' | 'receipt_correction_rejected'
+  | 'reopen_requested' | 'reopen_approved' | 'reopen_refused';
+
+/** «طلب إعادة فتح» بعد الرفض: '' لا شيء، pending بانتظار التنفيذي، approved أُعيد فتحه (حتى إعادة الإرسال)، refused نهائي. */
+export type ReopenState = '' | 'pending' | 'approved' | 'refused';
 
 export type ListBox = 'pending_mine' | 'received' | 'watching' | 'cancelled_mine' | 'requested_by_me' | 'to_execute' | 'executed';
 
@@ -124,6 +128,12 @@ export interface ApprovalRequest {
   events: RequestEvent[];
   /** مقدّم الطلب وطلبه معاد للمراجعة: «تعديل وإعادة إرسال». */
   can_resubmit: boolean;
+  /** «طلب إعادة فتح» للطلب المرفوض: مقدّمه يطلب خلال 30 يومًا، والمدير التنفيذي يقرر. */
+  reopen_state?: ReopenState;
+  reopen_requested_at?: string | null;
+  reopen_deadline?: string | null;
+  can_request_reopen?: boolean;
+  can_decide_reopen?: boolean;
   /** «سحب اعتمادي»: approved, and nobody else has approved since. */
   can_withdraw?: boolean;
   /** «يُرسل بعد الاعتماد إلى»: يصلهم الخطاب المعتمد من آخر معتمد، ومقدّمه نسخة. */
@@ -370,6 +380,12 @@ export const approvalsApi = {
     }),
   /** مدير مركزي: «تدقيق تلقائي» يعود «لم يدقق» بمهلة جديدة كاملة للمدقق. */
   reopenAudit: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/audit-reopen/`, { method: 'POST' }),
+  /** مقدّم الطلب المرفوض: يطلب من المدير التنفيذي إعادة فتحه، بالسبب. */
+  requestReopen: (id: string, reason: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/reopen/`, { method: 'POST', body: { reason } }),
+  /** المدير التنفيذي: موافقة على إعادة الفتح أو رفضها. */
+  decideReopen: (id: string, approve: boolean, note: string) =>
+    apiFetch<ApprovalRequest>(`/approvals/${id}/reopen/decide/`, { method: 'POST', body: { approve, note } }),
   forCorrespondence: (correspondenceId: string) =>
     apiFetch<ApprovalRequest[]>(`/approvals/?box=correspondence&correspondence_id=${correspondenceId}`),
   get: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/`),
@@ -558,4 +574,7 @@ export const EVENT_LABELS: Record<EventKind, string> = {
   receipt_correction_requested: 'طلب تصحيح إيصال التنفيذ',
   receipt_correction_approved: 'اعتمد تصحيح إيصال التنفيذ',
   receipt_correction_rejected: 'رفض تصحيح إيصال التنفيذ',
+  reopen_requested: 'طلب إعادة فتح الطلب المرفوض',
+  reopen_approved: 'وافق على إعادة فتح الطلب — يبدأ من أول خطوة بعد إعادة الإرسال',
+  reopen_refused: 'رفض إعادة فتح الطلب',
 };

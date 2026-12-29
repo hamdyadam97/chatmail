@@ -113,7 +113,7 @@ export default function ApprovalScreen() {
           <View style={[styles.notice, { flexDirection: row }]}>
             <Ionicons name="hourglass-outline" size={22} color="#8A5A00" />
             <T style={{ flex: 1, fontSize: font.small, lineHeight: 22, color: colors.goldText }}>
-              الطلب بانتظار موافقة المدير المباشر. يمكنك الانتظار، أو اعتماده أو رفضه مباشرة الآن — تُتخطى الخطوات السابقة ويُبلَّغ أصحابها.
+              الطلب بانتظار موافقة المدير المباشر. يمكنك الانتظار، أو اعتماده أو إعادته لمقدّمه أو رفضه مباشرة الآن — تُتخطى الخطوات السابقة ويُبلَّغ أصحابها، والمُعاد يرجع إليك بعد تعديله.
             </T>
           </View>
         )}
@@ -216,6 +216,7 @@ export default function ApprovalScreen() {
         {req.can_resend_audit && <ResendAuditPanel request={req} onDone={(r) => setReq(r)} />}
         {req.status === 'completed' && req.audit_state === 'flagged' && !req.can_resend_audit && <AuditNoteCard request={req} />}
 
+        {req.status === 'rejected' && <ReopenBox request={req} mine={mine} onDone={(r) => setReq(r)} />}
         {req.can_resubmit && <ResubmitPanel request={req} onDone={(r) => setReq(r)} />}
 
         {(req.source_file || req.signed_file) && (
@@ -286,12 +287,10 @@ export default function ApprovalScreen() {
             <Button title={early ? 'اعتماد مباشر' : 'اعتماد'} icon="checkmark" style={{ flex: 1 }} onPress={() => setAction('approved')} />
             <Button title="رفض" variant="danger" style={{ flex: 1 }} onPress={() => setAction('rejected')} />
           </View>
-          {!early && (
-            <View style={{ flexDirection: row, gap: 10 }}>
-              <Button title="إعادة للمراجعة" variant="secondary" style={{ flex: 1 }} onPress={() => setAction('returned')} />
-              <Button title="تأجيل" variant="secondary" icon="time-outline" style={{ flex: 1 }} onPress={() => setAction('deferred')} />
-            </View>
-          )}
+          <View style={{ flexDirection: row, gap: 10 }}>
+            <Button title="إعادة للمراجعة" variant="secondary" style={{ flex: 1 }} onPress={() => setAction('returned')} />
+            {!early && <Button title="تأجيل" variant="secondary" icon="time-outline" style={{ flex: 1 }} onPress={() => setAction('deferred')} />}
+          </View>
         </View>
       )}
 
@@ -310,6 +309,92 @@ export default function ApprovalScreen() {
   );
 }
 
+/** «طلب إعادة فتح» للطلب المرفوض (قرار 2026-12-29): مقدّمه يطلب بالسبب خلال 30 يومًا،
+ *  والمدير التنفيذي يوافق (يرجع لمقدّمه ويبدأ من أول خطوة) أو يرفض (نهائي). */
+function ReopenBox({ request, mine, onDone }: { request: ApprovalRequest; mine: boolean; onDone: (r: ApprovalRequest) => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState<'ask' | 'yes' | 'no' | null>(null);
+  const asked = [...request.events].reverse().find((e) => e.kind === 'reopen_requested');
+  const refused = [...request.events].reverse().find((e) => e.kind === 'reopen_refused');
+  const run = async (kind: 'ask' | 'yes' | 'no') => {
+    setBusy(kind);
+    try {
+      const r =
+        kind === 'ask'
+          ? await approvalsApi.requestReopen(request.id, text.trim())
+          : await approvalsApi.decideReopen(request.id, kind === 'yes', text.trim());
+      success();
+      setText('');
+      onDone(r);
+    } catch (err) {
+      Alert.alert('تعذرت العملية', errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (request.can_decide_reopen) {
+    return (
+      <View style={[styles.card, { borderWidth: 1, borderColor: '#F0C36D' }]}>
+        <T style={styles.section}>طلب {request.requested_by.full_name} إعادة فتح الطلب</T>
+        {!!asked?.note && <T style={{ fontSize: font.small, lineHeight: 22 }}>«{asked.note}»</T>}
+        <T style={styles.meta}>الموافقة ترجعه لمقدّمه يعدّله، ثم يبدأ من أول خطوة ويقرره الكل من جديد. الرفض نهائي.</T>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder="ملاحظة لمقدّم الطلب (اختياري)"
+          placeholderTextColor={colors.textMuted}
+          multiline
+          maxLength={1000}
+          style={[styles.noteInput, textRight]}
+        />
+        <View style={{ flexDirection: row, gap: 10 }}>
+          <Button title="موافقة على إعادة الفتح" icon="refresh" style={{ flex: 1 }} loading={busy === 'yes'} disabled={!!busy} onPress={() => run('yes')} />
+          <Button title="رفض" variant="danger" style={{ flex: 1 }} loading={busy === 'no'} disabled={!!busy} onPress={() => run('no')} />
+        </View>
+      </View>
+    );
+  }
+  if (request.reopen_state === 'pending') {
+    return (
+      <View style={[styles.notice, { flexDirection: row }]}>
+        <Ionicons name="hourglass-outline" size={22} color="#8A5A00" />
+        <T style={{ flex: 1, fontSize: font.small, lineHeight: 22, color: colors.goldText }}>
+          {mine ? 'طلبت إعادة فتح الطلب' : `طلب ${request.requested_by.full_name} إعادة فتح الطلب`} — بانتظار قرار المدير التنفيذي.
+        </T>
+      </View>
+    );
+  }
+  if (request.reopen_state === 'refused' && mine) {
+    return (
+      <View style={styles.card}>
+        <T style={{ fontSize: font.small, color: colors.danger, lineHeight: 22 }}>
+          رفض {refused?.actor.full_name ?? 'المدير التنفيذي'} إعادة فتح الطلب{refused?.note ? ` — «${refused.note}»` : ''}. لتكمل، قدّم طلبًا جديدًا.
+        </T>
+      </View>
+    );
+  }
+  if (!request.can_request_reopen) return null;
+  return (
+    <View style={styles.card}>
+      <T style={styles.section}>طلب إعادة فتح</T>
+      <T style={{ fontSize: font.small, color: colors.textSoft, lineHeight: 22 }}>
+        الطلب مرفوض، والتعليقات للاستفسار بس ولا ترجّعه للاعتماد. لو عندك سبب، اطلب من المدير التنفيذي إعادة فتحه
+        {request.reopen_deadline ? ` (حتى ${shortDate(request.reopen_deadline)})` : ''}. لو وافق، تعدّله وترفع ملفًا جديدًا ويبدأ من أول خطوة.
+      </T>
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        placeholder="سبب طلب إعادة الفتح"
+        placeholderTextColor={colors.textMuted}
+        multiline
+        maxLength={1000}
+        style={[styles.noteInput, textRight]}
+      />
+      <Button title="طلب إعادة فتح" icon="refresh" variant="secondary" loading={busy === 'ask'} disabled={!text.trim()} onPress={() => run('ask')} />
+    </View>
+  );
+}
+
 /** «أُعيد إليك الطلب»: ملاحظة لمن أعاده، وملف جديد اختياريًا (للطلبات بتوقيع — يوقّع الجميع من جديد). */
 function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: (r: ApprovalRequest) => void }) {
   const [note, setNote] = useState('');
@@ -319,7 +404,9 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const returned = [...request.events].reverse().find((e) => e.kind === 'returned');
-  const newRound = !!file || added.some((a) => a.kind === 'sign');
+  // أُعيد فتحه بعد الرفض: يبدأ من أول خطوة ويقرره الكل من جديد.
+  const reopened = request.reopen_state === 'approved';
+  const newRound = reopened || !!file || added.some((a) => a.kind === 'sign');
   const submit = async () => {
     setBusy(true);
     try {
@@ -340,9 +427,14 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
     <View style={[styles.card, { borderWidth: 1, borderColor: '#F0C36D' }]}>
       <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
         <Ionicons name="arrow-undo-circle" size={24} color="#A34A00" />
-        <T style={[styles.section, { flex: 1 }]}>أُعيد إليك الطلب</T>
+        <T style={[styles.section, { flex: 1 }]}>{reopened ? 'أُعيد فتح الطلب بموافقة المدير التنفيذي' : 'أُعيد إليك الطلب'}</T>
       </View>
-      {returned && (
+      {reopened && (
+        <T style={{ fontSize: font.small, color: colors.textSoft, lineHeight: 22 }}>
+          عدّله وأعد إرساله: يبدأ من أول خطوة ويقرره كل المعتمدين من جديد، والدورة السابقة تبقى في السجل.
+        </T>
+      )}
+      {!reopened && returned && (
         <T style={{ fontSize: font.small, color: colors.textSoft }}>
           أعاده {returned.actor.full_name}
           {returned.note ? `: «${returned.note}»` : ''}

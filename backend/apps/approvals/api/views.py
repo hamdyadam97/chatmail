@@ -212,6 +212,14 @@ def request_dict(req: ApprovalRequest, viewer, *, detail: bool = False) -> dict:
         "round": req.round,
         "events": [_event_dict(e) for e in req.events.select_related("actor", "on_behalf_of").order_by("created_at")],
         "can_resubmit": req.status == "returned" and req.requested_by_id == viewer.id,
+        # «طلب إعادة فتح» after a rejection: the requester asks (within REOPEN_DAYS), the executive decides.
+        "reopen_state": req.reopen_state,
+        "reopen_requested_at": req.reopen_requested_at.isoformat() if req.reopen_requested_at else None,
+        "reopen_deadline": (
+            services.reopen_deadline(req).isoformat() if req.status == "rejected" and req.decided_at else None
+        ),
+        "can_request_reopen": services.can_request_reopen(viewer, req),
+        "can_decide_reopen": services.can_decide_reopen(viewer, req),
         "can_withdraw": services.can_withdraw(viewer, req),
         # «يُرسل بعد الاعتماد إلى» (names: directory data), and the letter once sent.
         "deliver_to": _people(req.deliver_to),
@@ -768,6 +776,38 @@ class CancelView(APIView):
         if len(note) > services.MAX_NOTE:
             raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
         req = services.cancel_request(request.user, services.get_viewable(request.user, request_id), note=note)
+        return Response(request_dict(req, request.user))
+
+
+class ReopenView(APIView):
+    """POST {reason}: the requester of a rejected request asks the executive to reopen it."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        reason = str(request.data.get("reason") or "")
+        if len(reason) > services.MAX_NOTE:
+            raise ValidationError({"reason": f"السبب حتى {services.MAX_NOTE} حرف."})
+        req = services.request_reopen(request.user, services.get_viewable(request.user, request_id), reason=reason)
+        return Response(request_dict(req, request.user))
+
+
+class ReopenDecideView(APIView):
+    """POST {approve: bool, note?}: the executive reopens the rejected request (or refuses)."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DecisionThrottle]
+
+    def post(self, request, request_id):
+        note = str(request.data.get("note") or "")
+        if len(note) > services.MAX_NOTE:
+            raise ValidationError({"note": f"الملاحظة حتى {services.MAX_NOTE} حرف."})
+        approve = request.data.get("approve")
+        if not isinstance(approve, bool):
+            raise ValidationError({"approve": "true | false"})
+        req = services.decide_reopen(request.user, services.get_viewable(request.user, request_id),
+                                     approve=approve, note=note)
         return Response(request_dict(req, request.user))
 
 

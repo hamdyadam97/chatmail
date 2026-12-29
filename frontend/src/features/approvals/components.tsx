@@ -195,6 +195,9 @@ const EVENT_STYLES: Record<EventKind, string> = {
   receipt_correction_requested: 'bg-amber-400',
   receipt_correction_approved: 'bg-emerald-500',
   receipt_correction_rejected: 'bg-red-500',
+  reopen_requested: 'bg-amber-500',
+  reopen_approved: 'bg-primary-500',
+  reopen_refused: 'bg-red-500',
 };
 
 /** سجل الطلب: من قرر ماذا ومتى، مع الملاحظات — وتحت كل ملاحظة «رد»، وفي
@@ -374,7 +377,7 @@ export function useThreadApprovals(detail: CorrespondenceDetail) {
   });
 }
 
-const awaitsMe = (r: ApprovalRequest) => Boolean(r.my_slot) || r.my_early_step != null;
+const awaitsMe = (r: ApprovalRequest) => Boolean(r.my_slot) || r.my_early_step != null || Boolean(r.can_decide_reopen);
 
 /** أعلى المحادثة: أين وصل كل طلب اعتماد عليها، من قرر ومن يُنتظر، وآخر ملاحظة. */
 export function ThreadApprovals({ detail }: { detail: CorrespondenceDetail }) {
