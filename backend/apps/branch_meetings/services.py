@@ -27,6 +27,7 @@ from apps.notifications.services import notify
 from apps.org.models import Branch
 
 from .models import (
+    ATTACH_MODES,
     CORE_DEPARTMENTS,
     DEPARTMENTS,
     FIELD_KINDS,
@@ -38,6 +39,7 @@ from .models import (
     MeetingConfig,
     MeetingHoliday,
     MeetingItem,
+    MeetingItemFile,
     MeetingLeave,
     MeetingMember,
     MeetingNotice,
@@ -60,6 +62,8 @@ MIN_PROOFS = 2
 MAX_FIELDS = 40          # active fields per department and scope
 MAX_LABEL = 120
 KIND_LABEL = dict(FIELD_KINDS)
+ATTACH_LABEL = dict(ATTACH_MODES)
+MAX_BOX_FILES = 5        # files on one box of a report
 LEGACY_LABELS = (("done", "اللي اتعمل امبارح"), ("today", "اللي هيتعمل النهارده"), ("blockers", "المعوقات"))
 
 
@@ -525,8 +529,30 @@ def _clean_value(field, raw) -> str:
     return value
 
 
-def write_item(user, meeting, department: str, *, values=None, now=None) -> MeetingItem:
-    """`values`: {field_id: value} for the department's report fields."""
+def _box_files(user, field, wanted, existing: set[str]) -> list[str]:
+    """The file ids for one box: kept ones of this item, or the writer's own
+    fresh uploads (`/attachments/`); a box «بدون ملف» takes no new file."""
+    ids = list(dict.fromkeys(str(i) for i in (wanted or [])))
+    if len(ids) > MAX_BOX_FILES:
+        raise ValidationError({"files": f"«{field.label}»: حتى {MAX_BOX_FILES} ملفات."})
+    fresh = [i for i in ids if i not in existing]
+    if fresh:
+        if field.attach == "none":
+            raise ValidationError({"files": f"«{field.label}» من غير ملفات."})
+        from apps.correspondence.models import StoredFile
+
+        own = {str(i) for i in StoredFile.objects.filter(id__in=fresh, uploader=user, deleted_at__isnull=True)
+               .values_list("id", flat=True)}
+        if len(own) != len(fresh):
+            raise ValidationError({"files": "ملف غير موجود — ارفعه تاني."})
+    if field.attach == "required" and not ids:
+        raise ValidationError({"files": f"ارفع ملف لـ«{field.label}»."})
+    return ids
+
+
+def write_item(user, meeting, department: str, *, values=None, files=None, now=None) -> MeetingItem:
+    """`values`: {field_id: value} for the department's report fields.
+    `files`: {field_id: [file ids]} — None (an older app) keeps the saved ones."""
     if department not in DEPT_LABEL:
         raise ValidationError({"department": "قسم غير معروف."})
     if not is_open(meeting, now):
@@ -537,28 +563,64 @@ def write_item(user, meeting, department: str, *, values=None, now=None) -> Meet
     if not fields:
         raise ValidationError({"values": "لا خانات لتقرير هذا القسم — راجع الإعدادات."})
     raw = values if isinstance(values, dict) else {}
-    snapshot = [{"field_id": str(f.id), "label": f.label, "kind": f.kind, "value": _clean_value(f, raw.get(str(f.id)))}
-                for f in fields]
-    if not any(v["value"] for v in snapshot):
-        raise ValidationError({"values": "اكتب التقرير."})
+    raw_files = files if isinstance(files, dict) else None
     with transaction.atomic():
         item = MeetingItem.objects.select_for_update().filter(meeting=meeting, department=department).first()
+        saved = item_values(item) if item else []
+        saved_files = {v.get("field_id"): [str(i) for i in v.get("files") or []] for v in saved if v.get("field_id")}
+        snapshot = []
+        for f in fields:
+            key = str(f.id)
+            row = {"field_id": key, "label": f.label, "kind": f.kind, "value": _clean_value(f, raw.get(key))}
+            existing = set(saved_files.get(key, []))
+            box = (_box_files(user, f, raw_files.get(key), existing) if raw_files is not None
+                   else _box_files(user, f, saved_files.get(key, []), existing))
+            if box:
+                row["files"] = box
+            snapshot.append(row)
+        every = [i for v in snapshot for i in v.get("files") or []]
+        if len(every) != len(set(every)):
+            raise ValidationError({"files": "نفس الملف في خانتين."})
+        if not any(v["value"] or v.get("files") for v in snapshot):
+            raise ValidationError({"values": "اكتب التقرير."})
         reset = False
         if item is None:
             item = MeetingItem(meeting=meeting, department=department, author=user)
         else:
-            # A field removed after this item was written keeps its value here.
+            # A field removed after this item was written keeps its value (and files) here.
             live = {v["field_id"] for v in snapshot}
-            snapshot += [v for v in item_values(item) if v.get("field_id") not in live and v.get("value")]
-            reset = item.approved_at is not None and item_values(item) != snapshot
+            snapshot += [v for v in saved if v.get("field_id") not in live and (v.get("value") or v.get("files"))]
+            reset = item.approved_at is not None and saved != snapshot
         item.author = user
         item.body_enc = vault.seal_json({"values": snapshot}, purpose="branch-meeting-item", owner=item.id)
         if reset:
             item.approved_at, item.approved_by = None, None
         item.save()
+        wanted = {(v["field_id"], i) for v in snapshot for i in v.get("files") or []}
+        have = {(r.field_id, str(r.file_id)): r for r in item.files.all()}
+        gone = [r.id for k, r in have.items() if k not in wanted]
+        if gone:
+            MeetingItemFile.objects.filter(id__in=gone).delete()
+        MeetingItemFile.objects.bulk_create([MeetingItemFile(item=item, field_id=fid, file_id=i, added_by=user)
+                                             for fid, i in wanted if (fid, i) not in have])
     log(actor=user, action="branch_meeting_item", target_type=REF, target_id=meeting.id,
-        metadata={"department": department, "filled": sum(1 for v in snapshot if v["value"]), "approval_reset": reset})
+        metadata={"department": department, "filled": sum(1 for v in snapshot if v["value"]), "approval_reset": reset,
+                  "files": len(wanted)})
     return item
+
+
+def item_file_metas(items) -> dict[str, dict]:
+    """{file id: {id, name, mime, size}} for the files on these items."""
+    from apps.correspondence.services import file_meta
+
+    rows = MeetingItemFile.objects.filter(item__in=list(items)).select_related("file")
+    return {str(r.file_id): file_meta(r.file) for r in rows}
+
+
+def can_download_file(user, stored_file) -> bool:
+    """A file on a department's report: the members of that meeting."""
+    return any(is_member(user, r.item.meeting)
+               for r in MeetingItemFile.objects.filter(file=stored_file).select_related("item__meeting"))
 
 
 def approve_item(user, meeting, department: str, *, note: str = "", now=None) -> MeetingItem:
@@ -593,7 +655,7 @@ def can_edit_fields(user, department, branch) -> bool:
 
 
 def add_field(actor, *, department: str, label: str, kind: str = "text", required: bool = False,
-              branch_id=None) -> ReportField:
+              attach: str = "none", branch_id=None) -> ReportField:
     if department not in DEPT_LABEL:
         raise ValidationError({"department": "قسم غير معروف."})
     label = " ".join(str(label or "").split())[:MAX_LABEL]
@@ -601,6 +663,8 @@ def add_field(actor, *, department: str, label: str, kind: str = "text", require
         raise ValidationError({"label": "اكتب اسم الخانة."})
     if kind not in KIND_LABEL:
         raise ValidationError({"kind": "نوع الخانة غير معروف."})
+    if attach not in ATTACH_LABEL:
+        raise ValidationError({"attach": "اختيار الملف غير معروف."})
     branch = None
     if branch_id:
         branch = Branch.objects.filter(id=branch_id, is_active=True).first()
@@ -617,10 +681,28 @@ def add_field(actor, *, department: str, label: str, kind: str = "text", require
         raise Conflict("الخانة موجودة بالفعل.")
     last = scope.order_by("-order").values_list("order", flat=True).first() or 0
     field = ReportField.objects.create(department=department, branch=branch, label=label, kind=kind,
-                                       required=bool(required), order=last + 1, created_by=actor)
+                                       required=bool(required), attach=attach, order=last + 1, created_by=actor)
     log(actor=actor, action="branch_meeting_field_added", target_type="branch_meeting_field", target_id=field.id,
         metadata={"department": department, "scope": "branch" if branch else "shared", "kind": kind,
-                  "required": bool(required)})
+                  "required": bool(required), "attach": attach})
+    return field
+
+
+def set_field_attach(actor, field_id, attach: str) -> ReportField:
+    """«إرفاق ملف» of an existing box: none / optional / required (new reports;
+    a report already saved keeps its files)."""
+    if attach not in ATTACH_LABEL:
+        raise ValidationError({"attach": "اختيار الملف غير معروف."})
+    field = ReportField.objects.select_related("branch").filter(id=field_id, active=True).first()
+    if field is None:
+        raise ValidationError({"detail": "الخانة غير موجودة أو أُزيلت."})
+    if not can_edit_fields(actor, field.department, field.branch):
+        raise PermissionDenied("الخانات المشتركة للمسؤول، وخانات الفرع لمديره ورئيس القسم.")
+    if field.attach != attach:
+        field.attach = attach
+        field.save(update_fields=["attach"])
+        log(actor=actor, action="branch_meeting_field_changed", target_type="branch_meeting_field",
+            target_id=field.id, metadata={"department": field.department, "attach": attach})
     return field
 
 

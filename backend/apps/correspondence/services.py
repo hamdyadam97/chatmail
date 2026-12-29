@@ -879,6 +879,11 @@ def can_download(user, stored_file) -> bool:
 
         if task_order_file(user, stored_file):
             return True
+        # A file on a box of a branch meeting's department report: the meeting's members.
+        from apps.branch_meetings.services import can_download_file as meeting_file
+
+        if meeting_file(user, stored_file):
+            return True
         # A file of an announcement (bound to its message): whoever reads the announcement.
         from apps.announcements.services import can_download_file
 

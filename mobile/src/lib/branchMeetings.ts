@@ -1,6 +1,7 @@
 /** «متابعة الفروع»: الاجتماع اليومي للفرع — البدء والحضور بالكود وموقع الموبايل، والمحضر. */
 import { api } from './api';
 import type { Position } from './location';
+import type { AttachmentMeta } from './types';
 
 export interface MeetingUserRef {
   id: string;
@@ -45,8 +46,11 @@ export interface ItemField {
   label: string;
   kind: FieldKind;
   required: boolean;
+  /** «إرفاق ملف» جنب النوع (نسخة الخادم القديمة من غيره = بدون ملف). */
+  attach?: 'none' | 'optional' | 'required';
   scope: 'shared' | 'branch' | 'removed' | 'saved';
   value: string;
+  files?: AttachmentMeta[];
 }
 
 export interface MeetingItem {
@@ -177,7 +181,7 @@ export const branchMeetingsApi = {
   code: (id: string) => api<{ code: string | null; seconds: number }>(`/branch-meetings/${id}/code/`),
   checkIn: (id: string, body: { code: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
     api<Meeting>(`/branch-meetings/${id}/check-in/`, { method: 'POST', body }),
-  item: (id: string, body: { department: Department; values: Record<string, string> }) =>
+  item: (id: string, body: { department: Department; values: Record<string, string>; files?: Record<string, string[]> }) =>
     api<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
   approve: (id: string, body: { department: Department; note: string }) =>
     api<Meeting>(`/branch-meetings/${id}/approve/`, { method: 'POST', body }),

@@ -181,18 +181,24 @@ def _rate(done, total):
 def _totals(items_by_day) -> list[dict]:
     """Per department: number fields summed, yes/no counted, text by day."""
     out: dict[str, dict] = {}
+    items_by_day = list(items_by_day)
+    metas = s.item_file_metas([item for _, item in items_by_day])
     for day, item in items_by_day:
         dept = out.setdefault(item.department, {"department": item.department, "label": s.DEPT_LABEL[item.department],
                                                 "days": 0, "approved": 0, "fields": {}})
         dept["days"] += 1
         dept["approved"] += int(item.approved_at is not None)
         for v in s.item_values(item):
-            if not v.get("value"):
+            box = [metas[i] for i in v.get("files") or [] if i in metas]
+            if not v.get("value") and not box:
                 continue
             key = v.get("field_id") or v.get("label")
             f = dept["fields"].setdefault(key, {"label": v.get("label", ""), "kind": v.get("kind", "text"),
-                                               "sum": 0.0, "count": 0, "yes": 0, "no": 0, "entries": []})
+                                               "sum": 0.0, "count": 0, "yes": 0, "no": 0, "entries": [], "files": []})
             f["label"] = v.get("label", f["label"])
+            f["files"] += [{"date": day.isoformat(), **meta} for meta in box]
+            if not v.get("value"):
+                continue
             f["count"] += 1
             if f["kind"] == "number":
                 try:
@@ -213,7 +219,8 @@ def _totals(items_by_day) -> list[dict]:
             total = f["sum"]
             fields.append({"label": f["label"], "kind": f["kind"], "count": f["count"],
                            "sum": (int(total) if total == int(total) else round(total, 2)) if f["kind"] == "number" else None,
-                           "yes": f["yes"], "no": f["no"], "entries": f["entries"] if f["kind"] == "text" else []})
+                           "yes": f["yes"], "no": f["no"], "entries": f["entries"] if f["kind"] == "text" else [],
+                           "files": f["files"]})
         rows.append({**{k: dept[k] for k in ("department", "label", "days", "approved")}, "fields": fields})
     return rows
 

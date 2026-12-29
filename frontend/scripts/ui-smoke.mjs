@@ -3130,6 +3130,7 @@ async function main() {
       await op.waitForFunction(() => document.querySelector('[data-testid="bm-item-save-training"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
       await tItem.getByTestId('bm-newfield-open-training').click({ timeout: 10000 }).catch(() => undefined);
       await tItem.locator('#bm-newfield-training').fill('زيارات أولياء الأمور').catch(() => undefined);
+      await tItem.locator('#bm-newfield-attach-training').selectOption('optional').catch(() => undefined);
       await tItem.getByTestId('bm-newfield-add-training').click({ timeout: 10000 }).catch(() => undefined);
       const branchField = await tItem.locator('[data-label="زيارات أولياء الأمور"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       const itemDb = await runPython(
@@ -3142,6 +3143,40 @@ async function main() {
       if (!itemDb || !branchField) console.log(`    لقطة: ${await shot(mohamed2, 'bm-item')}`);
       check('متابعة الفروع: رئيس التدريب يملأ تقريره من الخانات (نص ونعم/لا ورقم بأرقام عربية) ويزود خانة خاصة بفرعه',
         itemDb && branchField, `db=${itemDb} branchField=${branchField}`);
+
+      // «إرفاق ملف» في الخانة (2026-12-29): الخانة الجديدة «ملف اختياري»، محمد يرفع كشف ويحفظ، والمدير ينزّله.
+      {
+        await tItem.locator('[data-testid="bm-box-file-input"][data-box="زيارات أولياء الأمور"]')
+          .setInputFiles({ name: 'كشف الزيارات.txt', mimeType: 'text/plain', buffer: Buffer.from('visits-sheet-ok') }, { timeout: 10000 }).catch(() => undefined);
+        const picked = await tItem.locator('[data-testid="bm-box-files"][data-box="زيارات أولياء الأمور"] [data-testid="bm-box-file"]:has-text("كشف الزيارات.txt")')
+          .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        await tItem.getByTestId('bm-item-save-training').click({ timeout: 10000 }).catch(() => undefined);
+        await op.waitForFunction(() => document.querySelector('[data-testid="bm-item-save-training"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
+        await mp.goto(`${UI}/branch-meetings/${bmId}`);
+        const chip = mp.locator('[data-testid="bm-item"][data-dept="training"] [data-testid="bm-box-file"]:has-text("كشف الزيارات.txt")').first();
+        await chip.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const [dl] = await Promise.all([mp.waitForEvent('download', { timeout: 20000 }).catch(() => null), chip.click().catch(() => undefined)]);
+        let content = '';
+        if (dl) {
+          const file = path.join(ARTIFACTS, 'box-file.txt');
+          await dl.saveAs(file);
+          const { readFileSync } = await import('node:fs');
+          content = readFileSync(file, 'utf8');
+        }
+        const fileDb = await runPython(
+          'from apps.branch_meetings.models import MeetingItemFile, ReportField; from apps.correspondence.services import can_download; from apps.accounts.models import User; ' +
+            `r = MeetingItemFile.objects.get(item__meeting_id=${JSON.stringify(bmId)}, item__department="training"); ` +
+            'assert ReportField.objects.get(label="زيارات أولياء الأمور").attach == "optional" and str(r.field_id) == str(ReportField.objects.get(label="زيارات أولياء الأمور").id); ' +
+            'assert "الزيارات".encode() not in bytes(r.file.meta_enc); ' +
+            'from apps.branch_meetings.models import MeetingMember; ' +
+            'assert can_download(User.objects.get(username="manager"), r.file); ' +
+            'out = User.objects.exclude(id__in=MeetingMember.objects.filter(meeting_id=r.item.meeting_id).values("user_id")).exclude(id=r.file.uploader_id).first(); ' +
+            'assert out is not None and not can_download(out, r.file)',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!picked || content !== 'visits-sheet-ok') console.log(`    لقطة: ${await shot(mohamed2, 'bm-box-file')}`);
+        check('متابعة الفروع: خانة «ملف اختياري» — رئيس التدريب يرفع كشف ويحفظ، والمدير ينزّله بمحتواه، والملف مختوم',
+          picked && content === 'visits-sheet-ok' && fileDb, `picked=${picked} content=${content} db=${fileDb}`);
+      }
       await op.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
       const mohamedConfirmed = await mohamed2.page.locator('text=أكدت حضورك والمحضر').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       await ahmed.page.goto(`${UI}/branch-meetings/${bmId}`);

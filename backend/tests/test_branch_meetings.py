@@ -674,3 +674,79 @@ def test_fix_late_enable_misses(api_client, org, clock, user_factory):
     real = BranchMeeting.objects.get(branch=org["branch"], date=nxt)
     call_command("fix_late_enable_misses", "--apply")
     assert BranchMeeting.objects.filter(id=real.id, status="missed").exists()
+
+
+def _upload(api_client, h, name="كشف.txt", data=b"proof-bytes"):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    r = api_client.post("/api/v1/attachments/", {"file": SimpleUploadedFile(name, data, content_type="text/plain")},
+                        format="multipart", **h)
+    assert r.status_code == 201, r.content
+    return r.json()["id"]
+
+
+def test_files_on_a_report_box(api_client, org, clock):
+    """«إرفاق ملف» beside any kind of box (user decision 2026-12-29): none /
+    optional / required; up to five files a box, the writer's own uploads, sealed,
+    and downloadable by the meeting's members only."""
+    from apps.branch_meetings.models import MeetingItemFile
+    from apps.branch_meetings.weekly import _totals
+    from apps.correspondence.models import StoredFile
+
+    h = org["h"]
+    revenue, expenses, notes = _field("finance", "الإيرادات"), _field("finance", "المصروفات"), _field("finance", "ملاحظات مالية")
+    # Shared boxes: the administrators only.
+    assert api_client.patch(f"{API}fields/{revenue}/", {"attach": "required"}, format="json", **h["bm_fin"]).status_code == 403
+    assert api_client.patch(f"{API}fields/{revenue}/", {"attach": "maybe"}, format="json", **h["bm_admin"]).status_code == 400
+    r = api_client.patch(f"{API}fields/{revenue}/", {"attach": "required"}, format="json", **h["bm_admin"])
+    assert r.status_code == 200 and r.json()["attach"] == "required"
+    api_client.patch(f"{API}fields/{notes}/", {"attach": "optional"}, format="json", **h["bm_admin"])
+    assert AuditLog.objects.filter(action="branch_meeting_field_changed", metadata__attach="required").exists()
+    # A branch's own box with a file, by its manager.
+    r = api_client.post(f"{API}fields/", {"department": "finance", "label": "صورة الإيصال", "kind": "text",
+                                          "attach": "optional", "branch_id": str(org["branch"].id)},
+                        format="json", **h["bm_mgr"])
+    assert r.status_code == 201 and r.json()["attach"] == "optional"
+
+    mid = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_fin", mid)
+
+    def write(values, files=None):
+        body = {"department": "finance", "values": values}
+        if files is not None:
+            body["files"] = files
+        return api_client.post(f"{API}{mid}/item/", body, format="json", **h["bm_fin"])
+
+    r = write({revenue: "1250"}, {})
+    assert r.status_code == 400 and "ارفع ملف" in str(r.json()) and "الإيرادات" in str(r.json())
+    f1, f2 = _upload(api_client, h["bm_fin"], "كشف الإيرادات.txt"), _upload(api_client, h["bm_fin"], "ملاحظة.txt")
+    assert write({revenue: "1250"}, {expenses: [f1]}).status_code == 400  # «بدون ملف»
+    other = _upload(api_client, h["bm_mkt"])
+    assert write({revenue: "1250"}, {revenue: [other]}).status_code == 400  # someone else's upload
+    assert write({revenue: "1250"}, {revenue: [f1], notes: [f1]}).status_code == 400  # one file in two boxes
+    many = [_upload(api_client, h["bm_fin"]) for _ in range(6)]
+    assert write({revenue: "1250"}, {revenue: many}).status_code == 400
+    r = write({revenue: "1250"}, {revenue: [f1], notes: [f2]})
+    assert r.status_code == 200, r.content
+    fin = next(i for i in r.json()["items"] if i["department"] == "finance")
+    box = {f["label"]: f for f in fin["fields"]}
+    assert [x["name"] for x in box["الإيرادات"]["files"]] == ["كشف الإيرادات.txt"]
+    assert box["الإيرادات"]["attach"] == "required" and box["المصروفات"]["files"] == []
+    item = MeetingItem.objects.get(meeting_id=mid, department="finance")
+    assert MeetingItemFile.objects.filter(item=item).count() == 2
+    assert "الإيرادات".encode() not in bytes(StoredFile.objects.get(id=f1).meta_enc)
+    assert AuditLog.objects.filter(action="branch_meeting_item", metadata__files=2).exists()
+    # Members download it; others do not.
+    for who, code in (("bm_mgr", 200), ("bm_exec", 200), ("bm_rm", 200), ("bm_out", 403), ("bm_plain", 403)):
+        hh = h.get(who) or auth(api_client, who)
+        assert api_client.get(f"/api/v1/attachments/{f1}/", **hh).status_code == code, who
+    # An older app sends no `files`: the saved ones stay. Dropping one removes its row.
+    assert write({revenue: "1300"}).status_code == 200
+    assert MeetingItemFile.objects.filter(item=item).count() == 2
+    assert write({revenue: "1300"}, {revenue: [f1]}).status_code == 200
+    assert list(MeetingItemFile.objects.filter(item=item).values_list("file_id", flat=True)) == [item.files.get().file_id]
+    assert api_client.get(f"/api/v1/attachments/{f2}/", **h["bm_mgr"]).status_code == 403
+    # The month/weekly totals list the files by day.
+    rows = _totals([(DAY, MeetingItem.objects.get(id=item.id))])
+    rev = next(f for f in rows[0]["fields"] if f["label"] == "الإيرادات")
+    assert [x["name"] for x in rev["files"]] == ["كشف الإيرادات.txt"] and rev["files"][0]["date"] == DAY.isoformat()

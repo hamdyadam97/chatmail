@@ -13,6 +13,7 @@ import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
 import { formatDate } from '../approvals/components';
+import type { AttachmentMeta } from '../correspondence/api';
 import {
   branchMeetingsApi,
   clock,
@@ -22,6 +23,7 @@ import {
   ROLE_LABEL,
   STATUS_LABEL,
   WEEKDAYS,
+  type AttachMode,
   type CardStatus,
   type Department,
   type FieldKind,
@@ -46,6 +48,7 @@ import { dayLabel, pct, riyadhMinutes, saturdayOf, shortDay, timeLabel, weekday 
 import { WkaAnalysisPage } from './wka-analysis';
 import { BranchCardPage } from './highlights';
 import { MonthDetailPage } from './month-detail';
+import { AttachSelect, BoxFileChip, BoxFilesByDay, BoxFilesEditor } from './box-files';
 import { ComparePage } from './compare';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
@@ -424,13 +427,15 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState<FieldKind>('text');
   const [required, setRequired] = useState(false);
+  const [attach, setAttach] = useState<AttachMode>('none');
   const [error, setError] = useState<string | null>(null);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
   const add = useMutation({
-    mutationFn: () => branchMeetingsApi.addField({ department: dept, label, kind, required, branch_id: null }),
+    mutationFn: () => branchMeetingsApi.addField({ department: dept, label, kind, required, attach, branch_id: null }),
     onSuccess: () => {
       setLabel('');
       setRequired(false);
+      setAttach('none');
       setError(null);
       refresh();
     },
@@ -440,6 +445,11 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
     mutationFn: (id: string) => branchMeetingsApi.removeField(id),
     onSuccess: refresh,
     onError: (err) => setError(toUserMessage(err, 'تعذرت إزالة الخانة')),
+  });
+  const setFieldAttach = useMutation({
+    mutationFn: ({ id, attach: a }: { id: string; attach: AttachMode }) => branchMeetingsApi.setAttach(id, a),
+    onSuccess: refresh,
+    onError: (err) => setError(toUserMessage(err, 'تعذر تغيير إرفاق الملف')),
   });
   const fields = data.fields.filter((f) => f.department === dept);
   return (
@@ -460,9 +470,15 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
       <ul className="divide-y divide-gray-100 text-sm" data-testid="bm-fields-list">
         {fields.map((f) => (
           <li key={f.id} className="flex items-center justify-between gap-2 py-1.5" data-testid="bm-shared-field" data-label={f.label}>
-            <span>
+            <span className="min-w-0 flex-1">
               {f.label} <span className="text-xs text-gray-500">({KIND_LABEL[f.kind]}{f.required ? ' · مطلوبة' : ''})</span>
             </span>
+            <AttachSelect
+              id={`bm-field-attach-${f.id}`}
+              value={f.attach ?? 'none'}
+              onChange={(a) => setFieldAttach.mutate({ id: f.id, attach: a })}
+              className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs"
+            />
             {f.program ? (
               <span className="text-xs text-gray-500">من «برامج التسويق»</span>
             ) : (
@@ -474,7 +490,7 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
         ))}
         {!fields.length && <li className="py-2 text-gray-400">لا خانات لهذا القسم.</li>}
       </ul>
-      <div className="grid items-end gap-2 sm:grid-cols-[1fr_9rem_auto_auto]">
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_9rem_9rem_auto_auto]">
         <div>
           <Label htmlFor="bm-field-label">خانة جديدة في {DEPT_LABEL[dept]}</Label>
           <Input id="bm-field-label" value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
@@ -488,6 +504,10 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
               </option>
             ))}
           </select>
+        </div>
+        <div>
+          <Label htmlFor="bm-field-attach">إرفاق ملف</Label>
+          <AttachSelect id="bm-field-attach" value={attach} onChange={setAttach} />
         </div>
         <label className="flex items-center gap-1.5 pb-2 text-sm">
           <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
@@ -893,9 +913,10 @@ function AddBranchField({ meeting, item, onDone }: { meeting: Meeting; item: Mee
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState<FieldKind>('text');
+  const [attach, setAttach] = useState<AttachMode>('none');
   const [error, setError] = useState<string | null>(null);
   const add = useMutation({
-    mutationFn: () => branchMeetingsApi.addField({ department: item.department, label, kind, required: false, branch_id: meeting.branch.id }),
+    mutationFn: () => branchMeetingsApi.addField({ department: item.department, label, kind, required: false, attach, branch_id: meeting.branch.id }),
     onSuccess: () => {
       setLabel('');
       setOpen(false);
@@ -914,7 +935,7 @@ function AddBranchField({ meeting, item, onDone }: { meeting: Meeting; item: Mee
   }
   return (
     <div className="space-y-2 rounded-lg bg-gray-50 p-2">
-      <div className="grid items-end gap-2 sm:grid-cols-[1fr_8rem_auto]">
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_8rem_8rem_auto]">
         <div>
           <Label htmlFor={`bm-newfield-${item.department}`}>اسم الخانة</Label>
           <Input id={`bm-newfield-${item.department}`} value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
@@ -933,6 +954,10 @@ function AddBranchField({ meeting, item, onDone }: { meeting: Meeting; item: Mee
               </option>
             ))}
           </select>
+        </div>
+        <div>
+          <Label htmlFor={`bm-newfield-attach-${item.department}`}>إرفاق ملف</Label>
+          <AttachSelect id={`bm-newfield-attach-${item.department}`} value={attach} onChange={setAttach} />
         </div>
         <div className="flex gap-1">
           <Button size="sm" variant="outline" disabled={!label.trim()} loading={add.isPending} onClick={() => add.mutate()} data-testid={`bm-newfield-add-${item.department}`}>
@@ -985,18 +1010,28 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
   const queryClient = useQueryClient();
   const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const [fileDraft, setFileDraft] = useState<Record<string, AttachmentMeta[]> | null>(null);
+  const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // نسخة محفوظة جديدة: المسودة بتترمي زي الأول، بس «خانة جديدة» المفتوحة ما بتتقفلش.
   useEffect(() => {
     setDraft(null);
+    setFileDraft(null);
     setError(null);
   }, [item.updated_at]);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'meeting', meeting.id] });
+  const boxFiles: Record<string, AttachmentMeta[]> = fileDraft ?? Object.fromEntries(editable.map((f) => [f.id, f.files ?? []]));
   const save = useMutation({
-    mutationFn: () => branchMeetingsApi.item(meeting.id, { department: item.department, values: draft ?? {} }),
+    mutationFn: () =>
+      branchMeetingsApi.item(meeting.id, {
+        department: item.department,
+        values: draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value])),
+        files: Object.fromEntries(editable.map((f) => [f.id, (boxFiles[f.id] ?? []).map((m) => m.id)])),
+      }),
     onSuccess: (m) => {
       queryClient.setQueryData(['branch-meetings', 'meeting', meeting.id], m);
       setDraft(null);
+      setFileDraft(null);
       setError(null);
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
@@ -1006,8 +1041,13 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
     onSuccess: refresh,
     onError: (err) => setError(toUserMessage(err, 'تعذرت إزالة الخانة')),
   });
+  const setFieldAttach = useMutation({
+    mutationFn: ({ id, attach }: { id: string; attach: AttachMode }) => branchMeetingsApi.setAttach(id, attach),
+    onSuccess: refresh,
+    onError: (err) => setError(toUserMessage(err, 'تعذر تغيير إرفاق الملف')),
+  });
   const values: Record<string, string> = draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value]));
-  const filled = item.fields.filter((f) => f.value);
+  const filled = item.fields.filter((f) => f.value || f.files?.length);
   return (
     <div className="space-y-3 p-4" data-testid="bm-item" data-dept={item.department}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1027,7 +1067,16 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
                     {f.label}
                     {f.required && <span className="text-red-600"> *</span>}
                     {f.scope === 'branch' && <span className="text-xs font-normal text-gray-500"> (خاصة بالفرع)</span>}
+                    {f.attach === 'required' && <span className="text-xs font-normal text-gray-500"> · ملف مطلوب</span>}
                   </Label>
+                  {f.can_remove && f.scope === 'branch' && (
+                    <AttachSelect
+                      id={`bm-item-attach-${f.id}`}
+                      value={f.attach ?? 'none'}
+                      onChange={(a) => setFieldAttach.mutate({ id: f.id, attach: a })}
+                      className="ms-auto rounded border border-gray-200 bg-white px-1 py-0.5 text-xs text-gray-600"
+                    />
+                  )}
                   {f.can_remove && (
                     <button
                       type="button"
@@ -1041,6 +1090,13 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
                   )}
                 </div>
                 <FieldInput f={f} value={values[f.id] ?? ''} onChange={(v) => setDraft({ ...values, [f.id]: v })} />
+                <BoxFilesEditor
+                  label={f.label}
+                  attach={f.attach}
+                  files={boxFiles[f.id] ?? []}
+                  onChange={(list) => setFileDraft({ ...boxFiles, [f.id]: list })}
+                  onBusy={(b) => setUploading((n) => n + (b ? 1 : -1))}
+                />
               </div>
             ))}
           </div>
@@ -1054,7 +1110,7 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {item.can_add_field ? <AddBranchField meeting={meeting} item={item} onDone={refresh} /> : <span />}
-            <Button size="sm" disabled={!draft} loading={save.isPending} onClick={() => save.mutate()} data-testid={`bm-item-save-${item.department}`}>
+            <Button size="sm" disabled={(!draft && !fileDraft) || uploading > 0} loading={save.isPending} onClick={() => save.mutate()} data-testid={`bm-item-save-${item.department}`}>
               حفظ التقرير
             </Button>
           </div>
@@ -1069,6 +1125,13 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
               <dd className="whitespace-pre-wrap text-gray-800" data-testid="bm-field-value">
                 {shownValue(f)}
               </dd>
+              {f.files?.length > 0 && (
+                <dd className="mt-1 flex flex-wrap gap-1.5">
+                  {f.files.map((m) => (
+                    <BoxFileChip key={m.id} meta={m} />
+                  ))}
+                </dd>
+              )}
             </div>
           ))}
         </dl>
@@ -1775,6 +1838,7 @@ function WeeklyPage({ id }: { id: string }) {
                       {e.value}
                     </dd>
                   ))}
+                <BoxFilesByDay files={f.files} day={shortDay} />
               </div>
             ))}
           </dl>

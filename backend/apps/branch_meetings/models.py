@@ -56,6 +56,12 @@ FIELD_KINDS = [
     ("text", "نص"),
     ("yesno", "نعم / لا"),
 ]
+# Beside any kind: whether the report attaches a file to the box (2026-12-29).
+ATTACH_MODES = [
+    ("none", "بدون ملف"),
+    ("optional", "ملف اختياري"),
+    ("required", "ملف مطلوب"),
+]
 
 REMOTE_REASONS = [
     ("visit", "زيارة"),
@@ -247,6 +253,7 @@ class ReportField(models.Model):
     label = models.CharField(max_length=120)
     kind = models.CharField(max_length=8, choices=FIELD_KINDS, default="text")
     required = models.BooleanField(default=False)
+    attach = models.CharField(max_length=8, choices=ATTACH_MODES, default="none")
     order = models.PositiveSmallIntegerField(default=0)
     active = models.BooleanField(default=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
@@ -312,6 +319,23 @@ class MeetingItem(models.Model):
     class Meta:
         db_table = "branch_meeting_items"
         constraints = [models.UniqueConstraint(fields=["meeting", "department"], name="uq_branch_meeting_item")]
+
+
+class MeetingItemFile(models.Model):
+    """A sealed file attached to one box of a department's report. The item's
+    sealed copy lists the file ids per box; this row is what lets the
+    meeting's members download it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    item = models.ForeignKey(MeetingItem, on_delete=models.CASCADE, related_name="files")
+    field_id = models.CharField(max_length=36)
+    file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, related_name="+")
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "branch_meeting_item_files"
+        constraints = [models.UniqueConstraint(fields=["item", "file"], name="uq_branch_item_file")]
 
 
 class MeetingNotice(models.Model):

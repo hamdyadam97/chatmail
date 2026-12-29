@@ -4,11 +4,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CheckInPanel, MeetingStatusChip } from '@/components/branchMeetings';
+import { BoxFileRow, BoxFilesEditor } from '@/components/BoxFiles';
 import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, Header, Loading, T, success } from '@/components/ui';
 import { errorText } from '@/lib/api';
 import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type Department, type ItemField, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
+import type { AttachmentMeta } from '@/lib/types';
 
 function time(iso: string | null): string {
   if (!iso) return '—';
@@ -87,6 +89,8 @@ function YesNo({ value, onChange }: { value: string; onChange: (v: string) => vo
 function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingItem; onSaved: (m: Meeting) => void }) {
   const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(editable.map((f) => [f.id, f.value])));
+  const [boxFiles, setBoxFiles] = useState<Record<string, AttachmentMeta[]>>(() => Object.fromEntries(editable.map((f) => [f.id, f.files ?? []])));
+  const [uploading, setUploading] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState(item.review);
   const [busy, setBusy] = useState('');
@@ -108,7 +112,7 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
       setBusy('');
     }
   };
-  const filled = item.fields.filter((f) => f.value);
+  const filled = item.fields.filter((f) => f.value || f.files?.length);
   return (
     <View style={styles.card}>
       <T style={{ fontWeight: '800' }}>{item.label}</T>
@@ -124,6 +128,7 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                 {f.label}
                 {f.required ? ' *' : ''}
                 {f.scope === 'branch' ? ' (خاصة بالفرع)' : ''}
+                {f.attach === 'required' ? ' · ملف مطلوب' : ''}
               </T>
               {f.kind === 'yesno' ? (
                 <YesNo value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} />
@@ -137,6 +142,15 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                   style={[styles.input, f.kind === 'number' && { minHeight: 0 }]}
                 />
               )}
+              <BoxFilesEditor
+                attach={f.attach ?? 'none'}
+                files={boxFiles[f.id] ?? []}
+                onChange={(list) => {
+                  setBoxFiles((d) => ({ ...d, [f.id]: list }));
+                  setDirty(true);
+                }}
+                onBusy={(b) => setUploading((n) => n + (b ? 1 : -1))}
+              />
             </View>
           ))}
           {item.fields
@@ -148,18 +162,29 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
             ))}
           <Button
             title="حفظ التقرير"
-            disabled={!dirty}
+            disabled={!dirty || uploading > 0}
             loading={busy === 'save'}
-            onPress={() => void run('save', () => branchMeetingsApi.item(meeting.id, { department: item.department, values }))}
+            onPress={() =>
+              void run('save', () =>
+                branchMeetingsApi.item(meeting.id, {
+                  department: item.department,
+                  values,
+                  files: Object.fromEntries(editable.map((f) => [f.id, (boxFiles[f.id] ?? []).map((m) => m.id)])),
+                }),
+              )
+            }
           />
         </>
       ) : !filled.length ? (
         <T style={styles.meta}>لم يُكتب تقرير.</T>
       ) : (
         filled.map((f) => (
-          <View key={`${f.id}-${f.label}`}>
+          <View key={`${f.id}-${f.label}`} style={{ gap: 4 }}>
             <T style={styles.meta}>{f.label}</T>
-            <T>{shown(f)}</T>
+            {!!f.value && <T>{shown(f)}</T>}
+            {(f.files ?? []).map((m) => (
+              <BoxFileRow key={m.id} meta={m} />
+            ))}
           </View>
         ))
       )}
