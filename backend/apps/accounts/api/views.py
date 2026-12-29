@@ -259,8 +259,8 @@ class LoginView(APIView):
                 )
             raise AuthenticationFailed("بيانات الدخول غير صحيحة.")
 
-        user.last_login_at = timezone.now()
-        user.save(update_fields=["last_login_at"])
+        user.last_login_at = user.last_active_at = timezone.now()
+        user.save(update_fields=["last_login_at", "last_active_at"])
 
         if user.mfa_enabled:
             intent = LoginIntent.objects.create(

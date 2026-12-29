@@ -346,3 +346,32 @@ def test_export_never_writes_formulas(api_client, staff, user_factory):
     data = api_client.get(f"{USERS}managed/export/?q=adm_emp", **staff["h_central"]).content
     cell = openpyxl.load_workbook(io.BytesIO(data)).active["A2"]
     assert cell.data_type == "s" and cell.value.startswith("=HYPERLINK")
+
+
+def test_last_active_follows_requests_not_password_logins(api_client, staff):
+    """«آخر نشاط» (user decision 2026-12-29): a renewed session keeps someone
+    signed in for weeks, so the list also shows their last authenticated
+    request — written at most once per ACTIVITY_STEP."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.accounts.authentication import ACTIVITY_STEP
+    from apps.accounts.models import User
+
+    emp = staff["emp"]
+    User.objects.filter(id=emp.id).update(last_login_at=None, last_active_at=None)
+    assert api_client.get("/api/v1/users/me/", **staff["h_emp"]).status_code == 200
+    first = User.objects.get(id=emp.id).last_active_at
+    assert first is not None and User.objects.get(id=emp.id).last_login_at is None
+
+    api_client.get("/api/v1/users/me/", **staff["h_emp"])
+    assert User.objects.get(id=emp.id).last_active_at == first  # within the step: no write
+
+    old = timezone.now() - ACTIVITY_STEP - timedelta(minutes=1)
+    User.objects.filter(id=emp.id).update(last_active_at=old)
+    api_client.get("/api/v1/users/me/", **staff["h_emp"])
+    assert User.objects.get(id=emp.id).last_active_at > old
+
+    listed = {u["username"]: u for u in api_client.get(f"{USERS}managed/?page_size=100", **staff["h_central"]).json()["results"]}
+    assert listed[emp.username]["last_active_at"] and listed[emp.username]["last_login_at"] is None

@@ -1,4 +1,7 @@
 """DRF authentication: Bearer JWT access tokens."""
+from datetime import timedelta
+
+from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
@@ -17,6 +20,17 @@ PASSWORD_CHANGE_ALLOWED_EXACT = ("/api/v1/users/me/",)
 
 def password_change_allows(path: str) -> bool:
     return path in PASSWORD_CHANGE_ALLOWED_EXACT or path.startswith(PASSWORD_CHANGE_ALLOWED_PREFIXES)
+
+
+# «آخر نشاط»: one write per user per step at most, not one per request.
+ACTIVITY_STEP = timedelta(minutes=15)
+
+
+def touch_activity(user) -> None:
+    now = timezone.now()
+    if user.last_active_at is None or now - user.last_active_at >= ACTIVITY_STEP:
+        User.objects.filter(id=user.id).update(last_active_at=now)
+        user.last_active_at = now
 
 
 class PasswordChangeRequired(PermissionDenied):
@@ -50,4 +64,5 @@ class JWTAuthentication(BaseAuthentication):
             raise AuthenticationFailed("User account is inactive.")
         if user.must_change_password and not password_change_allows(request.path):
             raise PasswordChangeRequired()
+        touch_activity(user)
         return (user, payload)

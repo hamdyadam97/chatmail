@@ -679,6 +679,7 @@ function EmployeeDetail({ user: listed, onClose, onChanged }: { user: ManagedUse
           <p><span className="text-gray-500">الجوال: </span><span dir="ltr">{user.phone || '—'}</span></p>
           <p><span className="text-gray-500">الحالة: </span>{user.is_active ? 'نشط' : `مؤرشف منذ ${formatDate(user.deactivated_at)}`}</p>
           <p><span className="text-gray-500">آخر دخول: </span>{formatDate(user.last_login_at)}</p>
+          <p><span className="text-gray-500">آخر نشاط: </span>{formatDate(user.last_active_at)}</p>
           <p><span className="text-gray-500">التحقق الثنائي: </span>{user.mfa_enabled ? 'مفعّل' : 'غير مفعّل'}</p>
           <p><span className="text-gray-500">جلسات نشطة: </span>{user.active_sessions ?? '—'}</p>
         </div>
@@ -1250,7 +1251,8 @@ export function Employees() {
                 </th>
                 <th className="px-4 py-2 text-start font-medium">الاسم</th>
                 <th className="px-4 py-2 text-start font-medium">جهة العمل الرئيسية</th>
-                <th className="px-4 py-2 text-start font-medium">آخر دخول</th>
+                <th className="px-4 py-2 text-start font-medium" title="آخر مرة كتب فيها اسم المستخدم وكلمة المرور">آخر دخول</th>
+                <th className="px-4 py-2 text-start font-medium" title="آخر مرة فتح فيها النظام من الموقع أو التطبيق">آخر نشاط</th>
                 <th className="px-4 py-2 text-start font-medium">الحالة</th>
                 {announcement && <th className="px-4 py-2 text-start font-medium">التعميم</th>}
                 <th className="w-10 px-2 py-2"><span className="sr-only">حذف</span></th>
@@ -1281,6 +1283,7 @@ export function Employees() {
                       {u.memberships.filter((m) => m.is_current).length > 1 && <span className="ms-1 text-xs text-gray-400">(+ عضويات أخرى)</span>}
                     </td>
                     <td className="px-4 py-2 text-xs text-gray-500">{formatDate(u.last_login_at)}</td>
+                    <td className="px-4 py-2 text-xs text-gray-500" data-testid="last-active">{formatDate(u.last_active_at)}</td>
                     <td className="px-4 py-2">
                       <span className={cn('rounded-full px-2 py-0.5 text-xs', u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500')}>
                         {u.is_active ? (u.must_change_password ? 'بانتظار تغيير كلمة المرور' : 'نشط') : 'مؤرشف'}

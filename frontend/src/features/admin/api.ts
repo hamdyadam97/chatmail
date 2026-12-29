@@ -88,6 +88,8 @@ export interface ManagedUser {
   must_change_password: boolean;
   mfa_enabled: boolean;
   last_login_at: string | null;
+  /** Last authenticated request (written at most every 15 minutes). */
+  last_active_at: string | null;
   created_at: string;
   deactivated_at: string | null;
   active_sessions: number | null;

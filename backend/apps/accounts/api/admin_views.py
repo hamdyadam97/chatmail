@@ -73,6 +73,7 @@ def managed_user_dict(u: User) -> dict:
         "must_change_password": u.must_change_password,
         "mfa_enabled": u.mfa_enabled,
         "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+        "last_active_at": u.last_active_at.isoformat() if u.last_active_at else None,
         "created_at": u.created_at.isoformat(),
         "deactivated_at": u.deactivated_at.isoformat() if u.deactivated_at else None,
         "active_sessions": getattr(u, "active_sessions", None),
@@ -653,7 +654,7 @@ class ManagedUsersExportView(APIView):
         ws.sheet_view.rightToLeft = True
         # Same first columns as the import template, so the file can be re-imported.
         header = ["الاسم", "اسم المستخدم", "الفرع", "المعهد", "القسم", "اللقب", "المنصب", "الجوال",
-                  "البريد الإلكتروني", "الحالة", "آخر دخول", "تاريخ الإنشاء"]
+                  "البريد الإلكتروني", "الحالة", "آخر دخول", "تاريخ الإنشاء", "آخر نشاط"]
         announcement = announcement_filter(request)
         states = {}
         if announcement is not None:
@@ -677,6 +678,7 @@ class ManagedUsersExportView(APIView):
                 u.phone or "", u.optional_email or "", state,
                 timezone.localtime(u.last_login_at).strftime("%Y-%m-%d %H:%M") if u.last_login_at else "",
                 timezone.localtime(u.created_at).strftime("%Y-%m-%d"),
+                timezone.localtime(u.last_active_at).strftime("%Y-%m-%d %H:%M") if u.last_active_at else "",
             ]
             if announcement is not None:
                 r = states.get(u.id)
@@ -685,7 +687,7 @@ class ManagedUsersExportView(APIView):
             for cell in ws[ws.max_row]:
                 cell.data_type = "s"  # text only — no formula injection from names
             count += 1
-        for col, width in zip("ABCDEFGHIJKLM", (30, 24, 28, 28, 22, 22, 16, 28, 24, 18, 14, 22, 22)):
+        for col, width in zip("ABCDEFGHIJKLMNO", (30, 24, 28, 28, 22, 22, 16, 28, 24, 18, 14, 22, 18, 22, 22)):
             ws.column_dimensions[col].width = width
         log(actor=request.user, action="employees_exported", target_type="user", target_id=None,
             metadata={"count": count, "status": request.query_params.get("status", "all"),

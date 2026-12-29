@@ -81,6 +81,10 @@ class User(AbstractBaseUser):
     updated_at = models.DateTimeField(auto_now=True)
     # ERD names this last_login_at; replaces AbstractBaseUser.last_login.
     last_login_at = models.DateTimeField(null=True, blank=True)
+    # Last authenticated request (user decision 2026-12-29): a session renews
+    # itself for weeks, so last_login_at alone says nothing about who still
+    # opens the system. Written at most every ACTIVITY_STEP (authentication.py).
+    last_active_at = models.DateTimeField(null=True, blank=True)
     deactivated_at = models.DateTimeField(null=True, blank=True)
     deactivation_reason = models.CharField(max_length=255, blank=True, default="")
     # Permanently deleted (accounts.deletion.purge): an empty shell kept only so

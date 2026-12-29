@@ -381,6 +381,15 @@ async function main() {
     await admin.page.waitForFunction(() => !document.body.innerText.includes('ahmed'), null, { timeout: 15000 }).catch(() => undefined);
     check('الموظفون: فلتر «فرع الرياض» يعرض أحمد، و«بلا فرع» لا يعرضه', inRyd && !(await listed('ahmed')));
 
+    // «آخر نشاط» (2026-12-29): جنب «آخر دخول»، من آخر طلب للموظف مش من آخر مرة كتب الباسورد.
+    await branchSelect.selectOption({ label: 'فرع الرياض' }).catch(() => undefined);
+    const ahmedRow = rows().filter({ hasText: 'ahmed' }).first();
+    await ahmedRow.waitFor({ timeout: 15000 }).catch(() => undefined);
+    const activeHead = await admin.page.locator('th', { hasText: 'آخر نشاط' }).count();
+    const ahmedActive = ((await ahmedRow.locator('[data-testid="last-active"]').textContent().catch(() => '')) || '').trim();
+    check('الموظفون: عمود «آخر نشاط» جنب «آخر دخول» وفيه وقت لأحمد اللي فتح النظام',
+      activeHead === 1 && ahmedActive !== '' && ahmedActive !== '—', `head=${activeHead} ahmed=${ahmedActive}`);
+
     // «صرخة – المهام» (2026-12-27): الأدمن ينشئ موظف فيتبعت لنظام المهام لحظتها — هو بس، من غير كلمة
     // مروره — ولو نظام المهام واقف بيظهر تنبيه والحساب متحفظ هنا عادي.
     {
