@@ -349,6 +349,8 @@ export interface MonthDetail {
   actions: MonthAction[];
   actions_summary: { total: number; done: number; open: number; dropped: number; overdue: number; rate: number | null; avg_days: number | null; overdue_after: number };
   reports: WeeklyReport['departments'];
+  /** كل قسم: كتب كام تقرير من الاجتماعات المنعقدة اللي كانت مستنياه، والأيام اللي ما كتبش فيها (اللي ما كتبش خالص الأول). */
+  coverage?: Array<{ department: Department; label: string; expected: number; written: number; missing: string[] }>;
   decisions: Array<{ date: string; text: string }>;
   directives: Array<{ date: string; department: Department; label: string; text: string }>;
   programs: ProgramStat[] | null;

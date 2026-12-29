@@ -130,6 +130,12 @@ def purge(user: User) -> dict:
         kept |= set(
             ExecutionReceiptCorrection.objects.filter(new_file__uploader=user).values_list("new_file_id", flat=True)
         )
+        # Files on a request's comments and on a task order's discussion stay with them.
+        from apps.approvals.models import ApprovalEvent
+        from apps.task_orders.models import TaskOrderEvent
+
+        for through in (ApprovalEvent.files.through, TaskOrderEvent.files.through):
+            kept |= set(through.objects.filter(storedfile__uploader=user).values_list("storedfile_id", flat=True))
         orphans = StoredFile.objects.filter(uploader=user, deleted_at__isnull=True).exclude(
             id__in=EncryptedAttachment.objects.values("stored_file_id")
         ).exclude(id__in=ExternalAttachment.objects.values("stored_file_id")).exclude(id__in=kept)

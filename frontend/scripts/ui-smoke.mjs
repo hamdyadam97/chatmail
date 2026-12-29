@@ -2174,6 +2174,39 @@ async function main() {
     ).then(() => true).catch(() => false);
     check('رد على ملاحظة المعتمد: من شريط الملاحظة، يظهر تحتها ويُبلَّغ صاحبها', bannerShown && bannerNote.includes('أضف عرض السعر')
       && replyShown && replyNotified, `banner=${bannerShown} shown=${replyShown} notified=${replyNotified}`);
+    // ملف في تعليق الطلب (2026-12-29): أحمد يرفق ملفًا من غير نص، ومدير النظام (معتمد) ينزّله بمحتواه، ومن لا يقرأ الطلب لا ينزّله.
+    {
+      const box = ahmed.page.locator('[data-testid="comment-box"]').last();
+      await box.locator('[data-testid="comment-file-input"]').setInputFiles({ name: 'عرض السعر.txt', mimeType: 'text/plain', buffer: Buffer.from('price-quote-ok') }).catch(() => undefined);
+      const picked = await box.locator('[data-testid="comment-files"]:has-text("عرض السعر.txt")').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await box.getByTestId('comment-send').click({ timeout: 10000 }).catch(() => undefined);
+      const sent = await ahmed.page.locator('[data-testid="event-files"] [data-testid="event-file"]:has-text("عرض السعر.txt")').first()
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await admin.page.goto(followUrl);
+      const chip = admin.page.locator('[data-testid="event-file"]:has-text("عرض السعر.txt")').first();
+      await chip.waitFor({ timeout: 15000 }).catch(() => undefined);
+      const [dl] = await Promise.all([admin.page.waitForEvent('download', { timeout: 20000 }).catch(() => null), chip.click().catch(() => undefined)]);
+      let content = '';
+      if (dl) {
+        const file = path.join(ARTIFACTS, 'approval-comment-file.txt');
+        await dl.saveAs(file);
+        const { readFileSync } = await import('node:fs');
+        content = readFileSync(file, 'utf8');
+      }
+      const fileDb = await runPython(
+        'from apps.approvals.models import ApprovalRequest as R; from apps.accounts.models import User; '
+          + 'from apps.correspondence.services import can_download, can_read; from apps.notifications.models import Notification as N; '
+          + `r = R.objects.get(id=${JSON.stringify(followId)}); `
+          + 'e = r.events.filter(kind="comment", files__isnull=False).get(); f = e.files.get(); '
+          + 'assert e.note_enc is None and "السعر".encode() not in bytes(f.meta_enc); '
+          + 'out = next(u for u in User.objects.filter(is_active=True) if not can_read(u, r.correspondence)); '
+          + 'assert can_download(User.objects.get(username="admin"), f) and not can_download(out, f); '
+          + 'assert N.objects.filter(ref_id=r.id, kind="approval_comment").exclude(user=r.requested_by).exists()',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!sent) console.log(`    لقطة: ${await shot(ahmed, 'approval-comment-file')}`);
+      check('ملف في تعليق الطلب: أحمد يرفق ملفًا من غير نص، ومدير النظام ينزّله بمحتواه، والاسم مختوم ومن لا يقرأ الطلب لا ينزّله',
+        picked && sent && content === 'price-quote-ok' && fileDb, `picked=${picked} sent=${sent} content=${content} db=${fileDb}`);
+    }
     if (process.env.SHOTS) {
       await ahmed.page.goto(followUrl);
       await ahmed.page.locator('[data-testid="request-timeline"]').waitFor({ timeout: 10000 }).catch(() => undefined);
@@ -3478,6 +3511,22 @@ async function main() {
         check('تقرير الشهر المفصّل: المدير يفتحه من تقرير الشهر، فيه التوصية اللي تمت (في نفس اليوم) والمفتوحة بأيامها ومهمتها، وتقرير التدريب، ويحدد مستهدف الدبلومات فتطلع النسبة',
           rate.includes('50%') && doneState.includes('تمت') && openState.includes('مفتوحة من') && openState.includes('أحمد') && reg.trim() === '4' && ach.includes('50%') && trainingDept.includes('اختبار الدفعة الثانية'),
           `rate=${rate} done=${doneState} open=${openState.replace(/\s+/g, ' ').slice(0, 80)} reg=${reg} ach=${ach} dept=${trainingDept.length}`);
+        // «تقارير الأقسام في الاجتماعات»: كل قسم كتب كام من الاجتماعات المنعقدة، واللي ما كتبش خالص الأول، ومطابق للخادم.
+        const covRows = await mp.getByTestId('bm-month-coverage-row').evaluateAll((els) => els.map((e) => [e.getAttribute('data-dept'), Number(e.getAttribute('data-written'))])).catch(() => []);
+        const covNone = await mp.getByTestId('bm-month-coverage-none').count().catch(() => -1);
+        const covUi = covRows.map(([d, w]) => `${d}:${w}`).join('|');
+        const covDb = await runPython(
+          'from apps.accounts.models import User; from apps.branch_meetings import month_report; from apps.branch_meetings.models import BranchMeeting; '
+            + `m = BranchMeeting.objects.get(id=${JSON.stringify(bmId)}); `
+            + 'rep = month_report.detail(User.objects.get(username="manager"), m.branch, m.date); '
+            + 'got = "|".join(f"{c[\'department\']}:{c[\'written\']}" for c in rep["coverage"]); '
+            + `assert got == ${JSON.stringify(covUi)}, got`,
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        const zerosFirst = covRows.every(([, w], i) => w > 0 || covRows.slice(0, i).every(([, x]) => x === 0));
+        const hasZero = covRows.some(([, w]) => w === 0);
+        check('تقرير الشهر المفصّل: «تقارير الأقسام في الاجتماعات» — التدريب كتب، واللي ما كتبش ولا تقرير الأول بشارته، ومطابق للخادم',
+          covRows.length > 0 && covRows.some(([d, w]) => d === 'training' && w >= 1) && zerosFirst && (covNone === (hasZero ? 1 : 0)) && covDb,
+          `ui=${covUi} db=${covDb} none=${covNone}`);
 
         // رئيس قسم التدريب: قسمه بس — توصية التدريب وتقريره، من غير التسويق ولا القرارات ولا التوصية العامة.
         await op.goto(`${UI}/branch-meetings?tab=today`);
@@ -3490,6 +3539,8 @@ async function main() {
         check('تقرير الشهر المفصّل: رئيس قسم التدريب يفتحه من بطاقة اليوم ويشوف قسمه بس (توصيته وتقريره، من غير التسويق ولا التوصية العامة)',
           scopeText.includes('قسم التدريب') && headActions.length === 1 && headActions[0].includes('تجهيز القاعة') && headPrograms === 0 && headDepts.join() === 'training',
           `scope=${scopeText} actions=${headActions.length} programs=${headPrograms} depts=${headDepts.join()}`);
+        const headCov = await op.getByTestId('bm-month-coverage-row').evaluateAll((els) => els.map((e) => e.getAttribute('data-dept'))).catch(() => []);
+        check('تقرير الشهر المفصّل: رئيس التدريب يشوف تغطية قسمه بس', headCov.join() === 'training', `cov=${headCov.join()}`);
 
         // المدير التنفيذي: مقارنة البرامج بين الفروع في تقرير الشهر.
         await xp.goto(`${UI}/branch-meetings?tab=report`);

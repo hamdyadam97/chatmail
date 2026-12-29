@@ -279,6 +279,35 @@ def _action_row(a, *, first, end_at, today) -> dict:
     }
 
 
+def _coverage(branch, meetings, items, depts) -> list[dict]:
+    """{department, label, expected, written, missing: [dates]} for each department in
+    scope that a held meeting of the month expected a report from — the same rule as
+    «تقييم الأسبوع»; departments with no report at all come first."""
+    from .models import DepartmentHead
+    from .week_eval import expected_departments
+    from .weekly import DONE_STATUSES
+
+    headed = set(DepartmentHead.objects.filter(branch=branch).values_list("department", flat=True))
+    wrote: dict = {}
+    for i in items:
+        wrote.setdefault(i.meeting_id, set()).add(i.department)
+    rows: dict[str, dict] = {}
+    for m in meetings:
+        if m.status not in DONE_STATUSES:
+            continue
+        for k in expected_departments(branch, wrote.get(m.id, set()), headed):
+            if k not in depts:
+                continue
+            r = rows.setdefault(k, {"department": k, "label": s.DEPT_LABEL[k], "expected": 0, "written": 0, "missing": []})
+            r["expected"] += 1
+            if k in wrote.get(m.id, set()):
+                r["written"] += 1
+            else:
+                r["missing"].append(m.date.isoformat())
+    order = [k for k, _ in s.DEPARTMENTS]
+    return sorted(rows.values(), key=lambda r: (r["written"] > 0, order.index(r["department"])))
+
+
 def detail(user, branch, month: date, now=None) -> dict:
     from . import marketers
     from .weekly import _totals
@@ -328,6 +357,8 @@ def detail(user, branch, month: date, now=None) -> dict:
             "overdue_after": OVERDUE_DAYS,
         },
         "reports": _totals([(i.meeting.date, i) for i in items]),
+        # Per department: reports written out of the held meetings that expected one, and the days missed.
+        "coverage": _coverage(branch, meetings, items, depts),
         "decisions": [] if only is not None else [
             {"date": m.date.isoformat(), "text": s.decisions_text(m)} for m in meetings if s.decisions_text(m)],
         "directives": [{"date": i.meeting.date.isoformat(), "department": i.department,

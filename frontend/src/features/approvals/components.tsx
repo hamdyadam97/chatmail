@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, CircleDashed, MessageSquareReply, Plus, Send, Trash2, XCircle } from 'lucide-react';
-import { Button, Card, Label } from '../../shared/ui';
+import { CheckCircle2, CircleDashed, Download, MessageSquareReply, Paperclip, Plus, Send, Trash2, X, XCircle } from 'lucide-react';
+import { Button, Card, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
-import type { CorrespondenceDetail } from '../correspondence/api';
+import type { AttachmentMeta, CorrespondenceDetail } from '../correspondence/api';
+import { downloadAttachment } from '../correspondence/content';
 import {
   approvalsApi,
   DECISION_LABELS,
@@ -223,7 +224,8 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
   }, []);
 
   const send = useMutation({
-    mutationFn: (v: { text: string; replyTo: string | null }) => approvalsApi.comment(request.id, v.text, v.replyTo),
+    mutationFn: (v: { text: string; replyTo: string | null; files: File[] }) =>
+      approvalsApi.comment(request.id, v.text, v.replyTo, v.files),
     onSuccess: (updated) => {
       setError(null);
       setReplyTo(null);
@@ -259,6 +261,7 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                     {e.note}
                   </p>
                 )}
+                <EventFiles files={e.files} />
                 {replies.length > 0 && (
                   <ul className="mt-2 space-y-2 border-s-2 border-primary-100 ps-3" data-testid="event-replies">
                     {replies.map((r) => (
@@ -267,12 +270,13 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                           <span className="font-medium text-gray-800">{r.actor.full_name}</span> ردّ
                           <bdi className="ms-2 text-gray-400">{formatDate(r.created_at)}</bdi>
                         </p>
-                        <p className="mt-0.5 whitespace-pre-wrap break-words rounded-md bg-primary-50/60 px-3 py-1.5 text-gray-800">{r.note}</p>
+                        {r.note && <p className="mt-0.5 whitespace-pre-wrap break-words rounded-md bg-primary-50/60 px-3 py-1.5 text-gray-800">{r.note}</p>}
+                        <EventFiles files={r.files} />
                       </li>
                     ))}
                   </ul>
                 )}
-                {canComment && e.note && replyTo !== e.id && (
+                {canComment && (e.note || (e.files ?? []).length > 0) && replyTo !== e.id && (
                   <button
                     type="button"
                     onClick={() => setReplyTo(e.id)}
@@ -289,7 +293,7 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
                     placeholder={`ردك على ${e.actor.full_name}…`}
                     sending={send.isPending}
                     onCancel={() => setReplyTo(null)}
-                    onSend={(text) => send.mutate({ text, replyTo: e.id })}
+                    onSend={(text, files) => send.mutate({ text, replyTo: e.id, files })}
                   />
                 )}
               </li>
@@ -298,46 +302,133 @@ export function Timeline({ request }: { request: ApprovalRequest }) {
         </ol>
       )}
       {canComment && replyTo === null && (
-        <CommentBox placeholder="اكتب تعليقًا أو استفسارًا على الطلب…" sending={send.isPending} onSend={(text) => send.mutate({ text, replyTo: null })} />
+        <CommentBox
+          placeholder="اكتب تعليقًا أو استفسارًا على الطلب…"
+          sending={send.isPending}
+          onSend={(text, files) => send.mutate({ text, replyTo: null, files })}
+        />
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
     </div>
   );
 }
 
+/** ملفات تعليق أو رد: تنزل بالضغط (لكل من يقرأ الطلب). */
+function EventFiles({ files }: { files?: AttachmentMeta[] }) {
+  if (!files?.length) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="event-files">
+      {files.map((f) => <FileChip key={f.id} meta={f} />)}
+    </div>
+  );
+}
+
+function FileChip({ meta }: { meta: AttachmentMeta }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await downloadAttachment(meta);
+        } finally {
+          setBusy(false);
+        }
+      }}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"
+      data-testid="event-file"
+    >
+      {busy ? <Spinner size="sm" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
+      <span className="truncate">{meta.name}</span>
+    </button>
+  );
+}
+
+const COMMENT_MAX_FILES = 5;
+
 function CommentBox({ placeholder, sending, onSend, onCancel, autoFocus }: {
   placeholder: string;
   sending: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, files: File[]) => void;
   onCancel?: () => void;
   autoFocus?: boolean;
 }) {
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
+  const full = files.length >= COMMENT_MAX_FILES;
   return (
-    <div className="mt-2 flex items-end gap-2" data-testid="comment-box">
-      <textarea
-        ref={ref}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        maxLength={1000}
-        rows={2}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        className="min-h-[44px] flex-1 resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none"
-      />
-      {onCancel && (
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          إلغاء
+    <div className="mt-2 space-y-1.5" data-testid="comment-box">
+      <div className="flex items-end gap-2">
+        <textarea
+          ref={ref}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={1000}
+          rows={2}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className="min-h-[44px] flex-1 resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none"
+        />
+        <label
+          title="إرفاق ملف"
+          className={cn(
+            'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-700 hover:bg-gray-50 focus-within:ring-2 focus-within:ring-primary-500',
+            full && 'pointer-events-none opacity-50',
+          )}
+        >
+          <Paperclip className="h-4 w-4" />
+          <span className="sr-only sm:not-sr-only">إرفاق ملف</span>
+          <input
+            type="file"
+            multiple
+            className="sr-only"
+            disabled={full}
+            onChange={(e) => {
+              setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, COMMENT_MAX_FILES));
+              e.target.value = '';
+            }}
+            data-testid="comment-file-input"
+          />
+        </label>
+        {onCancel && (
+          <Button size="sm" variant="ghost" onClick={onCancel}>
+            إلغاء
+          </Button>
+        )}
+        <Button
+          size="sm"
+          disabled={!text.trim() && !files.length}
+          loading={sending}
+          onClick={() => onSend(text.trim(), files)}
+          data-testid="comment-send"
+        >
+          <Send className="h-4 w-4" />
+          إرسال
         </Button>
+      </div>
+      {files.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" data-testid="comment-files">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-gray-100 py-1 pe-1 ps-2.5 text-xs text-gray-800">
+              <span className="truncate">{f.name}</span>
+              <button
+                type="button"
+                className="rounded p-0.5 text-gray-500 hover:bg-gray-200 hover:text-gray-800"
+                aria-label={`شيل ${f.name}`}
+                onClick={() => setFiles(files.filter((_, j) => j !== i))}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-      <Button size="sm" disabled={!text.trim()} loading={sending} onClick={() => onSend(text.trim())}>
-        <Send className="h-4 w-4" />
-        إرسال
-      </Button>
     </div>
   );
 }

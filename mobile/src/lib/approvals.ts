@@ -99,6 +99,8 @@ export interface ApprovalEvent {
   actor: UserRef;
   step_order: number;
   note: string;
+  /** ملفات التعليق أو الرد (لكل من يقرأ الطلب). */
+  files?: FileMeta[];
   created_at: string;
 }
 
@@ -216,8 +218,11 @@ export const approvalsApi = {
     api<ApprovalRequest>(`/approvals/${id}/decide/`, { method: 'POST', body }),
   defer: (id: string, note: string) => api<ApprovalRequest>(`/approvals/${id}/defer/`, { method: 'POST', body: { note } }),
   remind: (id: string) => api<ApprovalRequest & { reminded: number }>(`/approvals/${id}/remind/`, { method: 'POST' }),
-  comment: (id: string, text: string, replyTo: string | null) =>
-    api<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo } }),
+  /** تعليق أو رد، ومعه حتى 5 ملفات (الملف وحده تعليق). */
+  comment: (id: string, text: string, replyTo: string | null, files: LocalFile[] = []) =>
+    files.length
+      ? commentWithFiles(id, text, replyTo, files)
+      : api<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo } }),
   withdraw: (id: string) => api<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
   cancel: (id: string, note = '') => api<ApprovalRequest>(`/approvals/${id}/cancel/`, { method: 'POST', body: { note } }),
   /** مقدّم الطلب المرفوض يطلب إعادة فتحه بالسبب، والمدير التنفيذي يوافق أو يرفض. */
@@ -233,6 +238,26 @@ export const approvalsApi = {
   signature: () => api<{ has_signature: boolean }>('/approvals/signature/'),
   types: () => api<RequestType[]>('/approvals/request-types/'),
 };
+
+async function commentWithFiles(id: string, text: string, replyTo: string | null, files: LocalFile[]): Promise<ApprovalRequest> {
+  const send = async () => {
+    const form = new FormData();
+    form.append('text', text);
+    if (replyTo) form.append('reply_to', replyTo);
+    for (const f of files) form.append('files', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
+    return fetch(`${API_BASE}/approvals/${id}/comment/`, { method: 'POST', headers: await authHeaders(), body: form });
+  };
+  let res: Response;
+  try {
+    res = await send();
+    if (res.status === 401 && (await refreshSession())) res = await send();
+  } catch {
+    throw new ApiError(0, null, 'تعذر الإرسال — تأكد من الإنترنت');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as ApprovalRequest;
+}
 
 /** «طلب جديد»: ملف PDF أو صورة أو أكثر (تتحول PDF على الخادم).
  * split: «كل ملف طلب منفصل» — يرجع {requests}. */

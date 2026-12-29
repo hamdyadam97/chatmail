@@ -10,6 +10,7 @@ import binascii
 import uuid
 from datetime import date
 
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
@@ -63,6 +64,7 @@ def _event_dict(e) -> dict:
         "step_order": e.step_order,
         "round": e.round,
         "note": services.event_note(e),
+        "files": [file_meta(f) for f in e.files.all()],
         "created_at": e.created_at.isoformat(),
     }
 
@@ -210,7 +212,7 @@ def request_dict(req: ApprovalRequest, viewer, *, detail: bool = False) -> dict:
         "files": [_file_dict(f) for f in req.files.select_related("source_file", "signed_file")],
         # Timeline (decisions, deferrals, resubmissions) with their notes, oldest first.
         "round": req.round,
-        "events": [_event_dict(e) for e in req.events.select_related("actor", "on_behalf_of").order_by("created_at")],
+        "events": [_event_dict(e) for e in req.events.select_related("actor", "on_behalf_of").prefetch_related("files").order_by("created_at")],
         "can_resubmit": req.status == "returned" and req.requested_by_id == viewer.id,
         # «طلب إعادة فتح» after a rejection: the requester asks (within REOPEN_DAYS), the executive decides.
         "reopen_state": req.reopen_state,
@@ -539,7 +541,8 @@ class WithdrawView(APIView):
 
 
 class CommentView(APIView):
-    """POST {text, reply_to?}: a comment on the request, or a reply to a note in its timeline."""
+    """POST {text, reply_to?, files[]?} (JSON or multipart; `files` from the web,
+    `file` from the app): a comment on the request, or a reply to a note in its timeline."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DecisionThrottle]
@@ -549,7 +552,13 @@ class CommentView(APIView):
         text = str(request.data.get("text") or "")
         if len(text) > services.MAX_NOTE:
             raise ValidationError({"text": f"التعليق حتى {services.MAX_NOTE} حرف."})
-        services.comment(request.user, req, text=text, reply_to=request.data.get("reply_to") or None)
+        uploads = request.FILES.getlist("files") + request.FILES.getlist("file")
+        if len(uploads) > services.COMMENT_MAX_FILES:
+            raise ValidationError({"files": f"حتى {services.COMMENT_MAX_FILES} ملفات في التعليق."})
+        if sum(u.size for u in uploads) > settings.ENCRYPTED_ATTACHMENT_MAX_BYTES:
+            raise ValidationError({"files": "مجموع الملفات أكبر من الحد المسموح."})
+        files = [(u.read(), u.name or "ملف", u.content_type or "application/octet-stream") for u in uploads]
+        services.comment(request.user, req, text=text, reply_to=request.data.get("reply_to") or None, files=files)
         req.refresh_from_db()
         return Response(request_dict(req, request.user), status=status.HTTP_201_CREATED)
 

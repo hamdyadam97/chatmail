@@ -382,6 +382,8 @@ class ApprovalEvent(models.Model):
     note_enc = models.BinaryField(null=True, blank=True)
     # A comment answering another timeline row (a decision's note, or a comment).
     reply_to = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True, related_name="replies")
+    # Files on a comment or reply (user decision 2026-12-29): whoever reads the request downloads them.
+    files = models.ManyToManyField("correspondence.StoredFile", blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

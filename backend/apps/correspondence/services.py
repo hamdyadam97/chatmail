@@ -860,6 +860,7 @@ def can_download(user, stored_file) -> bool:
             for r in ApprovalRequest.objects.filter(
                 Q(signed_file=stored_file) | Q(source_file=stored_file) | Q(execution_file=stored_file)
                 | Q(files__source_file=stored_file) | Q(files__signed_file=stored_file)
+                | Q(events__files=stored_file)  # a file on a comment or reply
             ).distinct().select_related("correspondence")
         ):
             return True

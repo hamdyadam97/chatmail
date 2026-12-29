@@ -105,6 +105,13 @@ def _classes(branch, start, end) -> tuple[float | None, str]:
     return _pct(done, need), f"{done} زيارة من {need} مطلوبة هذا الأسبوع (ربع المطلوب في الشهر)"
 
 
+def expected_departments(branch, written, headed) -> list[str]:
+    """The departments a held meeting expects a report from. «القسم الإداري»
+    (2026-12-28) counts only where it has a head (or wrote) — a branch is not
+    marked down before the administrator names one."""
+    return [k for k in s.shown_departments(branch, written) if k != "general" or k in headed or k in written]
+
+
 def evaluate(branch, start, now=None, cfg=None) -> dict:
     """{"score", "parts": [{key, label, weight, pct, detail}], "line"} for the week."""
     now = now or s._now()
@@ -128,12 +135,9 @@ def evaluate(branch, start, now=None, cfg=None) -> dict:
     for i in MeetingItem.objects.filter(meeting__in=held).values_list("meeting_id", "department"):
         items.setdefault(i[0], set()).add(i[1])
     expected = written = 0
-    # «القسم الإداري» (2026-12-28) counts only where it has a head (or wrote) —
-    # a branch is not marked down before the administrator names one.
     headed = set(DepartmentHead.objects.filter(branch=branch).values_list("department", flat=True))
     for m in held:
-        shown = [k for k in s.shown_departments(branch, items.get(m.id, set()))
-                 if k != "general" or k in headed or k in items.get(m.id, set())]
+        shown = expected_departments(branch, items.get(m.id, set()), headed)
         expected += len(shown)
         written += len(items.get(m.id, set()) & set(shown))
     parts["reports"] = (_pct(written, expected), f"{written} تقرير قسم من {expected}" if expected else "لا اجتماعات منعقدة")

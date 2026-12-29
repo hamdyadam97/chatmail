@@ -1,5 +1,6 @@
 /** `/api/v1/approvals/*` — طلبات الاعتماد وقراراتها الموقّعة والتفويضات والمسارات. */
 import { ApiError, apiFetch, rawFetch } from '../../shared/api';
+import type { AttachmentMeta } from '../correspondence/api';
 
 export interface UserRef {
   id: string;
@@ -81,6 +82,8 @@ export interface RequestEvent {
   step_order: number;
   round: number;
   note: string;
+  /** ملفات التعليق أو الرد (يقرؤها كل من يقرأ الطلب). */
+  files?: AttachmentMeta[];
   created_at: string;
 }
 
@@ -445,9 +448,20 @@ export const approvalsApi = {
   dispute: (id: string, note: string) =>
     apiFetch<ApprovalRequest>(`/approvals/${id}/dispute/`, { method: 'POST', body: { note } }),
   withdraw: (id: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/withdraw/`, { method: 'POST', body: {} }),
-  /** تعليق على الطلب، أو رد على ملاحظة في سجله. */
-  comment: (id: string, text: string, replyTo?: string | null) =>
-    apiFetch<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo ?? null } }),
+  /** تعليق على الطلب، أو رد على ملاحظة في سجله — ومعه حتى 5 ملفات (الملف وحده تعليق). */
+  comment: async (id: string, text: string, replyTo?: string | null, files: File[] = []): Promise<ApprovalRequest> => {
+    if (!files.length) {
+      return apiFetch<ApprovalRequest>(`/approvals/${id}/comment/`, { method: 'POST', body: { text, reply_to: replyTo ?? null } });
+    }
+    const form = new FormData();
+    form.append('text', text);
+    if (replyTo) form.append('reply_to', replyTo);
+    for (const f of files) form.append('files', f, f.name);
+    const res = await rawFetch(`/approvals/${id}/comment/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data as ApprovalRequest;
+  },
   remind: (id: string) => apiFetch<ApprovalRequest & { reminded: number }>(`/approvals/${id}/remind/`, { method: 'POST' }),
   /** «إخفاء» / «إظهار»: المخفي لا يظهر في «طلب جديد»، وطلباته القائمة تكمل. */
   setTypeVisible: (id: string, visible: boolean) =>

@@ -198,6 +198,45 @@ function ProgramsSection({ r }: { r: MonthDetail }) {
   );
 }
 
+/** «تقارير الأقسام في الاجتماعات»: كل قسم كتب كام من الاجتماعات المنعقدة، واللي ما كتبش خالص يبان الأول بالأحمر. */
+function CoverageSection({ r }: { r: MonthDetail }) {
+  const rows = r.coverage ?? [];
+  if (!rows.length) return null;
+  const none = rows.filter((c) => c.written === 0);
+  return (
+    <Card className="space-y-3 p-4" data-testid="bm-month-coverage">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-gray-900">تقارير الأقسام في الاجتماعات</h3>
+        {none.length > 0 && (
+          <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-800" data-testid="bm-month-coverage-none">
+            {none.length === 1 ? 'قسم ما كتبش ولا تقرير' : `${none.length} أقسام ما كتبتش ولا تقرير`}
+          </span>
+        )}
+      </div>
+      <ul className="divide-y divide-gray-100 text-sm">
+        {rows.map((c) => {
+          const rate = c.expected ? Math.round((100 * c.written) / c.expected) : null;
+          return (
+            <li key={c.department} className="space-y-1 py-2" data-testid="bm-month-coverage-row" data-dept={c.department} data-written={c.written}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-gray-900">{c.label}</span>
+                <span className={cn('text-xs', c.written === 0 ? 'font-medium text-red-700' : 'text-gray-600')}>
+                  {c.written === 0 ? `ما كتبش ولا تقرير من ${c.expected} اجتماع` : `كتب ${c.written} من ${c.expected} اجتماع`}
+                </span>
+              </div>
+              <Bar value={rate} color={toneHex(rate)} height={6} />
+              {c.missing.length > 0 && c.written > 0 && (
+                <p className="text-xs text-gray-500">ما كتبش يوم: {c.missing.map(shortDay).join('، ')}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-gray-500">بيتحسب على الاجتماعات اللي اتعقدت بس. «القسم الإداري» بيتحسب لما يبقى له رئيس في الفرع.</p>
+    </Card>
+  );
+}
+
 function Report({ r }: { r: MonthDetail }) {
   const sm = r.actions_summary;
   const held = r.meetings ? r.meetings.held + r.meetings.partial + r.meetings.weak : 0;
@@ -223,6 +262,7 @@ function Report({ r }: { r: MonthDetail }) {
 
       {r.programs && <ProgramsSection r={r} />}
       <ActionsSection r={r} />
+      <CoverageSection r={r} />
 
       {r.reports.length > 0 ? r.reports.map((d) => (
         <Card key={d.department} className="space-y-2 p-4" data-testid="bm-month-dept" data-dept={d.department}>

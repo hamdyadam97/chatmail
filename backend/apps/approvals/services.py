@@ -414,13 +414,22 @@ def _record(req, kind, actor, step_order, *, on_behalf_of=None, note="") -> Appr
     )
 
 
-def comment(user, req, *, text: str, reply_to=None) -> ApprovalEvent:
+COMMENT_MAX_FILES = 5  # on one comment or reply
+
+
+def comment(user, req, *, text: str, reply_to=None, files=()) -> ApprovalEvent:
     """A comment on the request, or a reply to a note in its timeline — by
     anyone who can read the request (requester, approvers). The text is sealed
-    like any note; the notification carries only a fixed title."""
+    like any note; the notification carries only a fixed title. Up to
+    ``COMMENT_MAX_FILES`` files ([(bytes, name, mime)]); a file alone is a comment."""
+    from apps.correspondence.services import store_blob
+
     text = clean_note(text)
-    if not text:
-        raise ValidationError({"text": "اكتب التعليق."})
+    files = [f for f in (files or []) if f[0]]
+    if len(files) > COMMENT_MAX_FILES:
+        raise ValidationError({"files": f"حتى {COMMENT_MAX_FILES} ملفات في التعليق."})
+    if not text and not files:
+        raise ValidationError({"text": "اكتب التعليق أو أرفق ملفًا."})
     if req.status == "cancelled":
         raise Conflict("الطلب ملغى.")
     parent = None
@@ -435,6 +444,8 @@ def comment(user, req, *, text: str, reply_to=None) -> ApprovalEvent:
         if parent is not None:
             event.reply_to = parent
             event.save(update_fields=["reply_to"])
+        if files:
+            event.files.set([store_blob(user, data, name=name, mime=mime) for data, name, mime in files])
         approvers = set(
             ApprovalStepApprover.objects.filter(step__request=req).values_list("user_id", flat=True)
         )
@@ -453,7 +464,7 @@ def comment(user, req, *, text: str, reply_to=None) -> ApprovalEvent:
         if to:
             notify(sorted(to, key=str), kind, ref_type="approval_request", ref_id=req.id, actor=user)
     log(actor=user, action="approval_commented", target_type="approval_request", target_id=req.id,
-        metadata={"reply": parent is not None})
+        metadata={"reply": parent is not None, "files": len(files)})
     return event
 
 

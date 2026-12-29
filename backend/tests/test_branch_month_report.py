@@ -106,6 +106,16 @@ def test_recommendations_and_how_they_went(api_client, org, clock, month):
     mk = next(d for d in rep["reports"] if d["department"] == "marketing")
     assert mk["days"] == 2 and mk["approved"] == 1
     assert next(f for f in mk["fields"] if f["label"] == "الدبلومات — المسجلين")["sum"] == 7
+    # Report coverage: the departments that wrote nothing come first, then each one's missed days.
+    cov = {c["department"]: (c["expected"], c["written"], c["missing"]) for c in rep["coverage"]}
+    assert [c["department"] for c in rep["coverage"]][:2] == ["training", "admin"]
+    assert cov == {"training": (2, 0, ["2026-12-23", "2026-12-24"]), "admin": (2, 0, ["2026-12-23", "2026-12-24"]),
+                   "finance": (2, 1, ["2026-12-24"]), "marketing": (2, 2, [])}
+    # «القسم الإداري» joins once the branch has a head for it; a head sees their own department only.
+    from apps.branch_meetings.models import DepartmentHead
+    DepartmentHead.objects.create(branch=org["branch"], department="general", user=org["adm"])
+    assert {c["department"] for c in _month(api_client, org, "bm_mgr").json()["coverage"]} >= {"general"}
+    assert [c["department"] for c in _month(api_client, org, "bm_fin").json()["coverage"]] == ["training", "finance"]
     # December's open ones carry into January's report; the done one does not.
     clock["now"] = at(12, 0, date(2027, 1, 5))
     BranchMeeting.objects.create(branch=org["branch"], date=date(2027, 1, 4), status="missed", manager=org["mgr"])
