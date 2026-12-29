@@ -491,10 +491,20 @@ def _uploads(request, key="files", kinds_key="kinds") -> list[tuple[bytes, str, 
     return [(u.read(), u.name or "", kinds[i] if i < len(kinds) else "sign") for i, u in enumerate(uploads)]
 
 
+def _note_files(request) -> list[tuple[bytes, str, str]]:
+    uploads = request.FILES.getlist("note_files")
+    if len(uploads) > services.COMMENT_MAX_FILES:
+        raise ValidationError({"note_files": f"حتى {services.COMMENT_MAX_FILES} ملفات مع الملاحظة."})
+    if sum(u.size for u in uploads) > settings.ENCRYPTED_ATTACHMENT_MAX_BYTES:
+        raise ValidationError({"note_files": "مجموع الملفات أكبر من الحد المسموح."})
+    return [(u.read(), u.name or "ملف", u.content_type or "application/octet-stream") for u in uploads]
+
+
 class ResubmitView(APIView):
-    """POST multipart|json {note?, file?, files[]+kinds[]?, remove[]?}: the
+    """POST multipart|json {note?, file?, files[]+kinds[]?, remove[]?, note_files[]?}: the
     requester sends a returned request back (a new main file or new
-    «للتوقيع» file starts a new round; «للاطلاع» changes keep the signatures)."""
+    «للتوقيع» file starts a new round; «للاطلاع» changes keep the signatures).
+    `note_files`: any request — files with the note, on its timeline row."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DecisionThrottle]
@@ -511,6 +521,7 @@ class ResubmitView(APIView):
             request.user, req, note=note,
             data=upload.read() if upload is not None else None, filename=upload.name if upload is not None else "",
             add_files=_uploads(request), remove_ids=_list(request, "remove"),
+            note_files=_note_files(request),
         )
         return Response(request_dict(req, request.user))
 

@@ -11,7 +11,7 @@ import { errorText } from '@/lib/api';
 import {
   addressLine,
   externalApi,
-  fileForSend,
+  EXTERNAL_MAX_BYTES,
   parseAddresses,
   type ExternalContact,
   type MailboxInfo,
@@ -20,7 +20,6 @@ import { fullDate } from '@/lib/format';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import { pickFile, type LocalFile } from '@/lib/upload';
 
-const MAX_TOTAL = 15 * 1024 * 1024;
 
 export default function ExternalComposeScreen() {
   const params = useLocalSearchParams<{ reply?: string; all?: string; to?: string; subject?: string }>();
@@ -97,17 +96,16 @@ export default function ExternalComposeScreen() {
     if (bad.length) return Alert.alert('عنوان غير صالح', bad.join('\n'));
     if (!t.ok.length) return Alert.alert('أضف مستلمًا', 'اكتب عنوان بريد واحدًا على الأقل في «إلى».');
     const total = files.reduce((n, f) => n + (f.size ?? 0), 0);
-    if (total > MAX_TOTAL) return Alert.alert('المرفقات كبيرة', 'المجموع أكبر من 15 م.ب.');
+    if (total > EXTERNAL_MAX_BYTES) return Alert.alert('المرفقات كبيرة', 'مرفقات البريد الخارجي حتى 10 م.ب في الرسالة — قلّلها أو ابعتها على رسالتين.');
     setSending(true);
     try {
-      const attachments = await Promise.all(files.map(fileForSend));
       const typed = Object.fromEntries([...t.ok, ...k.ok].filter((a) => a.name).map((a) => [a.address.toLowerCase(), a.name]));
       const sent = await externalApi.send({
         to: t.ok.map((a) => a.address),
         cc: k.ok.map((a) => a.address),
         subject: subject.trim(),
         body,
-        attachments,
+        files,
         reply_to_id: params.reply ?? null,
         names: { ...names, ...typed },
       });

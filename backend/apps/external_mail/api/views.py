@@ -2,7 +2,10 @@
 mailbox settings for account managers (same gate as the employee pages)."""
 import base64
 import binascii
+import json
+import uuid
 
+from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
@@ -15,6 +18,7 @@ from rest_framework.views import APIView
 from apps.accounts.api.admin_views import _get_target, _scope_unit_for_user
 from apps.audit.services import log, request_context
 from apps.authorization.services import has_permission
+from apps.correspondence.services import file_meta, get_downloadable, read_blob
 
 from .. import services
 from ..models import ExternalMessage
@@ -145,6 +149,45 @@ def _decode_attachments(items) -> list[dict]:
     return out
 
 
+MAX_STORED = 20  # files already in the system, sent by id
+
+
+def _send_input(request) -> tuple[dict, list[dict]]:
+    """JSON (attachments as base64 — small messages, older clients) or multipart:
+    `payload` = the same JSON without attachments, and `files` repeated. Multipart
+    keeps big attachments out of the JSON body cap (DATA_UPLOAD_MAX_MEMORY_SIZE)."""
+    if request.content_type.startswith("multipart/"):
+        try:
+            body = json.loads(request.data.get("payload") or "{}")
+        except ValueError:
+            raise ValidationError({"payload": "صيغة غير صالحة."})
+        if not isinstance(body, dict):
+            raise ValidationError({"payload": "صيغة غير صالحة."})
+        uploads = request.FILES.getlist("files")
+        if sum(u.size for u in uploads) > settings.EXTERNAL_MAIL_MAX_SEND_BYTES:
+            raise ValidationError({"attachments": services.too_big_text()})
+        files = [{"name": (u.name or "attachment")[:255], "mime": (u.content_type or "application/octet-stream")[:255],
+                  "data": u.read()} for u in uploads]
+    else:
+        body = request.data if isinstance(request.data, dict) else {}
+        files = _decode_attachments(body.get("attachments"))
+    # Files already stored (e.g. the internal copy of the same message): by id, never re-uploaded.
+    stored = body.get("stored") or []
+    if not isinstance(stored, list) or len(stored) > MAX_STORED:
+        raise ValidationError({"stored": "صيغة غير صالحة."})
+    picked = []
+    for sid in stored:
+        try:
+            picked.append(get_downloadable(request.user, uuid.UUID(str(sid))))
+        except ValueError:
+            raise ValidationError({"stored": "مرفق غير صالح."})
+    metas = [file_meta(f) for f in picked]
+    if sum(int(m.get("size") or 0) for m in metas) + sum(len(f["data"]) for f in files) > settings.EXTERNAL_MAIL_MAX_SEND_BYTES:
+        raise ValidationError({"attachments": services.too_big_text()})
+    head = [{"name": m["name"], "mime": m["mime"], "data": read_blob(f)} for f, m in zip(picked, metas)]
+    return body, head + files
+
+
 class SendView(APIView):
     """The text leaves the system through Brevo (plain Internet mail)."""
 
@@ -152,14 +195,14 @@ class SendView(APIView):
     throttle_classes = [SendThrottle]
 
     def post(self, request):
-        body = request.data if isinstance(request.data, dict) else {}
+        body, attachments = _send_input(request)
         message = services.send(
             request.user,
             to=body.get("to") or [],
             cc=body.get("cc") or [],
             subject=body.get("subject") or "",
             body=body.get("body") or "",
-            attachments=_decode_attachments(body.get("attachments")),
+            attachments=attachments,
             reply_to_id=body.get("reply_to_id") or None,
             names=body.get("names") if isinstance(body.get("names"), dict) else None,
             marks=body.get("marks") or None,

@@ -404,8 +404,12 @@ export const approvalsApi = {
   /** تأجيل: يبقى الطلب عندي وأقرر لاحقًا، ويُبلَّغ مقدّمه. */
   defer: (id: string, note: string) => apiFetch<ApprovalRequest>(`/approvals/${id}/defer/`, { method: 'POST', body: { note } }),
   /** تعديل وإعادة إرسال طلب معاد: ملف رئيسي جديد، أو إضافة/حذف مرفقات.
-   * ملف «للتوقيع» جديد يبدأ جولة جديدة؛ تغييرات «للاطلاع» تبقي التوقيعات. */
-  resubmit: (id: string, body: { note: string; file?: File | null; add?: Array<{ file: File; kind: FileKind }>; remove?: string[] }) => {
+   * ملف «للتوقيع» جديد يبدأ جولة جديدة؛ تغييرات «للاطلاع» تبقي التوقيعات.
+   * noteFiles: ملفات مع الملاحظة (أي طلب، حتى 5) — في سجل الطلب تحت «إعادة إرسال». */
+  resubmit: (
+    id: string,
+    body: { note: string; file?: File | null; add?: Array<{ file: File; kind: FileKind }>; remove?: string[]; noteFiles?: File[] },
+  ) => {
     const form = new FormData();
     form.append('note', body.note);
     if (body.file) form.append('file', body.file, body.file.name);
@@ -414,6 +418,7 @@ export const approvalsApi = {
       form.append('kinds', a.kind);
     }
     for (const r of body.remove ?? []) form.append('remove', r);
+    for (const f of body.noteFiles ?? []) form.append('note_files', f, f.name);
     return rawFetch(`/approvals/${id}/resubmit/`, { method: 'POST', headers: { Accept: 'application/json' }, body: form }).then(
       async (res) => {
         const data = await res.json().catch(() => null);

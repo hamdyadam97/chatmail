@@ -307,7 +307,7 @@ export function resubmitRequest(
   id: string,
   note: string,
   file?: LocalFile | null,
-  extra?: { add?: { file: LocalFile; kind: FileKind }[]; remove?: string[] },
+  extra?: { add?: { file: LocalFile; kind: FileKind }[]; remove?: string[]; noteFiles?: LocalFile[] },
 ): Promise<ApprovalRequest> {
   return postNoteAndFile(`/approvals/${id}/resubmit/`, note, file, (form) => {
     for (const a of extra?.add ?? []) {
@@ -315,6 +315,8 @@ export function resubmitRequest(
       form.append('kinds', a.kind);
     }
     for (const r of extra?.remove ?? []) form.append('remove', r);
+    // ملفات مع الملاحظة (أي طلب، حتى 5): في سجل الطلب تحت «إعادة إرسال».
+    for (const f of extra?.noteFiles ?? []) form.append('note_files', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
   });
 }
 

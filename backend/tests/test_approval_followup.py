@@ -250,3 +250,34 @@ def test_reply_to_an_approvers_note_after_approval(api_client, board):
     assert _act(api_client, b["h_s"], req, "comment", text="  ").status_code == 400
     assert _act(api_client, b["h_s"], req, "comment", text="x",
                 reply_to="00000000-0000-0000-0000-000000000000").status_code == 400
+
+
+def test_resubmission_carries_files_with_its_note_on_any_request(api_client, board):
+    """«تم ارفاق» with no way to attach (2026-12-29): a request without a document
+    can now resubmit files with the note — on its timeline row, for its readers,
+    without touching the decisions kept."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.correspondence.models import StoredFile
+
+    b = board
+    req = _ok(request_approval(api_client, b["h_s"], b["corr"]["id"], [("any", [b["r1"]]), ("any", [b["r2"]])]))
+    _ok(decide(api_client, b["h_r1"], req))
+    _ok(api_client.post(f"{APPROVALS_URL}{req['id']}/decide/", {"decision": "returned", "note": "أرفق العقود والصور"},
+                        format="json", **b["h_r2"]))
+    url = f"{APPROVALS_URL}{req['id']}/resubmit/"
+    six = [SimpleUploadedFile(f"{i}.jpg", b"x", content_type="image/jpeg") for i in range(6)]
+    assert api_client.post(url, {"note_files": six}, format="multipart", **b["h_s"]).status_code == 400
+    again = _ok(api_client.post(url, {
+        "note": "تم إرفاق العقود والصور",
+        "note_files": [SimpleUploadedFile("عقد المدرب.pdf", b"%PDF-1.4 contract", content_type="application/pdf"),
+                       SimpleUploadedFile("صورة الدورة.jpg", b"\xff\xd8 photo", content_type="image/jpeg")],
+    }, format="multipart", **b["h_s"]), 200)
+    assert again["status"] == "pending" and again["current_step_order"] == 2 and again["round"] == 1
+    row = again["events"][-1]
+    assert row["kind"] == "resubmitted" and sorted(f["name"] for f in row["files"]) == ["صورة الدورة.jpg", "عقد المدرب.pdf"]
+    fid = next(f["id"] for f in row["files"] if f["name"] == "عقد المدرب.pdf")
+    assert "المدرب".encode() not in bytes(StoredFile.objects.get(id=fid).meta_enc)
+    got = api_client.get(f"/api/v1/attachments/{fid}/", **b["h_r2"])
+    assert got.status_code == 200 and b"".join(got.streaming_content if got.streaming else [got.content]) == b"%PDF-1.4 contract"
+    assert AuditLog.objects.get(action="approval_resubmitted").metadata["note_files"] == 2

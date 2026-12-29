@@ -26,7 +26,7 @@ export interface ComposeInput {
   files: File[];
 }
 
-async function uploadAll(files: File[]): Promise<AttachmentMeta[]> {
+export async function uploadAll(files: File[]): Promise<AttachmentMeta[]> {
   const out: AttachmentMeta[] = [];
   for (const file of files) out.push(await correspondenceApi.upload(file));
   return out;

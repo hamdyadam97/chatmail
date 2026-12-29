@@ -2387,12 +2387,16 @@ function ReopenBox({ request, isRequester, onDone }: { request: ApprovalRequest;
 }
 
 /** مقدّم طلب أُعيد إليه: يكتب ما عدّله، ويرفق ملفًا جديدًا إن لزم (طلب بتوقيع). */
+const RESUBMIT_MAX_FILES = 5;
+
 function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
   // المرفقات: إضافة (للتوقيع/للاطلاع) وحذف.
   const [added, setAdded] = useState<Array<{ key: number; file: File; kind: FileKind }>>([]);
   const [removed, setRemoved] = useState<string[]>([]);
+  // طلب من غير ملف: ملفات مع الملاحظة (تظهر في سجل الطلب تحت «إعادة إرسال»).
+  const [noteFiles, setNoteFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const returnedAt = request.steps.find((s) => s.status === 'returned')?.step_order;
   // أُعيد فتحه بعد الرفض: يبدأ من أول خطوة ويقرره الكل من جديد، بملف جديد أو بدونه.
@@ -2400,12 +2404,15 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
   const newRound = reopened || Boolean(file) || added.some((a) => a.kind === 'sign');
   const send = useMutation({
     mutationFn: () =>
-      approvalsApi.resubmit(request.id, { note, file, add: added.map(({ file: f, kind }) => ({ file: f, kind })), remove: removed }),
+      approvalsApi.resubmit(request.id, {
+        note, file, add: added.map(({ file: f, kind }) => ({ file: f, kind })), remove: removed, noteFiles,
+      }),
     onSuccess: () => {
       setNote('');
       setFile(null);
       setAdded([]);
       setRemoved([]);
+      setNoteFiles([]);
       setError(null);
       onDone();
     },
@@ -2428,6 +2435,42 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
           className="w-full rounded-lg border border-gray-300 bg-white p-2 text-sm"
         />
       </div>
+      {!request.signable && (
+        <div className="space-y-2" data-testid="resubmit-note-files">
+          <label
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 focus-within:ring-2 focus-within:ring-primary-500',
+              noteFiles.length >= RESUBMIT_MAX_FILES && 'pointer-events-none opacity-50',
+            )}
+          >
+            <Paperclip className="h-4 w-4" />
+            إرفاق ملفات (اختياري — حتى {RESUBMIT_MAX_FILES})
+            <input
+              type="file"
+              multiple
+              className="sr-only"
+              disabled={noteFiles.length >= RESUBMIT_MAX_FILES}
+              onChange={(e) => {
+                setNoteFiles([...noteFiles, ...Array.from(e.target.files ?? [])].slice(0, RESUBMIT_MAX_FILES));
+                e.target.value = '';
+              }}
+              data-testid="resubmit-note-file-input"
+            />
+          </label>
+          {noteFiles.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {noteFiles.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-white py-1 pe-1 ps-2.5 text-xs text-gray-800 ring-1 ring-gray-200">
+                  <span className="truncate" dir="auto">{f.name}</span>
+                  <button type="button" className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-800" aria-label={`شيل ${f.name}`} onClick={() => setNoteFiles(noteFiles.filter((_, j) => j !== i))}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {request.signable && (
         <div>
           <Label htmlFor="resubmit-file">ملف جديد بدل الحالي (اختياري — PDF أو صورة)</Label>

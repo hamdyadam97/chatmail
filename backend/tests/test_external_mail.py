@@ -399,3 +399,40 @@ def test_relink_command_groups_old_unlinked_replies(ahmed):
     call_command("relink_external_threads", stdout=io.StringIO())
     old.refresh_from_db()
     assert old.in_reply_to_id == first.id and old.thread_id == first.id
+
+
+def test_big_attachments_go_as_multipart_and_stored_files_by_id(ahmed, user_factory, monkeypatch, api_client, settings):
+    """A phone sending ~7 MB to the outside failed with a bare «خطأ في الإرسال»: base64
+    in JSON passed the 4 MB JSON cap. Multipart carries the files; files already in the
+    system (the internal copy of the same message) go by id, only the caller's own."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from apps.correspondence.services import store_blob
+
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 4 * 1024 * 1024  # as in prod
+    calls = []
+    monkeypatch.setattr("requests.post", lambda url, **kw: calls.append(kw["json"]) or FakeResponse())
+    login_and_get_access(api_client, "ahmed")
+    big = b"%PDF-1.4 " + b"x" * (5 * 1024 * 1024)
+    saved = store_blob(ahmed["user"], b"%PDF-1.4 saved", name="جلسة رقم 1.pdf", mime="application/pdf")
+    payload = {"to": ["lawyer@gmail.com"], "subject": "القضية", "body": "مرفق", "stored": [str(saved.id)]}
+    r = api_client.post(f"{API}send/", {"payload": json.dumps(payload),
+                                        "files": [SimpleUploadedFile("اثبات.pdf", big, content_type="application/pdf")]},
+                        format="multipart")
+    assert r.status_code == 201, r.content
+    sent = calls[0]["attachment"]
+    assert [a["name"] for a in sent] == ["جلسة رقم 1.pdf", "اثبات.pdf"]
+    import base64
+    assert base64.b64decode(sent[1]["content"]) == big
+    assert ExternalMessage.objects.get(id=r.json()["id"]).attachment_count == 2
+
+    # Someone else's stored file: refused, nothing sent.
+    other = store_blob(user_factory("sara"), b"secret", name="x.pdf", mime="application/pdf")
+    r = api_client.post(f"{API}send/", {"payload": json.dumps({**payload, "stored": [str(other.id)]})}, format="multipart")
+    assert r.status_code == 403 and len(calls) == 1
+    # Over the outside cap: a clear message with the limit.
+    settings.EXTERNAL_MAIL_MAX_SEND_BYTES = 1024 * 1024
+    r = api_client.post(f"{API}send/", {"payload": json.dumps(payload),
+                                        "files": [SimpleUploadedFile("اثبات.pdf", big, content_type="application/pdf")]},
+                        format="multipart")
+    assert r.status_code == 400 and "1 م.ب" in str(r.json()["attachments"]) and len(calls) == 1

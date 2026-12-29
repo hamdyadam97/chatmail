@@ -2117,7 +2117,7 @@ def remove_approver(user, req, approver_id) -> dict:
 
 
 def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: str = "",
-             add_files=None, remove_ids=None) -> ApprovalRequest:
+             add_files=None, remove_ids=None, note_files=()) -> ApprovalRequest:
     """«تعديل وإعادة إرسال» a returned request (requester only).
 
     Without a new document the request goes back to the step that returned
@@ -2128,10 +2128,19 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
 
     Attachments (user decision 2026-12-07): adding or removing «للاطلاع»
     files, or removing an attachment, keeps the signatures; a new main file
-    or a new «للتوقيع» file starts a new round."""
+    or a new «للتوقيع» file starts a new round.
+
+    ``note_files`` ([(bytes, name, mime)], user decision 2026-12-29): files with the
+    resubmission note — any request, signed or not — on the timeline row, read by
+    whoever reads the request; they never touch the signatures."""
+    from apps.correspondence.services import store_blob
+
     if req.requested_by_id != user.id:
         raise PermissionDenied("Only the requester can resubmit.")
     note = clean_note(note)
+    note_files = [f for f in (note_files or []) if f[0]]
+    if len(note_files) > COMMENT_MAX_FILES:
+        raise ValidationError({"note_files": f"حتى {COMMENT_MAX_FILES} ملفات مع الملاحظة."})
     add_files = [(d, n or "", k if k in FILE_KINDS else "sign") for d, n, k in (add_files or [])]
     remove_ids = {str(i) for i in (remove_ids or [])}
     if (data or add_files or remove_ids) and not is_signed_request(req):
@@ -2183,13 +2192,16 @@ def resubmit(user, req, *, note: str = "", data: bytes | None = None, filename: 
             req.current_step_order = start
             req.reopen_state = ""
             req.save()
-            _record(req, "resubmitted_file" if new_file else "resubmitted", user, start, note=note)
+            event = _record(req, "resubmitted_file" if new_file else "resubmitted", user, start, note=note)
+            if note_files:
+                event.files.set([store_blob(user, d, name=n, mime=m) for d, n, m in note_files])
             _notify_step(req, start)
     except IntegrityError:
         raise Conflict("يوجد طلب اعتماد قائم لهذه المراسلة.")
     log(actor=user, action="approval_resubmitted", target_type="approval_request", target_id=req.id,
         metadata={"new_file": new_file, "files_changed": files_changed, "added": len(added), "removed": len(remove_ids),
-                  "step_order": start, "round": req.round, "note": bool(note), "reopened": reopened})
+                  "step_order": start, "round": req.round, "note": bool(note), "reopened": reopened,
+                  "note_files": len(note_files)})
     return req
 
 

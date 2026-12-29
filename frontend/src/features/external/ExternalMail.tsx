@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar, Button, Spinner } from '../../shared/ui';
-import { toUserMessage } from '../../shared/api';
+import { ApiError, toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { formatDate, useExternalContacts } from '../correspondence/components';
 import { AttachmentRow } from '../correspondence/DetailsPage';
@@ -34,7 +34,8 @@ import { correspondenceApi, type AttachmentMeta } from '../correspondence/api';
 import { downloadAttachment, formatBytes } from '../correspondence/content';
 import {
   externalApi,
-  fileToBase64,
+  EXTERNAL_MAX_BYTES,
+  externalTooBigText,
   openExternal,
   type ExternalSummary,
   type MailboxInfo,
@@ -707,18 +708,18 @@ function ExternalCompose({ mailbox }: { mailbox: MailboxInfo }) {
   }, [replyId, replyAll, forwardId, mailbox.address]);
 
   const send = useMutation({
-    mutationFn: async () =>
-      externalApi.send({
+    mutationFn: async () => {
+      if (files.reduce((n, f) => n + f.size, 0) > EXTERNAL_MAX_BYTES) throw new ApiError(400, { detail: externalTooBigText() });
+      return externalApi.send({
         to: splitAddresses(to),
         cc: splitAddresses(cc),
         subject,
         body,
-        attachments: await Promise.all(
-          files.map(async (f) => ({ name: f.name, mime: f.type || 'application/octet-stream', data: await fileToBase64(f) })),
-        ),
+        files,
         reply_to_id: replyId,
         names,
-      }),
+      });
+    },
     onSuccess: (sent) => {
       void queryClient.invalidateQueries({ queryKey: ['external-messages'] });
       void queryClient.invalidateQueries({ queryKey: ['external-contacts'] });

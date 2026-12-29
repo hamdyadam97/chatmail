@@ -490,6 +490,11 @@ def forget_contact(user, address: str) -> bool:
     return bool(deleted)
 
 
+def too_big_text() -> str:
+    mb = settings.EXTERNAL_MAIL_MAX_SEND_BYTES / (1024 * 1024)
+    return f"مرفقات البريد الخارجي حتى {mb:g} م.ب في الرسالة — قلّلها أو ابعتها على رسالتين."
+
+
 def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_id=None, names=None,
          marks=None) -> ExternalMessage:
     import requests
@@ -516,7 +521,7 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         raise PermissionDenied("بلغت الحد اليومي للإرسال الخارجي.")
     files = list(attachments)
     if sum(len(f["data"]) for f in files) > settings.EXTERNAL_MAIL_MAX_SEND_BYTES:
-        raise ValidationError({"attachments": "المرفقات أكبر من المسموح."})
+        raise ValidationError({"attachments": too_big_text()})
 
     parent = None
     headers = {}
@@ -561,6 +566,8 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         raise SendFailed()
     if resp.status_code >= 300:
         logger.warning("brevo rejected the message (status=%s)", resp.status_code)
+        if resp.status_code == 413 or (files and resp.status_code == 400 and "size" in (getattr(resp, "text", "") or "").lower()):
+            raise ValidationError({"attachments": "مزوّد البريد رفض حجم المرفقات — قلّلها أو ابعتها على رسالتين."})
         raise SendFailed()
     try:
         provider_id = str((resp.json() or {}).get("messageId") or "").strip()[:998]

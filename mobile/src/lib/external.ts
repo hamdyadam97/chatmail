@@ -1,7 +1,6 @@
 /** البريد الخارجي (الإنترنت) — نفس عقد الموقع `/external-mail/*`. */
-import { File } from 'expo-file-system';
 
-import { api } from './api';
+import { API_BASE, ApiError, api, authHeaders, refreshSession } from './api';
 import type { AttachmentMeta, Page } from './types';
 import type { LocalFile } from './upload';
 
@@ -65,15 +64,16 @@ export const externalApi = {
   get: (id: string) => api<ExternalDetail>(`/external-mail/messages/${id}/`),
   read: (id: string) => api(`/external-mail/messages/${id}/read/`, { method: 'POST' }),
   contacts: () => api<ExternalContact[]>('/external-mail/contacts/'),
+  /** multipart: الملفات من مسارها المحلي (مش base64 جوه JSON — حد JSON على الخادم 4 م.ب). */
   send: (body: {
     to: string[];
     cc: string[];
     subject: string;
     body: string;
-    attachments: { name: string; mime: string; data: string }[];
+    files: LocalFile[];
     reply_to_id: string | null;
     names?: Record<string, string>;
-  }) => api<ExternalSummary>('/external-mail/send/', { method: 'POST', body }),
+  }) => sendMultipart(body),
 };
 
 /** المرفقات الحقيقية (بلا نسخة .eml الأصلية المحفوظة للأرشفة). */
@@ -103,7 +103,26 @@ export function parseAddresses(text: string): { ok: Address[]; bad: string[] } {
 }
 
 /** ملف من الهاتف ← {name, mime, data(base64)} لإرساله في JSON. */
-export async function fileForSend(f: LocalFile): Promise<{ name: string; mime: string; data: string }> {
-  const data = await new File(f.uri).base64();
-  return { name: f.name, mime: f.mime, data };
+/** حد مرفقات البريد الخارجي في الرسالة (EXTERNAL_MAIL_MAX_SEND_BYTES على الخادم). */
+export const EXTERNAL_MAX_BYTES = 10 * 1024 * 1024;
+
+async function sendMultipart({ files, ...payload }: { files: LocalFile[] } & Record<string, unknown>): Promise<ExternalSummary> {
+  const send = async () => {
+    const form = new FormData();
+    form.append('payload', JSON.stringify(payload));
+    // React Native: {uri, name, type} يرفع الملف من مساره المحلي.
+    for (const f of files) form.append('files', { uri: f.uri, name: f.name, type: f.mime } as unknown as Blob);
+    return fetch(`${API_BASE}/external-mail/send/`, { method: 'POST', headers: await authHeaders(), body: form });
+  };
+  let res: Response;
+  try {
+    res = await send();
+    if (res.status === 401 && (await refreshSession())) res = await send();
+  } catch {
+    throw new ApiError(0, null, 'تعذر الإرسال — تأكد من الإنترنت');
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 413) throw new ApiError(413, null, 'مرفقات البريد الخارجي حتى 10 م.ب في الرسالة.');
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as ExternalSummary;
 }

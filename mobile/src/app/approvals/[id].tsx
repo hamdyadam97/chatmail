@@ -402,6 +402,8 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
   // المرفقات: إضافة (للاطلاع افتراضيًا، أو للتوقيع) وحذف.
   const [added, setAdded] = useState<{ file: LocalFile; kind: FileKind }[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
+  // طلب من غير ملف: ملفات مع الملاحظة (تظهر في سجل الطلب تحت «إعادة إرسال»).
+  const [noteFiles, setNoteFiles] = useState<LocalFile[]>([]);
   const [busy, setBusy] = useState(false);
   const returned = [...request.events].reverse().find((e) => e.kind === 'returned');
   // أُعيد فتحه بعد الرفض: يبدأ من أول خطوة ويقرره الكل من جديد.
@@ -410,12 +412,13 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await resubmitRequest(request.id, note.trim(), file, { add: added, remove: removed });
+      const r = await resubmitRequest(request.id, note.trim(), file, { add: added, remove: removed, noteFiles });
       success();
       setNote('');
       setFile(null);
       setAdded([]);
       setRemoved([]);
+      setNoteFiles([]);
       onDone(r);
     } catch (err) {
       Alert.alert('تعذرت إعادة الإرسال', errorText(err));
@@ -512,6 +515,29 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
           onPress={() => {
             tap();
             pickFile((f) => setAdded((xs) => [...xs, { file: f, kind: 'view' }]));
+          }}
+        />
+      )}
+      {!request.signable &&
+        noteFiles.map((f, i) => (
+          <View key={`${f.uri}-${i}`} style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+            <Ionicons name="document-outline" size={18} color={colors.textMuted} />
+            <T style={{ flex: 1, fontSize: font.small }} numberOfLines={1}>
+              {f.name}
+            </T>
+            <Pressable hitSlop={8} onPress={() => setNoteFiles((xs) => xs.filter((_, j) => j !== i))} accessibilityLabel={`شيل ${f.name}`}>
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ))}
+      {!request.signable && noteFiles.length < 5 && (
+        <Button
+          title="إرفاق ملف أو صورة"
+          icon="attach"
+          variant="secondary"
+          onPress={() => {
+            tap();
+            pickFile((f) => setNoteFiles((xs) => [...xs, f].slice(0, 5)));
           }}
         />
       )}

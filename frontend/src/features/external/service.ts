@@ -2,8 +2,15 @@
  * البريد الخارجي (الإنترنت): يصل عبر Postfix ويخرج عبر Brevo، ويُحفظ على
  * الخادم مشفّرًا بمفتاحه ويُعاد لصاحبه فقط.
  */
-import { apiFetch } from '../../shared/api';
+import { ApiError, apiFetch, rawFetch } from '../../shared/api';
 import type { AttachmentMeta } from '../correspondence/api';
+
+/** حد مرفقات البريد الخارجي في الرسالة (EXTERNAL_MAIL_MAX_SEND_BYTES على الخادم). */
+export const EXTERNAL_MAX_BYTES = 10 * 1024 * 1024;
+
+export function externalTooBigText(): string {
+  return 'مرفقات البريد الخارجي حتى 10 م.ب في الرسالة — قلّلها أو ابعتها على رسالتين.';
+}
 
 export interface MailboxInfo {
   address: string | null;
@@ -113,18 +120,31 @@ export const externalApi = {
   imageSender: (address: string, allow: boolean) =>
     apiFetch<{ image_senders: string[] }>('/external-mail/image-senders/', { method: 'POST', body: { address, allow } }),
   markRead: (id: string) => apiFetch<null>(`/external-mail/messages/${id}/read/`, { method: 'POST' }),
-  send: (body: {
+  /** multipart: الملفات كملفات (مش base64 جوه JSON — حد JSON على الخادم 4 م.ب)، والمرفقات
+   * المحفوظة في النظام (نسخة المراسلة الداخلية) بمعرّفها من غير ما تتنزّل وتترفع تاني. */
+  send: async (body: {
     to: string[];
     cc: string[];
     subject: string;
     body: string;
-    attachments: Array<{ name: string; mime: string; data: string }>;
+    files?: File[];
+    stored?: string[];
     reply_to_id: string | null;
     /** اسم العرض لكل عنوان (يُحفظ في دفتر العناوين). */
     names?: Record<string, string>;
     /** تنسيق النص (يخرج HTML بجانب النص). */
     marks?: { s: number; e: number; t: string }[];
-  }) => apiFetch<ExternalSummary>('/external-mail/send/', { method: 'POST', body }),
+  }): Promise<ExternalSummary> => {
+    const { files = [], ...payload } = body;
+    const form = new FormData();
+    form.append('payload', JSON.stringify(payload));
+    for (const f of files) form.append('files', f, f.name);
+    const res = await rawFetch('/external-mail/send/', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+    const data = await res.json().catch(() => null);
+    if (res.status === 413) throw new ApiError(413, { detail: externalTooBigText() });
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data as ExternalSummary;
+  },
   /** دفتر العناوين: كل عنوان أرسلتَ إليه يُحفظ تلقائيًا. */
   contacts: () => apiFetch<ExternalContact[]>('/external-mail/contacts/'),
   forgetContact: (address: string) =>
@@ -152,11 +172,4 @@ export async function openExternal(id: string): Promise<ExternalOpen> {
       },
     },
   };
-}
-
-export async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe, Paperclip, Save, Send, Trash2 } from 'lucide-react';
-import { externalApi, fileToBase64, namesOf, type ExternalRecipient } from '../external/service';
+import { EXTERNAL_MAX_BYTES, externalApi, externalTooBigText, namesOf, type ExternalRecipient } from '../external/service';
 import { Button, Spinner } from '../../shared/ui';
 import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
 import type { Rich } from '../../shared/lib/richtext';
@@ -19,7 +19,7 @@ import {
 } from './api';
 import { ArchiveNotice, PrivacyNote, RecipientPicker, formatDate } from './components';
 import { formatBytes } from './content';
-import { saveDraft, sendCorrespondence, type ComposeInput } from './service';
+import { saveDraft, sendCorrespondence, uploadAll, type ComposeInput } from './service';
 
 const MAX_FILES = 20;
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // حد الخادم للملف
@@ -149,12 +149,25 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
     const hasExternal = toExt.length + ccExt.length > 0;
     if (to.length === 0 && toExt.length === 0) return setError('حدد مستلمًا واحدًا على الأقل في «إلى»');
     if (!subject.trim()) return setError('العنوان مطلوب');
+    if (hasExternal && !externalSent.current
+      && saved.reduce((n, a) => n + a.size, 0) + files.reduce((n, f) => n + f.size, 0) > EXTERNAL_MAX_BYTES) {
+      return setError(externalTooBigText());
+    }
     setSending(true);
     let stage: 'internal' | 'external' = 'internal';
     try {
+      // الملفات الجديدة تترفع مرة واحدة: الداخلي يربطها بمعرّفها، والخارجي يبعتها بمعرّفها
+      // (من غير ما تتنزّل وتترفع تاني من الموبايل).
+      let all = saved;
+      if (files.length) {
+        all = [...saved, ...(await uploadAll(files))];
+        setSaved(all);
+        setFiles([]);
+      }
       if (hasInternal && !internalSent.current) {
         // «إلى» الداخلي فارغ والموظفون في «نسخة» فقط: يصيرون في «إلى».
-        const base = to.length ? input() : { ...input(), to: cc, cc: [] };
+        const own = { ...input(), attachments: all, files: [] };
+        const base = to.length ? own : { ...own, to: cc, cc: [] };
         const sent = draftId.current
           ? await saveDraft(draftId.current, base, true)
           : await sendCorrespondence(base, { forwardOfId: forwardOf?.id, clientRef: clientRef.current });
@@ -165,18 +178,13 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
       if (hasExternal && !externalSent.current) {
         const extTo = toExt.length ? toExt : ccExt;
         const extCc = toExt.length ? ccExt : [];
-        const savedFiles = await Promise.all(
-          saved.map(async (a) => new File([await correspondenceApi.download(a.id)], a.name, { type: a.mime })),
-        );
         const out = await externalApi.send({
           to: extTo.map((r) => r.address),
           cc: extCc.map((r) => r.address),
           subject: subject.trim(),
           body,
           marks: rich.marks,
-          attachments: await Promise.all(
-            [...savedFiles, ...files].map(async (f) => ({ name: f.name, mime: f.type || 'application/octet-stream', data: await fileToBase64(f) })),
-          ),
+          stored: all.map((a) => a.id),
           reply_to_id: null,
           names: namesOf([...extTo, ...extCc]),
         });

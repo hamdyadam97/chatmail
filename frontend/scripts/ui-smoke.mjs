@@ -1157,9 +1157,26 @@ async function main() {
     const noticeShown = await ahmed.page.locator('[data-testid="external-notice"]').isVisible().catch(() => false);
     await ahmed.page.fill('#subject', mixedSubject);
     await ahmed.page.fill('#body', 'نفس الرسالة للزميل وللعنوان الخارجي.');
+    // مرفقين، واحد 3 م.ب: أكبر من حد JSON على الخادم — كان بيفشل للخارج بـ«خطأ في الإرسال» (2026-12-29).
+    // دلوقتي بيترفعوا مرة واحدة، والخارجي ياخدهم بمعرّفهم.
+    const bigPdf = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(3 * 1024 * 1024, 120)]);
+    await ahmed.page.locator('form input[type="file"]').first().setInputFiles([
+      { name: 'جلسة رقم 1.pdf', mimeType: 'application/pdf', buffer: bigPdf },
+      { name: 'اثبات.png', mimeType: 'image/png', buffer: Buffer.from('png-proof-ok') },
+    ]).catch(() => undefined);
+    // حجم طلب الإرسال للخارج: صغير، لأن الملفات بتروح بمعرّفها مش بمحتواها.
+    let sendBodySize = -1;
+    const onExtReq = (req) => { if (req.url().includes('/external-mail/send/')) sendBodySize = req.postDataBuffer()?.length ?? -1; };
+    ahmed.page.on('request', onExtReq);
     await ahmed.page.getByRole('button', { name: 'إرسال', exact: true }).click();
-    const mixedSent = await ahmed.page.waitForURL(/\/mail\/sent\/[0-9a-f-]{36}$/, { timeout: 20000 }).then(() => true).catch(() => false);
+    const mixedSent = await ahmed.page.waitForURL(/\/mail\/sent\/[0-9a-f-]{36}$/, { timeout: 30000 }).then(() => true).catch(() => false);
+    ahmed.page.off('request', onExtReq);
     const mixedCall = brevoCalls.filter((c) => c.url === '/v3/smtp/email')[callsBefore];
+    const extFiles = (mixedCall?.json.attachment ?? []).map((a) => [a.name, Buffer.from(a.content, 'base64').length]);
+    check('رسالة لموظف وعنوان خارجي بمرفق 3 م.ب: تخرج للخارج بالمرفقين بحجمهم (من غير ما تترفع مرتين)',
+      mixedSent && extFiles.length === 2 && extFiles.some(([n, len]) => n === 'جلسة رقم 1.pdf' && len === bigPdf.length)
+        && extFiles.some(([n, len]) => n === 'اثبات.png' && len === 12) && sendBodySize > 0 && sendBodySize < 100_000,
+      `sent=${mixedSent} files=${JSON.stringify(extFiles)} sendBody=${sendBodySize}`);
     check('رسالة واحدة: تصل للموظف داخليًا وتخرج للعنوان الخارجي باسمه', mixedSent && chip.includes('أحمد صلاح') && noticeShown
       && mixedCall?.json.subject === mixedSubject && mixedCall.json.to[0].email === 'ahmed.salah@ararhni.example'
       && mixedCall.json.to[0].name === 'أحمد صلاح', JSON.stringify(mixedCall?.json.to ?? null));
@@ -1167,8 +1184,10 @@ async function main() {
     const sentId = ahmed.page.url().split('/').pop();
     const mohamedGot = await runPython(
       `from apps.correspondence.models import Correspondence as C; c = C.objects.get(id=${JSON.stringify(sentId)}); ` +
-        `assert c.status != "draft" and c.participants.filter(user__username="mohamed", kind="to").exists()`,
-    ).then(() => true).catch(() => false);
+        `assert c.status != "draft" and c.participants.filter(user__username="mohamed", kind="to").exists(); ` +
+        'from apps.correspondence.models import EncryptedAttachment as A; ' +
+        'assert A.objects.filter(correspondence=c).count() == 2, "internal attachments"',
+    ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
     check('mohamed: مستلم نفس الرسالة داخليًا', mohamedGot);
     await ahmed.page.click('button:has-text("رسالة جديدة")');
     await ahmed.page.locator('#subject').waitFor({ timeout: 15000 });
@@ -2021,12 +2040,33 @@ async function main() {
       await archivist.page.fill('#reopen-note', 'راجعه تاني').catch(() => undefined);
       await archivist.page.getByTestId('reopen-approve').click({ timeout: 10000 }).catch(() => undefined);
       await archivist.page.locator('[data-testid="reopen-decide-box"]').waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+      // «ملفات مع الملاحظة» بتظهر للطلب اللي من غير توقيع (2026-12-29): الطلب ده بتوقيع، فبنعرضه
+      // لأحمد كأنه من غير توقيع (الخادم بيقبل الملفات مع الملاحظة على أي طلب).
+      const detailUrl = new RegExp(`/api/v1/approvals/${execReqId}/$`);
+      await ahmed.page.route(detailUrl, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const res = await route.fetch();
+        route.fulfill({ response: res, json: { ...(await res.json()), signable: false } });
+      });
       await ahmed.page.reload();
       const panel = await ahmed.page.locator('[data-testid="resubmit-panel"]:has-text("وافق المدير التنفيذي على إعادة فتح الطلب")')
         .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       await ahmed.page.fill('#resubmit-note', 'أرفقت عرض السعر').catch(() => undefined);
+      await ahmed.page.locator('[data-testid="resubmit-note-file-input"]').setInputFiles({ name: 'عقد المدرب.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 contract-ok') }).catch(() => undefined);
+      const notePicked = await ahmed.page.locator('[data-testid="resubmit-note-files"]:has-text("عقد المدرب.pdf")').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
       await ahmed.page.getByRole('button', { name: 'إعادة الإرسال' }).click({ timeout: 10000 }).catch(() => undefined);
       await ahmed.page.locator('[data-testid="resubmit-panel"]').waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+      await ahmed.page.unroute(detailUrl);
+      await archivist.page.goto(`${UI}/approvals/${execReqId}`);
+      const noteChip = await archivist.page.locator('[data-testid="request-timeline"] [data-testid="event-file"]:has-text("عقد المدرب.pdf")').first()
+        .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const noteDb = await runPython(
+        `from apps.approvals.models import ApprovalRequest as R; r = R.objects.get(id=${JSON.stringify(execReqId)}); ` +
+          'e = r.events.filter(kind="resubmitted").latest("created_at"); f = e.files.get(); ' +
+          'assert "المدرب".encode() not in bytes(f.meta_enc)',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      check('إعادة الإرسال بملفات مع الملاحظة (طلب من غير توقيع): أحمد يرفق ملف، ويظهر للمدير التنفيذي في سجل الطلب تحت «إعادة إرسال»',
+        notePicked && noteChip && noteDb, `picked=${notePicked} chip=${noteChip} db=${noteDb}`);
       const db = await runPython(
         `from apps.approvals.models import ApprovalRequest as R; r = R.objects.get(id=${JSON.stringify(execReqId)}); ` +
           'kinds = list(r.events.order_by("created_at").values_list("kind", flat=True)); ' +
