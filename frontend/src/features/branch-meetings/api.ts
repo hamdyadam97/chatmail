@@ -9,6 +9,18 @@ export type FieldKind = 'number' | 'text' | 'yesno';
 export type AttachMode = 'none' | 'optional' | 'required';
 export const ATTACH_LABEL: Record<AttachMode, string> = { none: 'بدون ملف', optional: 'ملف اختياري', required: 'ملف مطلوب' };
 export const MAX_BOX_FILES = 5;
+/** «مفيش جديد» في خانة: السبب بدل القيمة. */
+export type NoneReason = 'nothing' | 'done_before' | 'postponed' | 'not_needed';
+export const NONE_LABEL: Record<NoneReason, string> = {
+  nothing: 'لم يحدث شيء اليوم',
+  done_before: 'تم إنجازه قبل كده',
+  postponed: 'مؤجل',
+  not_needed: 'مش مطلوب اليوم',
+};
+export interface NoneMark {
+  reason: NoneReason;
+  note: string;
+}
 export type RemoteReason = 'visit' | 'work_task' | 'outside_meeting' | 'other_branch';
 export type MeetingStatus = 'open' | 'held' | 'partial' | 'weak' | 'missed' | 'exempt';
 export type CardStatus = MeetingStatus | 'not_started';
@@ -62,6 +74,8 @@ export interface ReportField {
   kind: FieldKind;
   required: boolean;
   attach: AttachMode;
+  /** «مفيش جديد» مسموح في الخانة (المسؤول يقفله على اللي لازم تتكتب). */
+  allow_none: boolean;
   scope: 'shared' | 'branch' | 'removed' | 'saved';
   /** خانة برنامج تسويق: تتدار من «برامج التسويق» مش من هنا. */
   program?: string;
@@ -71,6 +85,8 @@ export interface ItemField extends ReportField {
   value: string;
   /** ملفات الخانة (مختومة، تنزل لأعضاء الاجتماع). */
   files: AttachmentMeta[];
+  /** «مفيش جديد» بسببه بدل القيمة. */
+  none: NoneMark | null;
   can_remove: boolean;
 }
 
@@ -116,6 +132,12 @@ export interface WeeklyField {
   entries: Array<{ date: string; value: string }>;
   /** ملفات الخانة باليوم. */
   files?: Array<AttachmentMeta & { date: string }>;
+  /** أيام «مفيش جديد» بأسبابها، والأيام اللي اتسابت فاضية، وأطول كام يوم «مفيش جديد» ورا بعض. */
+  none?: number;
+  none_reasons?: Partial<Record<NoneReason, number>>;
+  empty?: number;
+  none_run?: number;
+  none_flag?: boolean;
 }
 
 export interface WeeklyReport {
@@ -733,13 +755,14 @@ export const branchMeetingsApi = {
     apiFetch<Meeting>('/branch-meetings/start/', { method: 'POST', body }),
   get: (id: string) => apiFetch<Meeting>(`/branch-meetings/${id}/`),
   code: (id: string) => apiFetch<{ code: string | null; seconds: number }>(`/branch-meetings/${id}/code/`),
-  item: (id: string, body: { department: Department; values: Record<string, string>; files?: Record<string, string[]> }) =>
+  item: (id: string, body: { department: Department; values: Record<string, string>; files?: Record<string, string[]>; none?: Record<string, NoneMark> }) =>
     apiFetch<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
   approve: (id: string, body: { department: Department; note: string }) =>
     apiFetch<Meeting>(`/branch-meetings/${id}/approve/`, { method: 'POST', body }),
-  addField: (body: { department: Department; label: string; kind: FieldKind; required: boolean; attach: AttachMode; branch_id: string | null }) =>
+  addField: (body: { department: Department; label: string; kind: FieldKind; required: boolean; attach: AttachMode; allow_none?: boolean; branch_id: string | null }) =>
     apiFetch<ReportField>('/branch-meetings/fields/', { method: 'POST', body }),
   setAttach: (id: string, attach: AttachMode) => apiFetch<ReportField>(`/branch-meetings/fields/${id}/`, { method: 'PATCH', body: { attach } }),
+  setAllowNone: (id: string, allow_none: boolean) => apiFetch<ReportField>(`/branch-meetings/fields/${id}/`, { method: 'PATCH', body: { allow_none } }),
   removeField: (id: string) => apiFetch<ReportField>(`/branch-meetings/fields/${id}/`, { method: 'DELETE' }),
   decisions: (id: string, text: string) => apiFetch<Meeting>(`/branch-meetings/${id}/decisions/`, { method: 'POST', body: { text } }),
   confirm: (id: string, objection: string) => apiFetch<Meeting>(`/branch-meetings/${id}/confirm/`, { method: 'POST', body: { objection } }),

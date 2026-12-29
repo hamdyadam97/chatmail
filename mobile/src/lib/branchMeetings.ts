@@ -3,6 +3,18 @@ import { api } from './api';
 import type { Position } from './location';
 import type { AttachmentMeta } from './types';
 
+export type NoneReason = 'nothing' | 'done_before' | 'postponed' | 'not_needed';
+export const NONE_LABEL: Record<NoneReason, string> = {
+  nothing: 'لم يحدث شيء اليوم',
+  done_before: 'تم إنجازه قبل كده',
+  postponed: 'مؤجل',
+  not_needed: 'مش مطلوب اليوم',
+};
+export interface NoneMark {
+  reason: NoneReason;
+  note: string;
+}
+
 export interface MeetingUserRef {
   id: string;
   full_name: string;
@@ -48,6 +60,10 @@ export interface ItemField {
   required: boolean;
   /** «إرفاق ملف» جنب النوع (نسخة الخادم القديمة من غيره = بدون ملف). */
   attach?: 'none' | 'optional' | 'required';
+  /** «مفيش جديد» مسموح في الخانة. */
+  allow_none?: boolean;
+  /** «مفيش جديد» بسببه بدل القيمة. */
+  none?: NoneMark | null;
   scope: 'shared' | 'branch' | 'removed' | 'saved';
   value: string;
   files?: AttachmentMeta[];
@@ -181,7 +197,7 @@ export const branchMeetingsApi = {
   code: (id: string) => api<{ code: string | null; seconds: number }>(`/branch-meetings/${id}/code/`),
   checkIn: (id: string, body: { code: string; mode: 'in_branch' | 'remote'; reason?: RemoteReason; location?: Position }) =>
     api<Meeting>(`/branch-meetings/${id}/check-in/`, { method: 'POST', body }),
-  item: (id: string, body: { department: Department; values: Record<string, string>; files?: Record<string, string[]> }) =>
+  item: (id: string, body: { department: Department; values: Record<string, string>; files?: Record<string, string[]>; none?: Record<string, NoneMark> }) =>
     api<Meeting>(`/branch-meetings/${id}/item/`, { method: 'POST', body }),
   approve: (id: string, body: { department: Department; note: string }) =>
     api<Meeting>(`/branch-meetings/${id}/approve/`, { method: 'POST', body }),

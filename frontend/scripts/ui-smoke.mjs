@@ -3213,6 +3213,33 @@ async function main() {
         check('متابعة الفروع: خانة «ملف اختياري» — رئيس التدريب يرفع كشف ويحفظ، والمدير ينزّله بمحتواه، والملف مختوم',
           picked && content === 'visits-sheet-ok' && fileDb, `picked=${picked} content=${content} db=${fileDb}`);
       }
+
+      // «مفيش جديد» (2026-12-29): محمد يعلّم «شكاوى الطلاب وحلولها» بسبب وملاحظة بدل ما يكتب، ويحفظ.
+      {
+        const box = 'شكاوى الطلاب وحلولها';
+        await op.reload();
+        const t2 = op.locator('[data-testid="bm-item"][data-dept="training"]');
+        await t2.locator(`[data-testid="bm-none-toggle"][data-box="${box}"]`).click({ timeout: 15000 }).catch(() => undefined);
+        const editor = t2.locator(`[data-testid="bm-none-editor"][data-box="${box}"]`);
+        await editor.locator('select').selectOption('done_before', { timeout: 10000 }).catch(() => undefined);
+        await editor.locator('input').fill('اتحلّت امبارح').catch(() => undefined);
+        await t2.getByTestId('bm-item-save-training').click({ timeout: 10000 }).catch(() => undefined);
+        await op.waitForFunction(() => document.querySelector('[data-testid="bm-item-save-training"]')?.hasAttribute('disabled'), null, { timeout: 10000 }).catch(() => undefined);
+        await op.reload();
+        const kept = await op.locator(`[data-testid="bm-item"][data-dept="training"] [data-testid="bm-none-toggle"][data-box="${box}"][aria-pressed="true"]`)
+          .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const noneDb = await runPython(
+          'from apps.branch_meetings import services; from apps.branch_meetings.models import MeetingItem; ' +
+            `i = MeetingItem.objects.get(meeting_id=${JSON.stringify(bmId)}, department="training"); ` +
+            `v = {x["label"]: x for x in services.item_values(i)}[${JSON.stringify(box)}]; ` +
+            'assert v.get("none") == "done_before" and v.get("none_note") == "اتحلّت امبارح" and v["value"] == "", v; ' +
+            'assert "امبارح".encode() not in bytes(i.body_enc); ' +
+            'v2 = {x["label"]: x for x in services.item_values(i)}; assert v2["نتائج الاختبارات"]["value"] == "اختبار الدفعة الثانية"',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!kept) console.log(`    لقطة: ${await shot(mohamed2, 'bm-none')}`);
+        check('متابعة الفروع: «مفيش جديد» — رئيس التدريب يعلّم خانة بسبب «تم إنجازه قبل كده» وملاحظة بدل ما يكتب، والباقي زي ما هو (مختوم)',
+          kept && noneDb, `kept=${kept} db=${noneDb}`);
+      }
       await op.getByTestId('bm-confirm').click({ timeout: 15000 }).catch(() => undefined);
       const mohamedConfirmed = await mohamed2.page.locator('text=أكدت حضورك والمحضر').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       await ahmed.page.goto(`${UI}/branch-meetings/${bmId}`);

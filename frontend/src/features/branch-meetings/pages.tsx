@@ -33,6 +33,7 @@ import {
   type MeetingItem,
   type MeetingMeta,
   type MeetingSettings,
+  type NoneMark,
   type WeeklyReport,
   type RemoteReason,
   type TodayCard,
@@ -49,6 +50,7 @@ import { WkaAnalysisPage } from './wka-analysis';
 import { BranchCardPage } from './highlights';
 import { MonthDetailPage } from './month-detail';
 import { AttachSelect, BoxFileChip, BoxFilesByDay, BoxFilesEditor } from './box-files';
+import { NoneBadge, NoneEditor, NoneSummary, NoneToggle } from './nothing-new';
 import { ComparePage } from './compare';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
@@ -428,14 +430,16 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
   const [kind, setKind] = useState<FieldKind>('text');
   const [required, setRequired] = useState(false);
   const [attach, setAttach] = useState<AttachMode>('none');
+  const [allowNone, setAllowNone] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
   const add = useMutation({
-    mutationFn: () => branchMeetingsApi.addField({ department: dept, label, kind, required, attach, branch_id: null }),
+    mutationFn: () => branchMeetingsApi.addField({ department: dept, label, kind, required, attach, allow_none: allowNone, branch_id: null }),
     onSuccess: () => {
       setLabel('');
       setRequired(false);
       setAttach('none');
+      setAllowNone(true);
       setError(null);
       refresh();
     },
@@ -450,6 +454,11 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
     mutationFn: ({ id, attach: a }: { id: string; attach: AttachMode }) => branchMeetingsApi.setAttach(id, a),
     onSuccess: refresh,
     onError: (err) => setError(toUserMessage(err, 'تعذر تغيير إرفاق الملف')),
+  });
+  const setFieldNone = useMutation({
+    mutationFn: ({ id, allow }: { id: string; allow: boolean }) => branchMeetingsApi.setAllowNone(id, allow),
+    onSuccess: refresh,
+    onError: (err) => setError(toUserMessage(err, 'تعذر تغيير «مفيش جديد»')),
   });
   const fields = data.fields.filter((f) => f.department === dept);
   return (
@@ -479,6 +488,15 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
               onChange={(a) => setFieldAttach.mutate({ id: f.id, attach: a })}
               className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs"
             />
+            <label className="flex shrink-0 items-center gap-1 text-xs text-gray-600" title="يقدر يختار «مفيش جديد» بسبب بدل ما يكتب">
+              <input
+                type="checkbox"
+                checked={f.allow_none ?? true}
+                onChange={(e) => setFieldNone.mutate({ id: f.id, allow: e.target.checked })}
+                data-testid="bm-field-allow-none"
+              />
+              مفيش جديد
+            </label>
             {f.program ? (
               <span className="text-xs text-gray-500">من «برامج التسويق»</span>
             ) : (
@@ -490,7 +508,7 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
         ))}
         {!fields.length && <li className="py-2 text-gray-400">لا خانات لهذا القسم.</li>}
       </ul>
-      <div className="grid items-end gap-2 sm:grid-cols-[1fr_9rem_9rem_auto_auto]">
+      <div className="grid items-end gap-2 sm:grid-cols-[1fr_9rem_9rem_auto_auto_auto]">
         <div>
           <Label htmlFor="bm-field-label">خانة جديدة في {DEPT_LABEL[dept]}</Label>
           <Input id="bm-field-label" value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
@@ -512,6 +530,10 @@ function SharedFieldsCard({ data }: { data: MeetingSettings }) {
         <label className="flex items-center gap-1.5 pb-2 text-sm">
           <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
           مطلوبة
+        </label>
+        <label className="flex items-center gap-1.5 pb-2 text-sm" title="يقدر يختار «مفيش جديد» بسبب بدل ما يكتب">
+          <input type="checkbox" checked={allowNone} onChange={(e) => setAllowNone(e.target.checked)} />
+          مفيش جديد مسموح
         </label>
         <Button size="sm" variant="outline" disabled={!label.trim()} loading={add.isPending} onClick={() => add.mutate()} data-testid="bm-field-add">
           إضافة الخانة
@@ -1011,27 +1033,33 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
   const editable = item.fields.filter((f) => f.scope === 'shared' || f.scope === 'branch');
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
   const [fileDraft, setFileDraft] = useState<Record<string, AttachmentMeta[]> | null>(null);
+  const [noneDraft, setNoneDraft] = useState<Record<string, NoneMark> | null>(null);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // نسخة محفوظة جديدة: المسودة بتترمي زي الأول، بس «خانة جديدة» المفتوحة ما بتتقفلش.
   useEffect(() => {
     setDraft(null);
     setFileDraft(null);
+    setNoneDraft(null);
     setError(null);
   }, [item.updated_at]);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'meeting', meeting.id] });
   const boxFiles: Record<string, AttachmentMeta[]> = fileDraft ?? Object.fromEntries(editable.map((f) => [f.id, f.files ?? []]));
+  const marks: Record<string, NoneMark> =
+    noneDraft ?? Object.fromEntries(editable.filter((f) => f.none).map((f) => [f.id, f.none as NoneMark]));
   const save = useMutation({
     mutationFn: () =>
       branchMeetingsApi.item(meeting.id, {
         department: item.department,
-        values: draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value])),
-        files: Object.fromEntries(editable.map((f) => [f.id, (boxFiles[f.id] ?? []).map((m) => m.id)])),
+        values: Object.fromEntries(Object.entries(draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value]))).map(([k, v]) => [k, marks[k] ? '' : v])),
+        files: Object.fromEntries(editable.map((f) => [f.id, marks[f.id] ? [] : (boxFiles[f.id] ?? []).map((m) => m.id)])),
+        none: marks,
       }),
     onSuccess: (m) => {
       queryClient.setQueryData(['branch-meetings', 'meeting', meeting.id], m);
       setDraft(null);
       setFileDraft(null);
+      setNoneDraft(null);
       setError(null);
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر الحفظ')),
@@ -1047,7 +1075,15 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
     onError: (err) => setError(toUserMessage(err, 'تعذر تغيير إرفاق الملف')),
   });
   const values: Record<string, string> = draft ?? Object.fromEntries(editable.map((f) => [f.id, f.value]));
-  const filled = item.fields.filter((f) => f.value || f.files?.length);
+  const filled = item.fields.filter((f) => f.value || f.files?.length || f.none);
+  const setMark = (id: string, mark: NoneMark | null) => {
+    const next = { ...marks };
+    if (mark) next[id] = mark;
+    else delete next[id];
+    setNoneDraft(next);
+  };
+  const noneable = editable.filter((f) => f.allow_none);
+  const allNone = noneable.length > 0 && noneable.every((f) => marks[f.id]);
   return (
     <div className="space-y-3 p-4" data-testid="bm-item" data-dept={item.department}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1069,6 +1105,7 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
                     {f.scope === 'branch' && <span className="text-xs font-normal text-gray-500"> (خاصة بالفرع)</span>}
                     {f.attach === 'required' && <span className="text-xs font-normal text-gray-500"> · ملف مطلوب</span>}
                   </Label>
+                  {f.allow_none && <NoneToggle label={f.label} on={Boolean(marks[f.id])} onChange={(on) => setMark(f.id, on ? { reason: 'nothing', note: '' } : null)} />}
                   {f.can_remove && f.scope === 'branch' && (
                     <AttachSelect
                       id={`bm-item-attach-${f.id}`}
@@ -1089,14 +1126,20 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
                     </button>
                   )}
                 </div>
-                <FieldInput f={f} value={values[f.id] ?? ''} onChange={(v) => setDraft({ ...values, [f.id]: v })} />
-                <BoxFilesEditor
-                  label={f.label}
-                  attach={f.attach}
-                  files={boxFiles[f.id] ?? []}
-                  onChange={(list) => setFileDraft({ ...boxFiles, [f.id]: list })}
-                  onBusy={(b) => setUploading((n) => n + (b ? 1 : -1))}
-                />
+                {marks[f.id] ? (
+                  <NoneEditor label={f.label} mark={marks[f.id]} onChange={(m) => setMark(f.id, m)} />
+                ) : (
+                  <>
+                    <FieldInput f={f} value={values[f.id] ?? ''} onChange={(v) => setDraft({ ...values, [f.id]: v })} />
+                    <BoxFilesEditor
+                      label={f.label}
+                      attach={f.attach}
+                      files={boxFiles[f.id] ?? []}
+                      onChange={(list) => setFileDraft({ ...boxFiles, [f.id]: list })}
+                      onBusy={(b) => setUploading((n) => n + (b ? 1 : -1))}
+                    />
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -1108,9 +1151,19 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
               </p>
             ))}
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {noneable.length > 0 && !allNone && (
+            <button
+              type="button"
+              onClick={() => setNoneDraft({ ...marks, ...Object.fromEntries(noneable.filter((f) => !marks[f.id]).map((f) => [f.id, { reason: 'nothing' as const, note: '' }])) })}
+              className="text-xs font-medium text-gray-600 hover:underline"
+              data-testid={`bm-none-all-${item.department}`}
+            >
+              مفيش جديد في القسم النهاردة{noneable.length < editable.length ? ' (الخانات اللي تسمح)' : ''}
+            </button>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {item.can_add_field ? <AddBranchField meeting={meeting} item={item} onDone={refresh} /> : <span />}
-            <Button size="sm" disabled={(!draft && !fileDraft) || uploading > 0} loading={save.isPending} onClick={() => save.mutate()} data-testid={`bm-item-save-${item.department}`}>
+            <Button size="sm" disabled={(!draft && !fileDraft && !noneDraft) || uploading > 0} loading={save.isPending} onClick={() => save.mutate()} data-testid={`bm-item-save-${item.department}`}>
               حفظ التقرير
             </Button>
           </div>
@@ -1123,7 +1176,7 @@ function ItemBox({ meeting, item }: { meeting: Meeting; item: MeetingItem }) {
             <div key={`${f.id}-${f.label}`} className={cn(f.kind === 'text' && 'sm:col-span-2')}>
               <dt className="text-xs text-gray-500">{f.label}</dt>
               <dd className="whitespace-pre-wrap text-gray-800" data-testid="bm-field-value">
-                {shownValue(f)}
+                {f.none ? <NoneBadge mark={f.none} /> : shownValue(f)}
               </dd>
               {f.files?.length > 0 && (
                 <dd className="mt-1 flex flex-wrap gap-1.5">
@@ -1839,6 +1892,7 @@ function WeeklyPage({ id }: { id: string }) {
                     </dd>
                   ))}
                 <BoxFilesByDay files={f.files} day={shortDay} />
+                <NoneSummary f={f} />
               </div>
             ))}
           </dl>

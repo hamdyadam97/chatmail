@@ -31,6 +31,7 @@ from .models import (
     CORE_DEPARTMENTS,
     DEPARTMENTS,
     FIELD_KINDS,
+    NONE_REASONS,
     REMOTE_REASONS,
     BranchMeeting,
     BranchSite,
@@ -63,7 +64,9 @@ MAX_FIELDS = 40          # active fields per department and scope
 MAX_LABEL = 120
 KIND_LABEL = dict(FIELD_KINDS)
 ATTACH_LABEL = dict(ATTACH_MODES)
+NONE_LABEL = dict(NONE_REASONS)
 MAX_BOX_FILES = 5        # files on one box of a report
+MAX_NONE_NOTE = 200
 LEGACY_LABELS = (("done", "اللي اتعمل امبارح"), ("today", "اللي هيتعمل النهارده"), ("blockers", "المعوقات"))
 
 
@@ -550,9 +553,23 @@ def _box_files(user, field, wanted, existing: set[str]) -> list[str]:
     return ids
 
 
-def write_item(user, meeting, department: str, *, values=None, files=None, now=None) -> MeetingItem:
+def _none_mark(field, raw) -> dict | None:
+    """«مفيش جديد» on a box: {reason, note} or None."""
+    if raw is None:
+        return None
+    if not field.allow_none:
+        raise ValidationError({"none": f"«{field.label}» لازم تتكتب — «مفيش جديد» مقفول عليها."})
+    reason = str((raw or {}).get("reason") or "") if isinstance(raw, dict) else ""
+    if reason not in NONE_LABEL:
+        raise ValidationError({"none": f"«{field.label}»: اختار السبب."})
+    note = " ".join(str(raw.get("note") or "").split())[:MAX_NONE_NOTE]
+    return {"reason": reason, "note": note}
+
+
+def write_item(user, meeting, department: str, *, values=None, files=None, none=None, now=None) -> MeetingItem:
     """`values`: {field_id: value} for the department's report fields.
-    `files`: {field_id: [file ids]} — None (an older app) keeps the saved ones."""
+    `files`: {field_id: [file ids]} — None (an older app) keeps the saved ones.
+    `none`: {field_id: {reason, note?}} — «مفيش جديد» instead of a value (and a required file)."""
     if department not in DEPT_LABEL:
         raise ValidationError({"department": "قسم غير معروف."})
     if not is_open(meeting, now):
@@ -569,8 +586,19 @@ def write_item(user, meeting, department: str, *, values=None, files=None, now=N
         saved = item_values(item) if item else []
         saved_files = {v.get("field_id"): [str(i) for i in v.get("files") or []] for v in saved if v.get("field_id")}
         snapshot = []
+        marks = none if isinstance(none, dict) else {}
         for f in fields:
             key = str(f.id)
+            mark = _none_mark(f, marks.get(key))
+            if mark is not None:
+                wanted = raw_files.get(key) if raw_files is not None else []
+                if str(raw.get(key) or "").strip() or wanted:
+                    raise ValidationError({"none": f"«{f.label}»: يا تكتبها يا «مفيش جديد»."})
+                row = {"field_id": key, "label": f.label, "kind": f.kind, "value": "", "none": mark["reason"]}
+                if mark["note"]:
+                    row["none_note"] = mark["note"]
+                snapshot.append(row)
+                continue
             row = {"field_id": key, "label": f.label, "kind": f.kind, "value": _clean_value(f, raw.get(key))}
             existing = set(saved_files.get(key, []))
             box = (_box_files(user, f, raw_files.get(key), existing) if raw_files is not None
@@ -581,7 +609,7 @@ def write_item(user, meeting, department: str, *, values=None, files=None, now=N
         every = [i for v in snapshot for i in v.get("files") or []]
         if len(every) != len(set(every)):
             raise ValidationError({"files": "نفس الملف في خانتين."})
-        if not any(v["value"] or v.get("files") for v in snapshot):
+        if not any(v["value"] or v.get("files") or v.get("none") for v in snapshot):
             raise ValidationError({"values": "اكتب التقرير."})
         reset = False
         if item is None:
@@ -590,6 +618,7 @@ def write_item(user, meeting, department: str, *, values=None, files=None, now=N
             # A field removed after this item was written keeps its value (and files) here.
             live = {v["field_id"] for v in snapshot}
             snapshot += [v for v in saved if v.get("field_id") not in live and (v.get("value") or v.get("files"))]
+            # («مفيش جديد» on a removed box is not kept: nothing to read there.)
             reset = item.approved_at is not None and saved != snapshot
         item.author = user
         item.body_enc = vault.seal_json({"values": snapshot}, purpose="branch-meeting-item", owner=item.id)
@@ -605,7 +634,7 @@ def write_item(user, meeting, department: str, *, values=None, files=None, now=N
                                              for fid, i in wanted if (fid, i) not in have])
     log(actor=user, action="branch_meeting_item", target_type=REF, target_id=meeting.id,
         metadata={"department": department, "filled": sum(1 for v in snapshot if v["value"]), "approval_reset": reset,
-                  "files": len(wanted)})
+                  "files": len(wanted), "none": sum(1 for v in snapshot if v.get("none"))})
     return item
 
 
@@ -655,7 +684,7 @@ def can_edit_fields(user, department, branch) -> bool:
 
 
 def add_field(actor, *, department: str, label: str, kind: str = "text", required: bool = False,
-              attach: str = "none", branch_id=None) -> ReportField:
+              attach: str = "none", allow_none: bool = True, branch_id=None) -> ReportField:
     if department not in DEPT_LABEL:
         raise ValidationError({"department": "قسم غير معروف."})
     label = " ".join(str(label or "").split())[:MAX_LABEL]
@@ -681,28 +710,33 @@ def add_field(actor, *, department: str, label: str, kind: str = "text", require
         raise Conflict("الخانة موجودة بالفعل.")
     last = scope.order_by("-order").values_list("order", flat=True).first() or 0
     field = ReportField.objects.create(department=department, branch=branch, label=label, kind=kind,
-                                       required=bool(required), attach=attach, order=last + 1, created_by=actor)
+                                       required=bool(required), attach=attach, allow_none=bool(allow_none),
+                                       order=last + 1, created_by=actor)
     log(actor=actor, action="branch_meeting_field_added", target_type="branch_meeting_field", target_id=field.id,
         metadata={"department": department, "scope": "branch" if branch else "shared", "kind": kind,
-                  "required": bool(required), "attach": attach})
+                  "required": bool(required), "attach": attach, "allow_none": bool(allow_none)})
     return field
 
 
-def set_field_attach(actor, field_id, attach: str) -> ReportField:
-    """«إرفاق ملف» of an existing box: none / optional / required (new reports;
-    a report already saved keeps its files)."""
-    if attach not in ATTACH_LABEL:
+def update_field(actor, field_id, *, attach: str | None = None, allow_none: bool | None = None) -> ReportField:
+    """An existing box: «إرفاق ملف» (none / optional / required) and whether
+    «مفيش جديد» is allowed — for new reports; a saved report keeps its copy."""
+    if attach is not None and attach not in ATTACH_LABEL:
         raise ValidationError({"attach": "اختيار الملف غير معروف."})
     field = ReportField.objects.select_related("branch").filter(id=field_id, active=True).first()
     if field is None:
         raise ValidationError({"detail": "الخانة غير موجودة أو أُزيلت."})
     if not can_edit_fields(actor, field.department, field.branch):
         raise PermissionDenied("الخانات المشتركة للمسؤول، وخانات الفرع لمديره ورئيس القسم.")
-    if field.attach != attach:
-        field.attach = attach
-        field.save(update_fields=["attach"])
+    changed = {}
+    if attach is not None and field.attach != attach:
+        field.attach = changed["attach"] = attach
+    if allow_none is not None and field.allow_none != bool(allow_none):
+        field.allow_none = changed["allow_none"] = bool(allow_none)
+    if changed:
+        field.save(update_fields=list(changed))
         log(actor=actor, action="branch_meeting_field_changed", target_type="branch_meeting_field",
-            target_id=field.id, metadata={"department": field.department, "attach": attach})
+            target_id=field.id, metadata={"department": field.department, **changed})
     return field
 
 

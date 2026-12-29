@@ -15,6 +15,7 @@ import { AnimatedNumber, Bar, Change, Segmented, STATUS_MARK, toneHex } from './
 import { dayLabel, pct, shortDay, thisMonth } from './time';
 import { monthLabel } from './wka';
 import { BoxFilesByDay } from './box-files';
+import { NoneSummary } from './nothing-new';
 
 const num = (v: number | null) => (v === null ? '—' : String(v));
 const days = (n: number) => (n === 1 ? 'يوم' : n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوم`);
@@ -241,6 +242,7 @@ function Report({ r }: { r: MonthDetail }) {
                   </dd>
                 ))}
                 <BoxFilesByDay files={f.files} day={shortDay} />
+                <NoneSummary f={f} />
               </div>
             ))}
           </dl>

@@ -62,6 +62,13 @@ ATTACH_MODES = [
     ("optional", "ملف اختياري"),
     ("required", "ملف مطلوب"),
 ]
+# «مفيش جديد» on a box (2026-12-29): why it has nothing today — not left empty.
+NONE_REASONS = [
+    ("nothing", "لم يحدث شيء اليوم"),
+    ("done_before", "تم إنجازه قبل كده"),
+    ("postponed", "مؤجل"),
+    ("not_needed", "مش مطلوب اليوم"),
+]
 
 REMOTE_REASONS = [
     ("visit", "زيارة"),
@@ -254,6 +261,8 @@ class ReportField(models.Model):
     kind = models.CharField(max_length=8, choices=FIELD_KINDS, default="text")
     required = models.BooleanField(default=False)
     attach = models.CharField(max_length=8, choices=ATTACH_MODES, default="none")
+    # «مفيش جديد» allowed on the box (the administrators lock it on the ones that must be written daily).
+    allow_none = models.BooleanField(default=True)
     order = models.PositiveSmallIntegerField(default=0)
     active = models.BooleanField(default=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,

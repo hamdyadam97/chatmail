@@ -8,7 +8,7 @@ import { BoxFileRow, BoxFilesEditor } from '@/components/BoxFiles';
 import { Text, TextInput } from '@/components/Text';
 import { Button, ErrorBox, Header, Loading, T, success } from '@/components/ui';
 import { errorText } from '@/lib/api';
-import { branchMeetingsApi, DEPT_LABEL, REASON_LABEL, type Department, type ItemField, type Meeting, type MeetingItem } from '@/lib/branchMeetings';
+import { branchMeetingsApi, DEPT_LABEL, NONE_LABEL, REASON_LABEL, type Department, type ItemField, type Meeting, type MeetingItem, type NoneMark, type NoneReason } from '@/lib/branchMeetings';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { AttachmentMeta } from '@/lib/types';
 
@@ -91,6 +91,17 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(editable.map((f) => [f.id, f.value])));
   const [boxFiles, setBoxFiles] = useState<Record<string, AttachmentMeta[]>>(() => Object.fromEntries(editable.map((f) => [f.id, f.files ?? []])));
   const [uploading, setUploading] = useState(0);
+  const [marks, setMarks] = useState<Record<string, NoneMark>>(() => Object.fromEntries(editable.filter((f) => f.none).map((f) => [f.id, f.none as NoneMark])));
+  const setMark = (id: string, mark: NoneMark | null) => {
+    setMarks((d) => {
+      const next = { ...d };
+      if (mark) next[id] = mark;
+      else delete next[id];
+      return next;
+    });
+    setDirty(true);
+  };
+  const noneable = editable.filter((f) => f.allow_none);
   const [dirty, setDirty] = useState(false);
   const [note, setNote] = useState(item.review);
   const [busy, setBusy] = useState('');
@@ -112,7 +123,7 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
       setBusy('');
     }
   };
-  const filled = item.fields.filter((f) => f.value || f.files?.length);
+  const filled = item.fields.filter((f) => f.value || f.files?.length || f.none);
   return (
     <View style={styles.card}>
       <T style={{ fontWeight: '800' }}>{item.label}</T>
@@ -130,7 +141,41 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                 {f.scope === 'branch' ? ' (خاصة بالفرع)' : ''}
                 {f.attach === 'required' ? ' · ملف مطلوب' : ''}
               </T>
-              {f.kind === 'yesno' ? (
+              {f.allow_none && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: Boolean(marks[f.id]) }}
+                  onPress={() => setMark(f.id, marks[f.id] ? null : { reason: 'nothing', note: '' })}
+                  style={[styles.chip, { alignSelf: 'flex-start' }, marks[f.id] && styles.chipOn]}
+                >
+                  <Text style={{ color: marks[f.id] ? '#fff' : colors.text, fontSize: font.tiny, fontWeight: '700' }}>مفيش جديد</Text>
+                </Pressable>
+              )}
+              {marks[f.id] ? (
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 6 }}>
+                    {(Object.keys(NONE_LABEL) as NoneReason[]).map((k) => (
+                      <Pressable
+                        key={k}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: marks[f.id].reason === k }}
+                        onPress={() => setMark(f.id, { ...marks[f.id], reason: k })}
+                        style={[styles.chip, marks[f.id].reason === k && styles.chipOn]}
+                      >
+                        <Text style={{ color: marks[f.id].reason === k ? '#fff' : colors.text, fontSize: font.tiny, fontWeight: '700' }}>{NONE_LABEL[k]}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <TextInput
+                    value={marks[f.id].note}
+                    onChangeText={(t) => setMark(f.id, { ...marks[f.id], note: t })}
+                    placeholder="ملاحظة (اختياري) — مثلًا: اتأجل للأحد"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={200}
+                    style={[styles.input, { minHeight: 0 }]}
+                  />
+                </View>
+              ) : f.kind === 'yesno' ? (
                 <YesNo value={values[f.id] ?? ''} onChange={(v) => set(f.id, v)} />
               ) : (
                 <TextInput
@@ -142,7 +187,7 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                   style={[styles.input, f.kind === 'number' && { minHeight: 0 }]}
                 />
               )}
-              <BoxFilesEditor
+              {!marks[f.id] && <BoxFilesEditor
                 attach={f.attach ?? 'none'}
                 files={boxFiles[f.id] ?? []}
                 onChange={(list) => {
@@ -150,7 +195,7 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                   setDirty(true);
                 }}
                 onBusy={(b) => setUploading((n) => n + (b ? 1 : -1))}
-              />
+              />}
             </View>
           ))}
           {item.fields
@@ -160,6 +205,16 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
                 {f.label} (خانة أُزيلت): {shown(f)}
               </T>
             ))}
+          {noneable.length > 0 && !noneable.every((f) => marks[f.id]) && (
+            <Pressable
+              onPress={() => {
+                setMarks((d) => ({ ...d, ...Object.fromEntries(noneable.filter((f) => !d[f.id]).map((f) => [f.id, { reason: 'nothing' as const, note: '' }])) }));
+                setDirty(true);
+              }}
+            >
+              <T style={{ color: colors.textMuted, fontSize: font.small, fontWeight: '700' }}>مفيش جديد في القسم النهاردة</T>
+            </Pressable>
+          )}
           <Button
             title="حفظ التقرير"
             disabled={!dirty || uploading > 0}
@@ -168,8 +223,9 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
               void run('save', () =>
                 branchMeetingsApi.item(meeting.id, {
                   department: item.department,
-                  values,
-                  files: Object.fromEntries(editable.map((f) => [f.id, (boxFiles[f.id] ?? []).map((m) => m.id)])),
+                  values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, marks[k] ? '' : v])),
+                  files: Object.fromEntries(editable.map((f) => [f.id, marks[f.id] ? [] : (boxFiles[f.id] ?? []).map((m) => m.id)])),
+                  none: marks,
                 }),
               )
             }
@@ -182,6 +238,12 @@ function ItemCard({ meeting, item, onSaved }: { meeting: Meeting; item: MeetingI
           <View key={`${f.id}-${f.label}`} style={{ gap: 4 }}>
             <T style={styles.meta}>{f.label}</T>
             {!!f.value && <T>{shown(f)}</T>}
+            {!!f.none && (
+              <T style={{ color: colors.textMuted }}>
+                مفيش جديد — {NONE_LABEL[f.none.reason] ?? f.none.reason}
+                {f.none.note ? ` (${f.none.note})` : ''}
+              </T>
+            )}
             {(f.files ?? []).map((m) => (
               <BoxFileRow key={m.id} meta={m} />
             ))}

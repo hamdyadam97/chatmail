@@ -40,7 +40,8 @@ DEPT_LABEL = dict(DEPARTMENTS)
 
 def _field_ref(f) -> dict:
     return {"id": str(f.id), "department": f.department, "label": f.label, "kind": f.kind, "required": f.required,
-            "attach": f.attach, "scope": "branch" if f.branch_id else "shared", "program": f.program}
+            "attach": f.attach, "allow_none": f.allow_none, "scope": "branch" if f.branch_id else "shared",
+            "program": f.program}
 
 
 def action_dict(a, m, viewer) -> dict:
@@ -74,13 +75,16 @@ def item_dict(m, key, item, fields, *, viewer, open_, is_manager, head, metas=No
 
     def box_files(v):
         return [metas[i] for i in (v or {}).get("files") or [] if i in metas]
+
+    def none_mark(v):
+        return {"reason": v["none"], "note": v.get("none_note", "")} if (v or {}).get("none") else None
     by_field = {v.get("field_id"): v for v in saved if v.get("field_id")}
     can_fields = open_ and services.can_edit_fields(viewer, key, m.branch)
     rows = []
     if open_:
         for f in fields:
             v = by_field.get(str(f.id), {})
-            rows.append({**_field_ref(f), "value": v.get("value", ""), "files": box_files(v),
+            rows.append({**_field_ref(f), "value": v.get("value", ""), "files": box_files(v), "none": none_mark(v),
                          "can_remove": can_fields and not f.program
                          and (f.branch_id is not None or services.can_manage(viewer))})
         live = {str(f.id) for f in fields}
@@ -89,9 +93,9 @@ def item_dict(m, key, item, fields, *, viewer, open_, is_manager, head, metas=No
         extra = saved
     for v in extra:
         rows.append({"id": v.get("field_id") or "", "department": key, "label": v.get("label", ""),
-                     "kind": v.get("kind", "text"), "required": False, "attach": "none",
+                     "kind": v.get("kind", "text"), "required": False, "attach": "none", "allow_none": False,
                      "scope": "removed" if open_ else "saved",
-                     "value": v.get("value", ""), "files": box_files(v), "can_remove": False})
+                     "value": v.get("value", ""), "files": box_files(v), "none": none_mark(v), "can_remove": False})
     return {
         "department": key,
         "label": DEPT_LABEL[key],
@@ -286,8 +290,15 @@ class _ItemSerializer(serializers.Serializer):
     files = serializers.DictField(child=serializers.ListField(child=serializers.UUIDField(),
                                                               max_length=services.MAX_BOX_FILES),
                                   required=False)
+    # {field_id: {reason, note?}}: «مفيش جديد» on the box.
+    none = serializers.DictField(child=serializers.DictField(), required=False, default=dict)
 
     def validate_values(self, value):
+        if len(value) > 2 * services.MAX_FIELDS:
+            raise serializers.ValidationError("خانات كثيرة.")
+        return value
+
+    def validate_none(self, value):
         if len(value) > 2 * services.MAX_FIELDS:
             raise serializers.ValidationError("خانات كثيرة.")
         return value
@@ -321,7 +332,7 @@ class ActionView(APIView):
             s = _ItemSerializer(data=request.data)
             s.is_valid(raise_exception=True)
             services.write_item(user, m, s.validated_data["department"], values=s.validated_data["values"],
-                                files=s.validated_data.get("files"))
+                                files=s.validated_data.get("files"), none=s.validated_data["none"])
         elif action == "approve":
             s = _ApproveSerializer(data=request.data)
             s.is_valid(raise_exception=True)
@@ -627,6 +638,7 @@ class _FieldSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=[k for k, _ in FIELD_KINDS], default="text")
     required = serializers.BooleanField(required=False, default=False)
     attach = serializers.ChoiceField(choices=["none", "optional", "required"], required=False, default="none")
+    allow_none = serializers.BooleanField(required=False, default=True)
     branch_id = serializers.UUIDField(required=False, allow_null=True)
 
 
@@ -641,18 +653,21 @@ class FieldsView(APIView):
         s.is_valid(raise_exception=True)
         d = s.validated_data
         f = services.add_field(request.user, department=d["department"], label=d["label"], kind=d["kind"],
-                               required=d["required"], attach=d["attach"],
+                               required=d["required"], attach=d["attach"], allow_none=d["allow_none"],
                                branch_id=str(d["branch_id"]) if d.get("branch_id") else None)
         return Response(_field_ref(f), status=status.HTTP_201_CREATED)
 
 
 class FieldDetailView(APIView):
-    """PATCH {attach}: «إرفاق ملف» of the box. DELETE: hide the field from new
-    reports (past reports keep it)."""
+    """PATCH {attach?, allow_none?}: «إرفاق ملف» of the box and whether «مفيش جديد»
+    is allowed. DELETE: hide the field from new reports (past reports keep it)."""
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, field_id):
-        f = services.set_field_attach(request.user, field_id, str(request.data.get("attach", "")))
+        allow = request.data.get("allow_none")
+        f = services.update_field(request.user, field_id,
+                                  attach=str(request.data["attach"]) if "attach" in request.data else None,
+                                  allow_none=None if allow is None else allow in (True, "true", "1", 1))
         return Response(_field_ref(f))
 
     def delete(self, request, field_id):

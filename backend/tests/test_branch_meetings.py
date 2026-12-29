@@ -750,3 +750,51 @@ def test_files_on_a_report_box(api_client, org, clock):
     rows = _totals([(DAY, MeetingItem.objects.get(id=item.id))])
     rev = next(f for f in rows[0]["fields"] if f["label"] == "الإيرادات")
     assert [x["name"] for x in rev["files"]] == ["كشف الإيرادات.txt"] and rev["files"][0]["date"] == DAY.isoformat()
+
+
+def test_nothing_new_on_a_report_box(api_client, org, clock):
+    """«مفيش جديد» on a box (user decision 2026-12-29): a reason instead of a value
+    (also for a required value or file), locked by the administrators on a box
+    that must be written; counted apart from the written and the empty days."""
+    from apps.branch_meetings.weekly import _totals
+
+    h = org["h"]
+    revenue, expenses, notes = _field("finance", "الإيرادات"), _field("finance", "المصروفات"), _field("finance", "ملاحظات مالية")
+    ReportField.objects.filter(id=expenses).update(required=True, attach="required")
+    assert api_client.patch(f"{API}fields/{revenue}/", {"allow_none": False}, format="json", **h["bm_fin"]).status_code == 403
+    r = api_client.patch(f"{API}fields/{revenue}/", {"allow_none": False}, format="json", **h["bm_admin"])
+    assert r.status_code == 200 and r.json()["allow_none"] is False
+    assert AuditLog.objects.filter(action="branch_meeting_field_changed", metadata__allow_none=False).exists()
+    mid = _start(api_client, org).json()["id"]
+    _check_in(api_client, org, "bm_fin", mid)
+
+    def write(values, none, files=None):
+        return api_client.post(f"{API}{mid}/item/", {"department": "finance", "values": values, "none": none,
+                                                      "files": files or {}}, format="json", **h["bm_fin"])
+
+    r = write({}, {revenue: {"reason": "nothing"}})
+    assert r.status_code == 400 and "مقفول" in str(r.json())
+    assert write({revenue: "100"}, {expenses: {"reason": "whatever"}}).status_code == 400
+    assert write({revenue: "100", expenses: "5"}, {expenses: {"reason": "nothing"}}).status_code == 400  # both
+    # A required value and a required file: «مفيش جديد» with a reason is enough.
+    r = write({revenue: "100"}, {expenses: {"reason": "postponed", "note": "اتأجل للأحد"},
+                                 notes: {"reason": "nothing"}})
+    assert r.status_code == 200, r.content
+    fin = next(i for i in r.json()["items"] if i["department"] == "finance")
+    box = {f["label"]: f for f in fin["fields"]}
+    assert box["المصروفات"]["none"] == {"reason": "postponed", "note": "اتأجل للأحد"}
+    assert box["الإيرادات"]["none"] is None and box["الإيرادات"]["allow_none"] is False
+    item = MeetingItem.objects.get(meeting_id=mid, department="finance")
+    assert "الأحد".encode() not in bytes(item.body_enc)
+    assert AuditLog.objects.filter(action="branch_meeting_item", metadata__none=2).exists()
+    # The whole report as «مفيش جديد» (every box that allows it) is a report.
+    ReportField.objects.filter(id=revenue).update(allow_none=True)
+    r = write({}, {revenue: {"reason": "nothing"}, expenses: {"reason": "nothing"}, notes: {"reason": "not_needed"}})
+    assert r.status_code == 200, r.content
+    # Totals: «مفيش جديد» days apart (by reason), empty days, and a run of five flagged.
+    item = MeetingItem.objects.get(id=item.id)
+    days = [(DAY + timedelta(days=i), item) for i in range(5)]
+    rows = _totals(days)
+    rev = next(f for f in rows[0]["fields"] if f["label"] == "الإيرادات")
+    assert rev["none"] == 5 and rev["none_reasons"] == {"nothing": 5} and rev["count"] == 0 and rev["sum"] == 0
+    assert rev["none_run"] == 5 and rev["none_flag"] is True
