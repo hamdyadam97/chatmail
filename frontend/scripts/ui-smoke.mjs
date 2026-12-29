@@ -1363,6 +1363,42 @@ async function main() {
     check('التعاميم: من انضم بعد النشر يظهر في التقرير و«إرساله لهم» يوصله التعميم', lateShown && lateGot,
       `shown=${lateShown} sent=${lateSent} got=${lateGot}`);
 
+    // تقرير الالتزام (2026-12-29): المربعات فلتر، و«حفظ PDF» بيطبع الجدول المفلتر كله لوحده.
+    {
+      const ap = admin.page;
+      const tileNum = async (key) => Number((await ap.getByTestId(`compliance-filter-${key}`).locator('div').first().innerText().catch(() => '-1')).trim());
+      const total = await tileNum('all');
+      const readN = await tileNum('read');
+      await ap.getByTestId('compliance-filter-read').click({ timeout: 10000 }).catch(() => undefined);
+      const readRows = await ap.getByTestId('compliance-row').count();
+      const shownText = await ap.getByTestId('compliance-shown').innerText().catch(() => '');
+      const pressed = await ap.getByTestId('compliance-filter-read').getAttribute('aria-pressed').catch(() => null);
+      await ap.getByTestId('compliance-filter-read').click({ timeout: 10000 }).catch(() => undefined); // تاني = الكل
+      const allRows = await ap.getByTestId('compliance-row').count();
+      await ap.getByTestId('compliance-filter-delivered').click({ timeout: 10000 }).catch(() => undefined);
+      const deliveredN = await tileNum('delivered');
+      await ap.evaluate(() => {
+        window.__printed = [];
+        window.print = () => {
+          const sheet = document.querySelector('[data-testid="compliance-print"]');
+          window.__printed.push({
+            rows: sheet ? sheet.querySelectorAll('[data-testid="compliance-row"]').length : -1,
+            title: document.title,
+            hidden: getComputedStyle(document.getElementById('root')).display,
+            cls: document.body.classList.contains('print-one'),
+          });
+        };
+      });
+      await ap.getByTestId('compliance-pdf').click({ timeout: 10000 }).catch(() => undefined);
+      await ap.waitForFunction(() => (window.__printed ?? []).length > 0, null, { timeout: 10000 }).catch(() => undefined);
+      const printed = await ap.evaluate(() => (window.__printed ?? [])[0] ?? null);
+      const cleaned = await ap.waitForFunction(() => !document.body.classList.contains('print-one') && !document.querySelector('[data-testid="compliance-print"]'), null, { timeout: 5000 }).then(() => true).catch(() => false);
+      check('التعاميم: تقرير الالتزام — الضغط على «اطّلعوا» يعرضهم بس (وتاني يرجّع الكل)، و«حفظ PDF» يطبع المفلترين كلهم في ورقة لوحدها',
+        readRows === readN && pressed === 'true' && shownText.includes(`${readN} من ${total}`) && allRows === total
+          && printed?.rows === deliveredN && printed?.cls && printed?.title.includes('استلموا') && cleaned,
+        `read=${readRows}/${readN} pressed=${pressed} shown=${shownText} all=${allRows}/${total} printed=${JSON.stringify(printed)} cleaned=${cleaned}`);
+    }
+
     // الموظفون: فلتر «التعميم» + «لم يقرّوا»، وفلتر «لم يدخل بعد».
     await admin.page.goto(`${UI}/employees`);
     const annSelect = admin.page.locator('select[aria-label="التعميم"]');

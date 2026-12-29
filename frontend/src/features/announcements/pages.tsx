@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, BellRing, CheckCircle2, Download, Megaphone, Paperclip, Plus, Users, X } from 'lucide-react';
+import { AlarmClock, BellRing, CheckCircle2, Download, FileDown, Megaphone, Paperclip, Plus, Users, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
@@ -16,6 +17,7 @@ import {
   type Announcement,
   type AnnouncementPriority,
   type AudienceTarget,
+  type ComplianceRow,
   type TargetType,
   type UserRef,
 } from './api';
@@ -564,10 +566,62 @@ export function ComposeAnnouncement() {
 // التفاصيل: المحتوى، الإقرار الموقّع، الالتزام والتذكير
 // ---------------------------------------------------------------------------
 
+type ComplianceFilter = 'all' | 'delivered' | 'read' | 'acknowledged' | 'overdue';
+
+const FILTER_LABEL: Record<ComplianceFilter, string> = {
+  all: 'كل المستلمين',
+  delivered: 'استلموا',
+  read: 'اطّلعوا',
+  acknowledged: 'أقرّوا',
+  overdue: 'متأخرون',
+};
+
+function matchesFilter(r: ComplianceRow, f: ComplianceFilter): boolean {
+  if (f === 'delivered') return Boolean(r.delivered_at);
+  if (f === 'read') return Boolean(r.read_at);
+  if (f === 'acknowledged') return Boolean(r.acknowledged_at);
+  if (f === 'overdue') return r.overdue;
+  return true;
+}
+
+/** جدول الالتزام نفسه — على الشاشة بسكرول، وفي الطباعة كله. */
+function ComplianceTable({ rows }: { rows: ComplianceRow[] }) {
+  return (
+    <table className="w-full text-sm">
+      <thead className="sticky top-0 bg-white text-xs text-gray-500 print:static">
+        <tr>
+          <th className="py-2 text-start font-medium">الموظف</th>
+          <th className="py-2 text-start font-medium">الفرع</th>
+          <th className="py-2 text-start font-medium">الاستلام</th>
+          <th className="py-2 text-start font-medium">الاطلاع</th>
+          <th className="py-2 text-start font-medium">الإقرار</th>
+          <th className="py-2 text-start font-medium">التذكيرات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.user.id} className={cn('border-t border-gray-100', r.overdue && 'bg-red-50/50')} data-testid="compliance-row">
+            <td className="py-2">{r.user.full_name}</td>
+            <td className="py-2 text-xs text-gray-600">{unitLabel(r.user) || '—'}</td>
+            <td className="py-2 text-xs text-gray-600">{formatDate(r.delivered_at)}</td>
+            <td className="py-2 text-xs text-gray-600">{formatDate(r.read_at)}</td>
+            <td className={cn('py-2 text-xs', r.acknowledged_at ? 'text-emerald-700' : r.overdue ? 'text-red-600' : 'text-gray-400')}>
+              {r.acknowledged_at ? formatDate(r.acknowledged_at) : r.overdue ? 'متأخر' : '—'}
+            </td>
+            <td className="py-2 text-xs text-gray-600">{r.reminder_count}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ComplianceCard({ a }: { a: Announcement }) {
   const queryClient = useQueryClient();
   const { data } = useQuery({ queryKey: ['announcements', 'compliance', a.id], queryFn: () => announcementsApi.compliance(a.id) });
   const [message, setMessage] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ComplianceFilter>('all');
+  const [printing, setPrinting] = useState(false);
   const remind = useMutation({
     mutationFn: () => announcementsApi.remind(a.id),
     onSuccess: (r) => {
@@ -589,31 +643,66 @@ function ComplianceCard({ a }: { a: Announcement }) {
     },
     onError: (err) => setMessage(toUserMessage(err, 'تعذر إضافة الموظفين الجدد')),
   });
+  // الطباعة: ورقة لوحدها فيها الجدول المفلتر كله (من غير سكرول ولا محتوى التعميم)، وبعدها تختفي.
+  useEffect(() => {
+    if (!printing) return;
+    const title = `تقرير الالتزام — ${FILTER_LABEL[filter]}${a.reference_number ? ` — ${a.reference_number}` : ''}`;
+    const before = document.title;
+    document.body.classList.add('print-one');
+    document.title = title;
+    const done = () => {
+      document.body.classList.remove('print-one');
+      document.title = before;
+      setPrinting(false);
+    };
+    const t = window.setTimeout(() => {
+      window.print();
+      done();
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [printing, filter, a.reference_number]);
   const missing = newMembers.data?.can_add ? newMembers.data.users : [];
   if (!data) return null;
-  const stat = (label: string, value: number, tone = 'text-gray-900') => (
-    <div className="rounded-lg bg-gray-50 p-3 text-center">
+  const rows = data.rows.filter((r) => matchesFilter(r, filter));
+  const stat = (key: ComplianceFilter, value: number, tone = 'text-gray-900') => (
+    <button
+      type="button"
+      aria-pressed={filter === key}
+      onClick={() => setFilter(filter === key ? 'all' : key)}
+      title={filter === key ? 'اضغط تاني لعرض الكل' : `عرض ${FILTER_LABEL[key]} بس`}
+      className={cn(
+        'rounded-lg p-3 text-center ring-1 transition-colors',
+        filter === key ? 'bg-primary-50 ring-primary-500' : 'bg-gray-50 ring-transparent hover:bg-gray-100',
+      )}
+      data-testid={`compliance-filter-${key}`}
+    >
       <div className={cn('text-xl font-semibold', tone)}>{value}</div>
-      <div className="text-xs text-gray-500">{label}</div>
-    </div>
+      <div className="text-xs text-gray-500">{key === 'all' ? 'المستلمون' : FILTER_LABEL[key]}</div>
+    </button>
   );
   return (
     <Card className="space-y-4 p-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-gray-900">تقرير الالتزام</h3>
-        {a.requires_ack && a.status === 'published' && (
-          <Button variant="outline" size="sm" loading={remind.isPending} onClick={() => remind.mutate()}>
-            <BellRing className="h-4 w-4" />
-            تذكير من لم يقر
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" disabled={!rows.length} onClick={() => setPrinting(true)} title="من نافذة الطباعة اختر «حفظ كـ PDF»" data-testid="compliance-pdf">
+            <FileDown className="h-4 w-4" />
+            حفظ PDF
           </Button>
-        )}
+          {a.requires_ack && a.status === 'published' && (
+            <Button variant="outline" size="sm" loading={remind.isPending} onClick={() => remind.mutate()}>
+              <BellRing className="h-4 w-4" />
+              تذكير من لم يقر
+            </Button>
+          )}
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {stat('المستلمون', data.total)}
-        {stat('استلموا', data.delivered)}
-        {stat('اطّلعوا', data.read)}
-        {stat('أقرّوا', data.acknowledged, 'text-emerald-700')}
-        {stat('متأخرون', data.overdue, data.overdue ? 'text-red-600' : 'text-gray-900')}
+        {stat('all', data.total)}
+        {stat('delivered', data.delivered)}
+        {stat('read', data.read)}
+        {stat('acknowledged', data.acknowledged, 'text-emerald-700')}
+        {stat('overdue', data.overdue, data.overdue ? 'text-red-600' : 'text-gray-900')}
       </div>
       {missing.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="announcement-new-members">
@@ -630,35 +719,36 @@ function ComplianceCard({ a }: { a: Announcement }) {
         </div>
       )}
       {message && <p className="text-sm text-gray-700">{message}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+        <span data-testid="compliance-shown">
+          {filter === 'all' ? `كل المستلمين: ${data.rows.length}` : `${FILTER_LABEL[filter]}: ${rows.length} من ${data.rows.length}`}
+        </span>
+        {filter !== 'all' && (
+          <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => setFilter('all')}>
+            عرض الكل
+          </button>
+        )}
+      </div>
       <div className="max-h-96 overflow-y-auto">
-        <table className="w-full text-sm">
-          <thead className="sticky top-0 bg-white text-xs text-gray-500">
-            <tr>
-              <th className="py-2 text-start font-medium">الموظف</th>
-              <th className="py-2 text-start font-medium">الفرع</th>
-              <th className="py-2 text-start font-medium">الاستلام</th>
-              <th className="py-2 text-start font-medium">الاطلاع</th>
-              <th className="py-2 text-start font-medium">الإقرار</th>
-              <th className="py-2 text-start font-medium">التذكيرات</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((r) => (
-              <tr key={r.user.id} className={cn('border-t border-gray-100', r.overdue && 'bg-red-50/50')}>
-                <td className="py-2">{r.user.full_name}</td>
-                <td className="py-2 text-xs text-gray-600">{unitLabel(r.user) || '—'}</td>
-                <td className="py-2 text-xs text-gray-600">{formatDate(r.delivered_at)}</td>
-                <td className="py-2 text-xs text-gray-600">{formatDate(r.read_at)}</td>
-                <td className={cn('py-2 text-xs', r.acknowledged_at ? 'text-emerald-700' : r.overdue ? 'text-red-600' : 'text-gray-400')}>
-                  {r.acknowledged_at ? formatDate(r.acknowledged_at) : r.overdue ? 'متأخر' : '—'}
-                </td>
-                <td className="py-2 text-xs text-gray-600">{r.reminder_count}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {rows.length ? <ComplianceTable rows={rows} /> : <p className="py-6 text-center text-sm text-gray-400">مفيش حد هنا.</p>}
       </div>
       <p className="text-xs text-gray-500">بيانات وصفية فقط — التقرير لا يكشف محتوى التعميم لمن ليس من مستلميه.</p>
+      {printing &&
+        createPortal(
+          <div className="print-sheet space-y-3 p-2 text-gray-900" dir="rtl" data-testid="compliance-print">
+            <h1 className="text-lg font-semibold">تقرير الالتزام — {FILTER_LABEL[filter]}</h1>
+            <p className="text-xs text-gray-600">
+              {a.reference_number && <>التعميم رقم {a.reference_number} · </>}
+              {a.published_at && <>نُشر {formatDate(a.published_at)} · </>}
+              المستلمون {data.total} · أقرّوا {data.acknowledged} · متأخرون {data.overdue} · طُبع {formatDate(new Date().toISOString())}
+            </p>
+            <p className="text-sm font-medium">
+              {FILTER_LABEL[filter]}: {rows.length}
+            </p>
+            <ComplianceTable rows={rows} />
+          </div>,
+          document.body,
+        )}
     </Card>
   );
 }

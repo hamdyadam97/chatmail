@@ -32,8 +32,13 @@
   .bf-grow, .bf-ease { transition: none; }
 }
 
+/* ورقة طباعة لوحدها (زي «تقرير الالتزام» المفلتر): مخفية على الشاشة، ووقت الطباعة هي بس اللي تظهر. */
+.print-sheet { display: none; }
+
 /* الطباعة و«حفظ كـ PDF»: التقرير لوحده على A4، بكل صفحاته، من غير القوائم. */
 @media print {
+  body.print-one #root { display: none !important; }
+  body.print-one .print-sheet { display: block; }
   @page { size: A4; margin: 12mm; }
   body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .app-shell { display: block !important; height: auto !important; overflow: visible !important; background: #fff; }
