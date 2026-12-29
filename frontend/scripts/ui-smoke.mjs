@@ -1393,6 +1393,57 @@ async function main() {
       await ap.waitForFunction(() => (window.__printed ?? []).length > 0, null, { timeout: 10000 }).catch(() => undefined);
       const printed = await ap.evaluate(() => (window.__printed ?? [])[0] ?? null);
       const cleaned = await ap.waitForFunction(() => !document.body.classList.contains('print-one') && !document.querySelector('[data-testid="compliance-print"]'), null, { timeout: 5000 }).then(() => true).catch(() => false);
+      // فلتر الفرع: الصفوف كلها من الفرع، والمربع «المستلمون» = عددهم. (لو كلهم فرع واحد، القايمة مش بتظهر.)
+      await ap.getByTestId('compliance-filter-delivered').click({ timeout: 10000 }).catch(() => undefined); // رجّع الكل
+      const branchCells = async () => ap.locator('[data-testid="compliance-row"] td:nth-child(2)').allInnerTexts().catch(() => []);
+      const before = await branchCells();
+      const distinct = [...new Set(before.map((t) => t.split(' · ').pop()))];
+      let branchOk = false;
+      let branchInfo = `distinct=${distinct.length}`;
+      if (await ap.getByTestId('compliance-branch').count()) {
+        const pick = await ap.getByTestId('compliance-branch').locator('option').nth(1).getAttribute('value');
+        await ap.getByTestId('compliance-branch').selectOption(pick);
+        const after = await branchCells();
+        const allN = await tileNum('all');
+        const shownB = await ap.getByTestId('compliance-shown').innerText().catch(() => '');
+        branchOk = after.length > 0 && after.length < before.length && after.every((t) => t.endsWith(pick)) && allN === after.length && shownB.startsWith(pick);
+        branchInfo += ` pick=${pick} rows=${after.length}/${before.length} tile=${allN}`;
+        await ap.getByTestId('compliance-branch').selectOption('');
+      } else {
+        branchOk = distinct.length <= 1;
+      }
+      // تعميم الاختبار لفرع الرياض بس، فالقايمة مش بتظهر: نزود في رد الخادم (بس) موظفين من فرع جدة ونفتح التعميم.
+      {
+        const idFile = path.join(ARTIFACTS, 'ann-id.txt');
+        await runPython(
+          'from apps.announcements.models import Announcement as A; ' +
+            `open(r"${idFile}", "w").write(str(A.objects.filter(publisher__username="manager").order_by("-created_at").first().id))`,
+        ).catch(() => undefined);
+        const { readFileSync } = await import('node:fs');
+        const annId = readFileSync(idFile, 'utf8').trim();
+        await ap.route('**/announcements/*/compliance/**', async (route) => {
+          const res = await route.fetch();
+          const body = await res.json();
+          const extra = [1, 2].map((n) => ({ ...body.rows[0], user: { ...body.rows[0].user, id: `fake-${n}`, full_name: `موظف جدة ${n}`, branch: 'فرع جدة' }, acknowledged_at: null, overdue: n === 1 }));
+          await route.fulfill({ response: res, json: { ...body, total: body.total + 2, rows: [...body.rows, ...extra] } });
+        });
+        await ap.goto(`${UI}/announcements/${annId}`);
+        const sel = ap.getByTestId('compliance-branch');
+        const shown = await sel.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        await sel.selectOption('فرع جدة').catch(() => undefined);
+        const jRows = await branchCells();
+        const jAll = await tileNum('all');
+        const jOver = await tileNum('overdue');
+        await ap.getByTestId('compliance-filter-overdue').click({ timeout: 10000 }).catch(() => undefined);
+        const jLate = await branchCells();
+        const jText = await ap.getByTestId('compliance-shown').innerText().catch(() => '');
+        await ap.unroute('**/announcements/*/compliance/**');
+        const ok = shown && jRows.length === 2 && jRows.every((t) => t.endsWith('فرع جدة')) && jAll === 2 && jOver === 1
+          && jLate.length === 1 && jText.includes('فرع جدة') && jText.includes('1 من 2');
+        branchOk = branchOk && ok;
+        branchInfo += ` | jeddah: shown=${shown} rows=${jRows.length} tile=${jAll}/${jOver} late=${jLate.length} text=${jText}`;
+      }
+      check('التعاميم: تقرير الالتزام — فلتر الفرع يعرض موظفي الفرع بس والمربعات بتتحسب له (ومش بيظهر لو كلهم فرع واحد)', branchOk, branchInfo);
       check('التعاميم: تقرير الالتزام — الضغط على «اطّلعوا» يعرضهم بس (وتاني يرجّع الكل)، و«حفظ PDF» يطبع المفلترين كلهم في ورقة لوحدها',
         readRows === readN && pressed === 'true' && shownText.includes(`${readN} من ${total}`) && allRows === total
           && printed?.rows === deliveredN && printed?.cls && printed?.title.includes('استلموا') && cleaned,

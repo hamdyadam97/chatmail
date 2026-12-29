@@ -584,6 +584,13 @@ function matchesFilter(r: ComplianceRow, f: ComplianceFilter): boolean {
   return true;
 }
 
+/** فرع الموظف (وإلا معهده) — لفلتر «الفرع» في تقرير الالتزام. */
+function placeOf(u: ComplianceRow['user']): string {
+  const x = u as { branch?: string | null; institute?: string | null; primary_membership?: { branch?: string | null; institute?: string | null } | null };
+  const m = x.primary_membership;
+  return x.branch ?? m?.branch ?? x.institute ?? m?.institute ?? 'بلا فرع';
+}
+
 /** جدول الالتزام نفسه — على الشاشة بسكرول، وفي الطباعة كله. */
 function ComplianceTable({ rows }: { rows: ComplianceRow[] }) {
   return (
@@ -621,6 +628,7 @@ function ComplianceCard({ a }: { a: Announcement }) {
   const { data } = useQuery({ queryKey: ['announcements', 'compliance', a.id], queryFn: () => announcementsApi.compliance(a.id) });
   const [message, setMessage] = useState<string | null>(null);
   const [filter, setFilter] = useState<ComplianceFilter>('all');
+  const [branch, setBranch] = useState('');
   const [printing, setPrinting] = useState(false);
   const remind = useMutation({
     mutationFn: () => announcementsApi.remind(a.id),
@@ -646,7 +654,7 @@ function ComplianceCard({ a }: { a: Announcement }) {
   // الطباعة: ورقة لوحدها فيها الجدول المفلتر كله (من غير سكرول ولا محتوى التعميم)، وبعدها تختفي.
   useEffect(() => {
     if (!printing) return;
-    const title = `تقرير الالتزام — ${FILTER_LABEL[filter]}${a.reference_number ? ` — ${a.reference_number}` : ''}`;
+    const title = `تقرير الالتزام — ${FILTER_LABEL[filter]}${branch ? ` — ${branch}` : ''}${a.reference_number ? ` — ${a.reference_number}` : ''}`;
     const before = document.title;
     document.body.classList.add('print-one');
     document.title = title;
@@ -660,10 +668,20 @@ function ComplianceCard({ a }: { a: Announcement }) {
       done();
     }, 50);
     return () => window.clearTimeout(t);
-  }, [printing, filter, a.reference_number]);
+  }, [printing, filter, branch, a.reference_number]);
   const missing = newMembers.data?.can_add ? newMembers.data.users : [];
   if (!data) return null;
-  const rows = data.rows.filter((r) => matchesFilter(r, filter));
+  // الفرع الأول، والأرقام في المربعات بتتحسب له؛ وبعدين فلتر الحالة.
+  const branches = [...new Map(data.rows.map((r) => [placeOf(r.user), 0])).keys()].sort((x, y) => x.localeCompare(y, 'ar'));
+  const inBranch = branch ? data.rows.filter((r) => placeOf(r.user) === branch) : data.rows;
+  const counts = {
+    all: inBranch.length,
+    delivered: inBranch.filter((r) => matchesFilter(r, 'delivered')).length,
+    read: inBranch.filter((r) => matchesFilter(r, 'read')).length,
+    acknowledged: inBranch.filter((r) => matchesFilter(r, 'acknowledged')).length,
+    overdue: inBranch.filter((r) => matchesFilter(r, 'overdue')).length,
+  };
+  const rows = inBranch.filter((r) => matchesFilter(r, filter));
   const stat = (key: ComplianceFilter, value: number, tone = 'text-gray-900') => (
     <button
       type="button"
@@ -698,11 +716,11 @@ function ComplianceCard({ a }: { a: Announcement }) {
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {stat('all', data.total)}
-        {stat('delivered', data.delivered)}
-        {stat('read', data.read)}
-        {stat('acknowledged', data.acknowledged, 'text-emerald-700')}
-        {stat('overdue', data.overdue, data.overdue ? 'text-red-600' : 'text-gray-900')}
+        {stat('all', counts.all)}
+        {stat('delivered', counts.delivered)}
+        {stat('read', counts.read)}
+        {stat('acknowledged', counts.acknowledged, 'text-emerald-700')}
+        {stat('overdue', counts.overdue, counts.overdue ? 'text-red-600' : 'text-gray-900')}
       </div>
       {missing.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="announcement-new-members">
@@ -720,11 +738,37 @@ function ComplianceCard({ a }: { a: Announcement }) {
       )}
       {message && <p className="text-sm text-gray-700">{message}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
-        <span data-testid="compliance-shown">
-          {filter === 'all' ? `كل المستلمين: ${data.rows.length}` : `${FILTER_LABEL[filter]}: ${rows.length} من ${data.rows.length}`}
-        </span>
-        {filter !== 'all' && (
-          <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => setFilter('all')}>
+        <div className="flex flex-wrap items-center gap-2">
+          {branches.length > 1 && (
+            <select
+              aria-label="الفرع"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700"
+              data-testid="compliance-branch"
+            >
+              <option value="">كل الفروع ({branches.length})</option>
+              {branches.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          )}
+          <span data-testid="compliance-shown">
+            {branch && `${branch} — `}
+            {filter === 'all' ? `كل المستلمين: ${inBranch.length}` : `${FILTER_LABEL[filter]}: ${rows.length} من ${inBranch.length}`}
+          </span>
+        </div>
+        {(filter !== 'all' || branch) && (
+          <button
+            type="button"
+            className="font-medium text-primary-700 hover:underline"
+            onClick={() => {
+              setFilter('all');
+              setBranch('');
+            }}
+          >
             عرض الكل
           </button>
         )}
@@ -736,11 +780,14 @@ function ComplianceCard({ a }: { a: Announcement }) {
       {printing &&
         createPortal(
           <div className="print-sheet space-y-3 p-2 text-gray-900" dir="rtl" data-testid="compliance-print">
-            <h1 className="text-lg font-semibold">تقرير الالتزام — {FILTER_LABEL[filter]}</h1>
+            <h1 className="text-lg font-semibold">
+              تقرير الالتزام — {FILTER_LABEL[filter]}
+              {branch && ` — ${branch}`}
+            </h1>
             <p className="text-xs text-gray-600">
               {a.reference_number && <>التعميم رقم {a.reference_number} · </>}
               {a.published_at && <>نُشر {formatDate(a.published_at)} · </>}
-              المستلمون {data.total} · أقرّوا {data.acknowledged} · متأخرون {data.overdue} · طُبع {formatDate(new Date().toISOString())}
+              {branch ? `${branch}: ` : ''}المستلمون {counts.all} · أقرّوا {counts.acknowledged} · متأخرون {counts.overdue} · طُبع {formatDate(new Date().toISOString())}
             </p>
             <p className="text-sm font-medium">
               {FILTER_LABEL[filter]}: {rows.length}
