@@ -8,6 +8,19 @@
       "android": {
         "buildType": "apk"
       }
+    },
+    "store": {
+      "channel": "production",
+      "environment": "production",
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "appgallery": {
+      "extends": "store",
+      "android": {
+        "buildType": "apk"
+      }
     }
   }
 }
