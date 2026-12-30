@@ -17,6 +17,7 @@ create_branches adds a missing branch under the row's institute, coded by its
 city; an existing branch of that institute with the same code is reused.
 """
 import re
+import unicodedata
 from collections import Counter
 
 from django.conf import settings
@@ -36,6 +37,15 @@ HONORIFIC, POSITION = "اللقب", "المنصب"
 TEMPLATE_HEADER = [NAME, USERNAME, HONORIFIC, POSITION, BRANCH, INSTITUTE, NOTE]
 MAX_ROWS = 3000
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+USERNAME_RULE_TEXT = "اسم المستخدم بالحروف الإنجليزية والأرقام والرموز . - _ فقط، بلا مسافات."
+
+
+def clean_username(value: str) -> str:
+    """Drop invisible format characters (RLM/LRM, zero-width, BOM: Unicode "Cf")
+    and surrounding spaces. Pasting a name out of Arabic text brings a hidden
+    U+200F along (2026-12-30: an account was created as "\u200fmahawaqaa" and
+    could not sign in with the name typed by hand)."""
+    return "".join(ch for ch in (value or "") if unicodedata.category(ch) != "Cf").strip()
 GENDER_SUFFIX = re.compile(r"\s*[—–-]\s*(رجال|نساء)\s*$")
 CITY_CODES = {
     "الرياض": "RYD", "سكاكا": "SKK", "عرعر": "ARR", "القصيم": "QSM", "طريف": "TRF",
@@ -97,7 +107,7 @@ def read_records(fileobj) -> list[dict]:
             i = idx.get(h)
             return str(r[i] if i is not None and i < len(r) and r[i] is not None else "").strip()
 
-        username = get(USERNAME) or get(EMAIL).split("@", 1)[0].strip()
+        username = clean_username(get(USERNAME) or get(EMAIL).split("@", 1)[0])
         if not username and not get(NAME):
             continue
         records.append({"name": get(NAME), "username": username.lower(), "branch": get(BRANCH),

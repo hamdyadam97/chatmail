@@ -136,6 +136,11 @@ class AdminUserCreateSerializer(serializers.Serializer):
     membership = MembershipInputSerializer(required=False)
 
     def validate_username(self, value):
+        from apps.accounts.employee_import import USERNAME_RE, USERNAME_RULE_TEXT, clean_username
+
+        value = clean_username(value)
+        if not USERNAME_RE.match(value):
+            raise serializers.ValidationError(USERNAME_RULE_TEXT)
         # Sign-in ignores letter case, so names differing only in case would clash.
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("اسم المستخدم مستخدم مسبقًا.")

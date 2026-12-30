@@ -357,3 +357,25 @@ def test_department_consistency_validation(api_client, user_factory, role_factor
         **auth_headers(access),
     )
     assert response.status_code == 400
+
+
+def test_admin_create_drops_hidden_marks_and_rejects_bad_usernames(api_client, user_factory, role_factory):
+    """2026-12-30: a name pasted out of Arabic text carried a hidden U+200F, so the
+    employee could not sign in typing it. Hidden marks go; anything else invalid is refused."""
+    admin = user_factory("sysadmin_names")
+    role_factory(admin, "sys_admin")
+    access = _access(api_client, "sysadmin_names")
+
+    ok = api_client.post(USERS_URL, {"username": "\u200f maha.w\u200b "}, format="json", **auth_headers(access))
+    assert ok.status_code == 201, ok.content
+    assert User.objects.filter(username="maha.w").exists()
+    for bad in ("maha w", "مها", "maha@x.com", "\u200f"):
+        r = api_client.post(USERS_URL, {"username": bad}, format="json", **auth_headers(access))
+        assert r.status_code == 400, bad
+        assert "الحروف الإنجليزية" in str(r.json()["username"]) or bad == "\u200f"
+
+
+def test_login_ignores_a_hidden_mark_pasted_with_the_username(api_client, user_factory):
+    user_factory("plain.name")
+    r = api_client.post("/api/v1/auth/login/", {"username": "\u200fplain.name", "password": DEFAULT_PASSWORD}, format="json")
+    assert r.status_code == 200, r.content

@@ -11,7 +11,7 @@ map refreshes within minutes). Audited as username_changed.
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from apps.accounts.employee_import import USERNAME_RE
+from apps.accounts.employee_import import USERNAME_RE, clean_username
 from apps.accounts.models import User
 from apps.audit.services import log
 
@@ -28,7 +28,7 @@ class Command(BaseCommand):
         from apps.external_mail.models import ExternalMailbox
         from apps.external_mail.services import LOCAL_PART_RE, address_for, mailbox_for
 
-        new = new.strip()
+        new = clean_username(new)
         user = User.objects.filter(username=old).first()
         if user is None:
             raise CommandError(f"no user {old!r}")

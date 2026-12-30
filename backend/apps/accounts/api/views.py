@@ -181,7 +181,9 @@ def find_login_user(username: str):
     case-insensitive match, only when it is unambiguous. A work e-mail on our
     domain means the owner of that mailbox (as inbound mail does), else the
     username before «@»."""
-    username = (username or "").strip()
+    from apps.accounts.employee_import import clean_username
+
+    username = clean_username(username)  # a pasted name may carry a hidden RLM
     if not username:
         return None
     local = work_email_local_part(username)
