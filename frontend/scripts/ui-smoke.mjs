@@ -322,6 +322,13 @@ async function main() {
     const again = await ahmed.page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000, waitUntil: 'commit' })
       .then(() => true).catch(() => false);
     check('نفس المتصفح بعد الخروج: يدخل بلا كود', again);
+    // سياسة الخصوصية: رابط في صفحة الدخول يفتح صفحة ثابتة عامة (مطلوبة لمتاجر التطبيقات).
+    await ahmed.context.clearCookies({ name: 'refresh_token' });
+    await ahmed.page.goto(`${UI}/login`);
+    await ahmed.page.click('[data-testid="privacy-link"]');
+    const privacyTitle = await ahmed.page.locator('h1').first().innerText({ timeout: 15000 }).catch(() => '');
+    check('رابط «سياسة الخصوصية» في صفحة الدخول يفتح الصفحة',
+      privacyTitle.includes('سياسة الخصوصية') && new URL(ahmed.page.url()).pathname === '/privacy.html', `${privacyTitle} ${ahmed.page.url()}`);
     // الدخول بإيميل العمل بدل اسم المستخدم (نفس الحساب، بلا كود على نفس المتصفح).
     await ahmed.context.clearCookies({ name: 'refresh_token' });
     await ahmed.page.goto(`${UI}/login`);

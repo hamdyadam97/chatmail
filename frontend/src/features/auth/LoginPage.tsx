@@ -372,6 +372,11 @@ export default function LoginPage() {
               </form>
             </>
           )}
+          <p className="mt-8 text-center text-xs">
+            <a href="/privacy.html" className="text-slate-500 underline hover:text-slate-700" data-testid="privacy-link">
+              سياسة الخصوصية
+            </a>
+          </p>
         </div>
       </main>
       <WhatsAppSupport variant="floating" />

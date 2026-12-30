@@ -1,12 +1,12 @@
 /** الدخول: شعار المؤسسة ← اسم المستخدم وكلمة المرور ← (رمز MFA) ← (كود الجهاز الجديد أول مرة). */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, ErrorBox, Field, T, success } from '@/components/ui';
-import { errorText } from '@/lib/api';
+import { errorText, PRIVACY_URL } from '@/lib/api';
 import { useAuth, type Challenge } from '@/lib/auth';
 import { colors, font, radius, row } from '@/lib/theme';
 
@@ -164,6 +164,9 @@ export default function LoginScreen() {
             />
           )}
         </View>
+        <Pressable onPress={() => void Linking.openURL(PRIVACY_URL)} hitSlop={10} style={styles.privacy}>
+          <T style={{ fontSize: font.tiny, color: colors.textSoft, textDecorationLine: 'underline' }}>سياسة الخصوصية</T>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -192,6 +195,7 @@ const styles = StyleSheet.create({
   logo: { width: '100%', height: 150, alignSelf: 'center' },
   title: { fontSize: 22, fontWeight: '800', color: colors.navy, textAlign: 'center', marginTop: 18, marginBottom: 28 },
   form: { gap: 14 },
+  privacy: { alignSelf: 'center', marginTop: 'auto', paddingTop: 28 },
   hint: { color: colors.textSoft, fontSize: font.small, lineHeight: 22 },
   notice: { gap: 10, alignItems: 'center', backgroundColor: colors.goldSoft, padding: 14, borderRadius: radius.md },
   choice: {

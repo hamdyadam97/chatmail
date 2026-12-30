@@ -18,6 +18,9 @@ export const API_BASE: string =
   (Constants.expoConfig?.extra as { apiBase?: string } | undefined)?.apiBase ||
   'https://mail.m3had-system.cloud/api/v1';
 
+/** The public privacy policy page (stores and Apple require a link inside the app). */
+export const PRIVACY_URL = API_BASE.replace(/\/api\/v1\/?$/, '') + '/privacy.html';
+
 const KEY_REFRESH = 'corr.refresh';
 const KEY_DEVICE = 'corr.device';
 

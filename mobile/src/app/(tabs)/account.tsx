@@ -3,11 +3,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/Text';
 
 import { Avatar, Header, IconName, T, tap } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, PRIVACY_URL } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { announcementsApi } from '@/lib/chat';
 import * as Updates from 'expo-updates';
@@ -105,6 +105,7 @@ export default function AccountScreen() {
             title="الإشعارات"
             hint={pushSupported() ? 'تصلك على هذا الهاتف' : 'تعمل في النسخة المثبّتة من التطبيق'}
           />
+          <Item icon="shield-checkmark-outline" title="سياسة الخصوصية" onPress={() => void Linking.openURL(PRIVACY_URL)} />
         </Group>
 
         <Group>

@@ -1,0 +1,22 @@
+body {
+  margin: 0;
+  background: #f6f6fa;
+  color: #1f1d3a;
+  font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  line-height: 1.9;
+}
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 32px 20px 48px;
+  background: #fff;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+h1 { color: #28255f; font-size: 1.8rem; margin: 0 0 4px; }
+h2 { color: #28255f; font-size: 1.2rem; margin: 28px 0 8px; }
+.meta { color: #6b6a85; font-size: 0.9rem; margin-top: 0; }
+ul { padding-inline-start: 22px; }
+li { margin-bottom: 6px; }
+a { color: #28255f; }
+.back { margin-top: 32px; }
