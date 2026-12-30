@@ -87,6 +87,9 @@ if [ -f "$SITE" ]; then
 fi
 
 echo "== restart (our service only; nginx is reloaded gracefully, never restarted)"
+# Enabled, so it starts again by itself after the server reboots (2026-12-30: a reboot
+# left the site down — the unit was only ever restarted here, never enabled).
+systemctl enable correspondence-web
 systemctl restart correspondence-web
 if ! nginx -t; then
     # Never leave the server in a state where nobody can reload nginx: if our
