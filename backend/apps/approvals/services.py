@@ -846,9 +846,16 @@ def request_types(user) -> list[ApprovalWorkflow]:
         m = resolve_sender_membership(user, None)
     except Exception:
         return []
+    from apps.org import sandbox
+
     mine = {a.role.code for a in active_assignments(user)}
+    qs = ApprovalWorkflow.objects.filter(is_active=True, signable=True)
+    # The store-review sandbox files only its own types: a global type's chain
+    # would show — and route to — real approvers (apps/org/sandbox.py).
+    if sandbox.is_sandbox(user):
+        qs = qs.filter(institute__is_sandbox=True)
     return [
-        w for w in ApprovalWorkflow.objects.filter(is_active=True, signable=True).prefetch_related("steps").order_by("name")
+        w for w in qs.prefetch_related("steps").order_by("name")
         if (w.institute_id in (None, m.institute_id)) and (w.branch_id in (None, m.branch_id))
         and (w.department_id in (None, m.department_id))
         and (not w.filer_roles or mine & set(w.filer_roles))

@@ -114,3 +114,15 @@ def test_request_types_and_external_mail_are_not_offered(sandbox, api_client):
     from apps.external_mail.services import recipients_map_lines
 
     assert not any("store.review" in line for line in recipients_map_lines())
+
+
+def test_new_request_offers_the_reviewer_no_real_type(sandbox, api_client):
+    """2026-12-31 screenshot: «طلب جديد» listed the real (global) types — and each
+    one's «مسار الاعتماد» names real approvers."""
+    from apps.approvals.models import ApprovalWorkflow
+
+    ApprovalWorkflow.objects.create(name="طلب إجازة", signable=True,
+                                    created_by=User.objects.get(username="sysadmin_sb"))
+    reviewer = _access(api_client, "store.review", PASSWORD)
+    r = api_client.get("/api/v1/approvals/request-types/", **auth_headers(reviewer))
+    assert r.status_code == 200 and r.json() == []
