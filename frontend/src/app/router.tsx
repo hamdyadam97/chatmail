@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { RequireAuth } from '../features/auth/RequireAuth';
 import LoginPage from '../features/auth/LoginPage';
+import SupportPage from '../features/auth/SupportPage';
 import { MailLayout } from '../features/mail/MailLayout';
 import { ChatWorkspace } from '../features/chat/ChatWorkspace';
 import { ApprovalsPages } from '../features/approvals/pages';
@@ -37,6 +38,7 @@ function Redirect({ to }: { to: string }) {
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
+  { path: '/support', element: <SupportPage /> },
   {
     path: '/',
     element: (

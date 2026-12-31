@@ -329,6 +329,11 @@ async function main() {
     const privacyTitle = await ahmed.page.locator('h1').first().innerText({ timeout: 15000 }).catch(() => '');
     check('رابط «سياسة الخصوصية» في صفحة الدخول يفتح الصفحة',
       privacyTitle.includes('سياسة الخصوصية') && new URL(ahmed.page.url()).pathname === '/privacy.html', `${privacyTitle} ${ahmed.page.url()}`);
+    // صفحة الدعم العامة (رابط «الدعم» في المتاجر): بلا دخول، وزر واتساب برقم الدعم من الخادم.
+    await ahmed.page.goto(`${UI}/support`);
+    const supportHref = await ahmed.page.locator('[data-testid="support-whatsapp"]').getAttribute('href', { timeout: 15000 }).catch(() => '');
+    check('صفحة الدعم العامة تفتح بلا دخول وفيها واتساب الدعم',
+      new URL(ahmed.page.url()).pathname === '/support' && (supportHref || '').startsWith('https://wa.me/966500000001?text='), `${ahmed.page.url()} ${supportHref}`);
     // الدخول بإيميل العمل بدل اسم المستخدم (نفس الحساب، بلا كود على نفس المتصفح).
     await ahmed.context.clearCookies({ name: 'refresh_token' });
     await ahmed.page.goto(`${UI}/login`);
