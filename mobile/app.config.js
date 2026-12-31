@@ -3,6 +3,7 @@
 // local builds (scripts/build-apk.sh) copy it next to app.json instead.
 module.exports = ({ config }) => ({
   ...config,
+  plugins: [...(config.plugins || []), './plugins/with-adi-registration'],
   android: {
     ...config.android,
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? config.android.googleServicesFile,
