@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, CircleDashed, Download, MessageSquareReply, Paperclip, Plus, Send, Trash2, X, XCircle } from 'lucide-react';
 import { Button, Card, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { toUserMessage } from '../../shared/api';
 import type { AttachmentMeta, CorrespondenceDetail } from '../correspondence/api';
 import { downloadAttachment } from '../correspondence/content';
@@ -362,9 +363,12 @@ function CommentBox({ placeholder, sending, onSend, onCancel, autoFocus }: {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
   const full = files.length >= COMMENT_MAX_FILES;
+  const add = (picked: File[]) => setFiles((prev) => [...prev, ...picked].slice(0, COMMENT_MAX_FILES));
   return (
-    <div className="mt-2 space-y-1.5" data-testid="comment-box">
-      <div className="flex items-end gap-2">
+    <FileDrop onFiles={add} disabled={full} className="mt-2" testId="comment-drop">
+    <div className="space-y-1.5" data-testid="comment-box">
+      {/* على الشاشة الضيقة الأزرار تنزل تحت الخانة، فكلمة «إرفاق ملف» تفضل ظاهرة. */}
+      <div className="flex flex-wrap items-end justify-end gap-2">
         <textarea
           ref={ref}
           value={text}
@@ -373,7 +377,7 @@ function CommentBox({ placeholder, sending, onSend, onCancel, autoFocus }: {
           rows={2}
           placeholder={placeholder}
           aria-label={placeholder}
-          className="min-h-[44px] flex-1 resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none"
+          className="min-h-[44px] min-w-0 flex-1 basis-full resize-y rounded-lg sm:basis-0 border border-gray-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none"
         />
         <label
           title="إرفاق ملف"
@@ -383,14 +387,14 @@ function CommentBox({ placeholder, sending, onSend, onCancel, autoFocus }: {
           )}
         >
           <Paperclip className="h-4 w-4" />
-          <span className="sr-only sm:not-sr-only">إرفاق ملف</span>
+          <span>إرفاق ملف</span>
           <input
             type="file"
             multiple
             className="sr-only"
             disabled={full}
             onChange={(e) => {
-              setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, COMMENT_MAX_FILES));
+              add(Array.from(e.target.files ?? []));
               e.target.value = '';
             }}
             data-testid="comment-file-input"
@@ -430,6 +434,7 @@ function CommentBox({ placeholder, sending, onSend, onCancel, autoFocus }: {
         </ul>
       )}
     </div>
+    </FileDrop>
   );
 }
 

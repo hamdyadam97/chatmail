@@ -267,6 +267,19 @@ async function bootstrap(dev) {
   }
 }
 
+/** يسحب ملفات ويفلتها على العنصر (كأنها من سطح المكتب)، أو يلصقها فيه (Ctrl+V) — `files`: [{name, mime, text}]. */
+async function dropFiles(locator, files, how = 'drop') {
+  await locator.evaluate((el, { files, how }) => {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(new File([f.text], f.name, { type: f.mime }));
+    if (how === 'paste') {
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return;
+    }
+    for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, { files, how });
+}
+
 async function shot(dev, name) {
   const file = path.join(ARTIFACTS, `${name}.png`);
   await dev.page.screenshot({ path: file, fullPage: true }).catch(() => undefined);
@@ -2228,9 +2241,16 @@ async function main() {
       && replyShown && replyNotified, `banner=${bannerShown} shown=${replyShown} notified=${replyNotified}`);
     // ملف في تعليق الطلب (2026-12-29): أحمد يرفق ملفًا من غير نص، ومدير النظام (معتمد) ينزّله بمحتواه، ومن لا يقرأ الطلب لا ينزّله.
     {
+      // بالسحب والإفلات على خانة التعليق (2026-12-31)، ولصق لقطة شاشة يتضاف هو كمان ويتشال قبل الإرسال.
       const box = ahmed.page.locator('[data-testid="comment-box"]').last();
-      await box.locator('[data-testid="comment-file-input"]').setInputFiles({ name: 'عرض السعر.txt', mimeType: 'text/plain', buffer: Buffer.from('price-quote-ok') }).catch(() => undefined);
+      const attachLabel = await box.getByText('إرفاق ملف', { exact: true }).isVisible().catch(() => false);
+      await dropFiles(box.locator('textarea'), [{ name: 'عرض السعر.txt', mime: 'text/plain', text: 'price-quote-ok' }]).catch(() => undefined);
       const picked = await box.locator('[data-testid="comment-files"]:has-text("عرض السعر.txt")').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await dropFiles(box.locator('textarea'), [{ name: 'image.png', mime: 'image/png', text: 'png' }], 'paste').catch(() => undefined);
+      const pastedChip = box.locator('[data-testid="comment-files"] li', { hasText: 'لقطة-' });
+      const pasted = await pastedChip.waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      await pastedChip.getByRole('button').click({ timeout: 5000 }).catch(() => undefined);
+      const overlayGone = (await ahmed.page.getByTestId('file-drop-overlay').count().catch(() => 1)) === 0;
       await box.getByTestId('comment-send').click({ timeout: 10000 }).catch(() => undefined);
       const sent = await ahmed.page.locator('[data-testid="event-files"] [data-testid="event-file"]:has-text("عرض السعر.txt")').first()
         .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -2256,8 +2276,16 @@ async function main() {
           + 'assert N.objects.filter(ref_id=r.id, kind="approval_comment").exclude(user=r.requested_by).exists()',
       ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
       if (!sent) console.log(`    لقطة: ${await shot(ahmed, 'approval-comment-file')}`);
-      check('ملف في تعليق الطلب: أحمد يرفق ملفًا من غير نص، ومدير النظام ينزّله بمحتواه، والاسم مختوم ومن لا يقرأ الطلب لا ينزّله',
-        picked && sent && content === 'price-quote-ok' && fileDb, `picked=${picked} sent=${sent} content=${content} db=${fileDb}`);
+      check('ملف في تعليق الطلب: أحمد يسحب ملفًا ويفلته من غير نص (واللقطة الملزوقة تتضاف وتتشال)، ومدير النظام ينزّله بمحتواه، والاسم مختوم ومن لا يقرأ الطلب لا ينزّله',
+        attachLabel && picked && pasted && overlayGone && sent && content === 'price-quote-ok' && fileDb,
+        `label=${attachLabel} picked=${picked} pasted=${pasted} overlay=${overlayGone} sent=${sent} content=${content} db=${fileDb}`);
+      // رسالة جديدة: ملف يتسحب ويتساب على الرسالة فيظهر في المرفقات.
+      await ahmed.page.goto(`${UI}/mail/compose`);
+      const composeDrop = ahmed.page.getByTestId('compose-drop');
+      await composeDrop.waitFor({ timeout: 15000 }).catch(() => undefined);
+      await dropFiles(composeDrop, [{ name: 'جدول المواعيد.txt', mime: 'text/plain', text: 'x' }]).catch(() => undefined);
+      const composeFile = await composeDrop.locator('li', { hasText: 'جدول المواعيد.txt' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      check('رسالة جديدة: سحب ملف وإفلاته على الرسالة يضيفه للمرفقات', composeFile, `file=${composeFile}`);
     }
     if (process.env.SHOTS) {
       await ahmed.page.goto(followUrl);

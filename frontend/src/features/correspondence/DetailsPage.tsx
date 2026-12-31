@@ -25,6 +25,7 @@ import {
 import { Avatar, Button, Card, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import type { Rich } from '../../shared/lib/richtext';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
@@ -173,6 +174,7 @@ function ReplyBox({
   const body = rich.text;
   const [priority, setPriority] = useState<Priority>('normal');
   const [files, setFiles] = useState<File[]>([]);
+  const addFiles = (list: File[]) => setFiles((prev) => [...prev, ...list].slice(0, 20));
   const subjectBase = detail.content?.subject || `المراسلة ${detail.reference_number}`;
   const [error, setError] = useState<string | null>(null);
 
@@ -225,6 +227,7 @@ function ReplyBox({
     onError: (err) => setError(toUserMessage(err, 'تعذر إرسال الرد')),
   });
   return (
+    <FileDrop onFiles={addFiles} testId="reply-drop">
     <Card id="reply-box" className="space-y-3 p-5">
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
@@ -273,6 +276,20 @@ function ReplyBox({
         ariaLabel="نص الرد"
         className="min-h-[9rem] rounded-lg border border-gray-300 text-sm leading-7 focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-100"
       />
+      {files.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" data-testid="reply-files">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-700">
+              <Paperclip className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{f.name}</span>
+              <span className="shrink-0 text-gray-400">{formatBytes(f.size)}</span>
+              <button type="button" onClick={() => setFiles((v) => v.filter((_, j) => j !== i))} className="rounded p-0.5 text-gray-500 hover:bg-gray-200" aria-label={`إزالة ${f.name}`}>
+                <X className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Label htmlFor="reply-priority" className="mb-0">
@@ -293,7 +310,7 @@ function ReplyBox({
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-primary-700">
             <Paperclip className="h-4 w-4" />
             {files.length > 0 ? `${files.length} مرفق` : 'إرفاق'}
-            <input type="file" multiple className="hidden" onChange={(e) => setFiles(e.target.files ? [...e.target.files] : [])} />
+            <input type="file" multiple className="hidden" onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
           </label>
         </div>
         <Button onClick={() => mutation.mutate()} loading={mutation.isPending} disabled={!body.trim() || to.length === 0}>
@@ -303,6 +320,7 @@ function ReplyBox({
       {detail.classification === 'institutional_archive_eligible' && <ArchiveNotice />}
       {error && <p className="text-sm text-red-600">{error}</p>}
     </Card>
+    </FileDrop>
   );
 }
 

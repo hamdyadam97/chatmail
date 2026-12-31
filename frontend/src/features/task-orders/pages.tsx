@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, Download, HelpCircle, ListPlus, MessageSquare, Paperclip, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker, formatDate } from '../correspondence/components';
@@ -283,6 +284,7 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
         </ol>
       )}
       {o.can_comment && (
+        <FileDrop onFiles={(picked) => setFiles((xs) => [...xs, ...picked].slice(0, MAX_FILES))} disabled={files.length >= MAX_FILES}>
         <div className="space-y-2">
           <Label htmlFor="to-comment">رسالة إلى {other.full_name}</Label>
           <textarea
@@ -333,6 +335,7 @@ function Discussion({ o, onDone }: { o: TaskOrder; onDone: (x: TaskOrder) => voi
           </div>
           {send.isError && <p className="text-sm text-red-600">{toUserMessage(send.error, 'تعذر الإرسال')}</p>}
         </div>
+        </FileDrop>
       )}
     </Card>
   );

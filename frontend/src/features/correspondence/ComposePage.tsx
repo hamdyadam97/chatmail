@@ -5,6 +5,7 @@ import { Globe, Paperclip, Save, Send, Trash2 } from 'lucide-react';
 import { EXTERNAL_MAX_BYTES, externalApi, externalTooBigText, namesOf, type ExternalRecipient } from '../external/service';
 import { Button, Spinner } from '../../shared/ui';
 import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import type { Rich } from '../../shared/lib/richtext';
 import { toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
@@ -94,7 +95,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
     };
   }, [draftParam, forwardParam]);
 
-  const addFiles = (list: FileList | null) => {
+  const addFiles = (list: FileList | File[] | null) => {
     if (!list) return;
     const incoming = [...list];
     const tooBig = incoming.find((f) => f.size > MAX_FILE_BYTES);
@@ -219,7 +220,8 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
   const optionSelect = 'h-7 rounded border border-gray-300 bg-white px-1.5 text-xs text-gray-700';
 
   return (
-    <form onSubmit={onSend} className={cn('flex min-h-full flex-col bg-white', !embedded && 'mx-auto max-w-4xl rounded-xl border')}>
+    <FileDrop onFiles={addFiles} className="flex min-h-full flex-col" testId="compose-drop">
+    <form onSubmit={onSend} className={cn('flex w-full flex-1 flex-col bg-white', !embedded && 'mx-auto max-w-4xl rounded-xl border')}>
       {/* شريط أوامر المحرر — أسلوب Outlook */}
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1 border-b border-gray-200 bg-white px-4 py-2">
         <Button type="submit" size="sm" loading={sending}>
@@ -401,5 +403,6 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
         </div>
       )}
     </form>
+    </FileDrop>
   );
 }

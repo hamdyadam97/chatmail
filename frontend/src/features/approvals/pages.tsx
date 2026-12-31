@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, Paperclip, PenLine, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { useBranchAuditMeta } from '../branch-audits/pages';
@@ -857,7 +858,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string | null) => void;
         </fieldset>
       )}
       {chosen && !isPresigned && <ChainBox type={chosen} />}
-      <div>
+      <FileDrop accept="application/pdf,image/png,image/jpeg" onFiles={(picked) => setItems((xs) => [...xs, ...picked.map((file) => ({ key: ++fileKey, file, kind: 'sign' as FileKind, title: '' }))].slice(0, 10))} testId="req-drop">
         <Label htmlFor="req-file">ملفات الطلب (PDF أو صور — ملف أو أكثر، حتى 25 م.ب معًا)</Label>
         <input
           id="req-file"
@@ -871,7 +872,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string | null) => void;
           }}
           className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
         />
-      </div>
+      </FileDrop>
       {many && (
         <fieldset className="space-y-1.5 rounded-lg border border-gray-200 p-3 text-sm" data-testid="files-mode">
           <legend className="px-1 font-medium text-gray-800">{items.length} ملفات — كيف تُقدَّم؟</legend>
@@ -1672,7 +1673,7 @@ function PresignedBox({ request, onDone }: { request: ApprovalRequest; onDone: (
 /** إيصال التنفيذ: ملف أو أكتر (فواتير، تحويل…) — يتجمعوا على الخادم في PDF واحد بالترتيب ده. */
 function ReceiptFilesInput({ id, label, files, onChange }: { id: string; label: string; files: File[]; onChange: (f: File[]) => void }) {
   return (
-    <div>
+    <FileDrop accept="application/pdf,image/png,image/jpeg" onFiles={(picked) => onChange([...files, ...picked].slice(0, 10))} testId={`${id}-drop`}>
       <Label htmlFor={id}>{label}</Label>
       <input
         id={id}
@@ -1702,7 +1703,7 @@ function ReceiptFilesInput({ id, label, files, onChange }: { id: string; label: 
       <p className="mt-1 text-xs text-gray-500">
         {files.length > 1 ? `${files.length} ملفات — هيتجمعوا في ملف PDF واحد بالترتيب ده.` : 'تقدر تختار أكتر من ملف (حتى 10، مجموعهم 25 م.ب).'}
       </p>
-    </div>
+    </FileDrop>
   );
 }
 
@@ -2436,6 +2437,7 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
         />
       </div>
       {!request.signable && (
+        <FileDrop onFiles={(picked) => setNoteFiles((xs) => [...xs, ...picked].slice(0, RESUBMIT_MAX_FILES))} disabled={noteFiles.length >= RESUBMIT_MAX_FILES}>
         <div className="space-y-2" data-testid="resubmit-note-files">
           <label
             className={cn(
@@ -2470,9 +2472,10 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
             </ul>
           )}
         </div>
+        </FileDrop>
       )}
       {request.signable && (
-        <div>
+        <FileDrop accept="application/pdf,image/png,image/jpeg" onFiles={(picked) => setFile(picked[0])}>
           <Label htmlFor="resubmit-file">ملف جديد بدل الحالي (اختياري — PDF أو صورة)</Label>
           <input
             id="resubmit-file"
@@ -2481,7 +2484,8 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
           />
-        </div>
+          {file && <p className="mt-1 text-xs text-gray-600" dir="auto">{file.name}</p>}
+        </FileDrop>
       )}
       {request.signable && (
         <div className="space-y-2" data-testid="resubmit-files">
@@ -2508,6 +2512,7 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
               })}
             </ul>
           )}
+          <FileDrop accept="application/pdf,image/png,image/jpeg" onFiles={(picked) => setAdded((xs) => [...xs, ...picked.map((f) => ({ key: ++fileKey, file: f, kind: 'view' as FileKind }))])}>
           <Label htmlFor="resubmit-add">إضافة مرفقات (اختياري)</Label>
           <input
             id="resubmit-add"
@@ -2521,6 +2526,7 @@ function ResubmitPanel({ request, onDone }: { request: ApprovalRequest; onDone: 
             }}
             className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
           />
+          </FileDrop>
           {added.map((a) => (
             <div key={a.key} className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-gray-800" dir="auto">

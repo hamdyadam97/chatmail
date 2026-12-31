@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, BellRing, CheckCircle2, Download, FileDown, Megaphone, Paperclip, Plus, Users, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
 import { toUserMessage } from '../../shared/api';
 import { PrivacyNote, RecipientPicker, formatDate } from '../correspondence/components';
@@ -512,7 +513,13 @@ function ComposeForm() {
             className="w-full rounded-lg border border-gray-300 p-3 text-sm leading-7 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100"
           />
         </div>
-        <div>
+        <FileDrop
+          onFiles={(picked) => {
+            if (files.length + picked.length > 20) setError('الحد الأقصى ٢٠ ملفًا');
+            else setFiles([...files, ...picked]);
+          }}
+          testId="ann-drop"
+        >
           <Label htmlFor="ann-files">مرفقات (خطاب PDF أو غيره — اختياري)</Label>
           <input
             id="ann-files"
@@ -544,7 +551,7 @@ function ComposeForm() {
               ))}
             </ul>
           )}
-        </div>
+        </FileDrop>
       </Card>
       {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="flex justify-end">

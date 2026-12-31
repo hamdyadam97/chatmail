@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar, Button, Spinner } from '../../shared/ui';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { ApiError, toUserMessage } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { formatDate, useExternalContacts } from '../correspondence/components';
@@ -742,7 +743,8 @@ function ExternalCompose({ mailbox }: { mailbox: MailboxInfo }) {
   };
   const field = 'w-full border-0 border-b border-gray-200 bg-transparent px-1 py-2 text-sm focus:border-primary-500 focus:outline-none';
   return (
-    <form onSubmit={onSubmit} className="flex min-h-full flex-col bg-white" data-testid="external-compose">
+    <FileDrop onFiles={(picked) => setFiles((all) => [...all, ...picked])} className="flex min-h-full flex-col" testId="external-drop">
+    <form onSubmit={onSubmit} className="flex flex-1 flex-col bg-white" data-testid="external-compose">
       <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2">
         <span className="flex items-center gap-2 font-semibold text-gray-900">
           <Globe className="h-4 w-4" />
@@ -803,6 +805,7 @@ function ExternalCompose({ mailbox }: { mailbox: MailboxInfo }) {
         </label>
       </div>
     </form>
+    </FileDrop>
   );
 }
 

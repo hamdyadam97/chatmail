@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, ClipboardCheck, Download, FilePlus2, Paperclip } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
+import { FileDrop } from '../../shared/ui/FileDrop';
 import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { downloadAttachment } from '../correspondence/content';
@@ -78,17 +79,22 @@ function FileChip({ meta }: { meta: AttachmentMeta }) {
 
 function FilesInput({ id, files, onChange }: { id: string; files: File[]; onChange: (f: File[]) => void }) {
   return (
-    <div>
+    <FileDrop onFiles={(picked) => onChange([...files, ...picked])}>
       <Label htmlFor={id}>ملفات (اختياري)</Label>
       <input
         id={id}
         type="file"
         multiple
-        onChange={(e) => onChange(Array.from(e.target.files ?? []))}
+        onChange={(e) => { onChange([...files, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }}
         className="block w-full text-sm text-gray-700 file:me-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-1.5 file:text-primary-700"
       />
-      {files.length > 0 && <p className="mt-1 text-xs text-gray-500">{files.map((f) => f.name).join('، ')}</p>}
-    </div>
+      {files.length > 0 && (
+        <p className="mt-1 text-xs text-gray-500">
+          {files.map((f) => f.name).join('، ')}{' '}
+          <button type="button" className="text-primary-700 hover:underline" onClick={() => onChange([])}>مسح</button>
+        </p>
+      )}
+    </FileDrop>
   );
 }
 
