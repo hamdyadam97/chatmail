@@ -4025,6 +4025,56 @@ async function main() {
       if (mkScore !== '100%') console.log(`    لقطة: ${await shot(manager, 'marketers')}`);
       check('أرقام المسوقين: مدير الفرع يضيف مسوّق ويحدد المستهدف الشهري ويدخل أرقام الأسبوع فيطلع التقييم 100%، والمجموع جنب بنده في WKA',
         mkScore === '100%' && mkHint.includes('2'), `score=${mkScore} hint=${mkHint}`);
+
+      // «تقييم الموظفين» (2026-12-31): أحمد (رئيس القسم المالي) يقيّم موظف في فرعه (90/80/70/100/85 = 85 «جيد جدًا»)
+      // ويبعته للاعتماد؛ الإقليمي (لو للفرع إقليمي) ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة داخلية.
+      {
+        const hp = ahmed.page;
+        await hp.goto(`${UI}/branch-meetings?tab=evals`);
+        const evRow = hp.getByTestId('ev-row').first();
+        await evRow.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const evName = (await evRow.getAttribute('data-name').catch(() => null)) ?? '';
+        await evRow.getByTestId('ev-open').click({ timeout: 10000 }).catch(() => undefined);
+        const scores = { attendance: '90', quality: '80', delivery: '70', teamwork: '100', conduct: '85' };
+        for (const [key, value] of Object.entries(scores)) {
+          await hp.getByTestId(`ev-score-${key}`).fill(value, { timeout: 10000 }).catch(() => undefined);
+        }
+        await hp.getByTestId('ev-notes').fill('ملتزم ومحتاج يسرّع التسليم').catch(() => undefined);
+        const evFinal = (await hp.getByTestId('ev-final').innerText({ timeout: 10000 }).catch(() => '')).trim();
+        await hp.getByTestId('ev-submit').click({ timeout: 10000 }).catch(() => undefined);
+        const submitted = await hp.locator(`[data-testid="ev-row"][data-name="${evName}"] [data-testid="ev-status"]`)
+          .filter({ hasNotText: 'مسودة' }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        // الاعتماد: الإقليمي لو الطلب عنده، وبعدين التنفيذي.
+        const approveAs = async (page) => {
+          await page.goto(`${UI}/branch-meetings?tab=evals`);
+          const row = page.locator(`[data-testid="ev-review-row"][data-name="${evName}"]`).first();
+          if (!(await row.waitFor({ timeout: 10000 }).then(() => true).catch(() => false))) return false;
+          const btn = row.getByTestId('ev-approve');
+          if (!(await btn.isVisible().catch(() => false))) return false;
+          await btn.click().catch(() => undefined);
+          await btn.waitFor({ state: 'detached', timeout: 10000 }).catch(() => undefined);
+          return true;
+        };
+        const byRegional = await approveAs(mohamed2.page);
+        const byExec = await approveAs(xp);
+        const xRow = xp.locator(`[data-testid="ev-review-row"][data-name="${evName}"]`).first();
+        await xRow.getByTestId('ev-send').click({ timeout: 10000 }).catch(() => undefined);
+        await xRow.getByTestId('ev-send-confirm').click({ timeout: 10000 }).catch(() => undefined);
+        const evSent = await xRow.locator('[data-testid="ev-status"]', { hasText: 'أُرسل للموظف' })
+          .waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+        const evDb = await runPython(
+          'from apps.branch_meetings.models import EmployeeEvaluation as E; from apps.correspondence.services import can_read; ' +
+            'from apps.correspondence.models import EncryptedAttachment as A; ' +
+            // الاسم المعروض فيه اللقب («د. …»)، والتقييم الوحيد لأحمد في الاختبار.
+            'e = E.objects.get(evaluator__username="ahmed"); ' +
+            'assert e.status == "approved" and e.sent_at and e.correspondence_id, (e.status, e.sent_at); ' +
+            'assert can_read(e.employee, e.correspondence); assert A.objects.filter(correspondence=e.correspondence).count() == 1',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!evDb) console.log(`    لقطة: ${await shot(archivist, 'employee-evals')}`);
+        check('تقييم الموظفين: رئيس القسم يقيّم موظف في فرعه (85) ويبعته للاعتماد، الإقليمي ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة',
+          Boolean(evName) && evFinal === '85' && submitted && byExec && evSent && evDb,
+          `name=${evName} final=${evFinal} submitted=${submitted} regional=${byRegional} exec=${byExec} sent=${evSent} db=${evDb}`);
+      }
     }
 
     section('9) أخطاء الـConsole');

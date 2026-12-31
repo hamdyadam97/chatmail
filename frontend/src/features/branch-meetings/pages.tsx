@@ -54,6 +54,7 @@ import { NoneBadge, NoneEditor, NoneSummary, NoneToggle } from './nothing-new';
 import { ComparePage } from './compare';
 import { ClassVisitsTab } from './class-visits';
 import { MarketersTab } from './marketers';
+import { EmployeeEvalsTab } from './employee-evals';
 import { scoreText, WeekEvalCard } from './week-eval';
 
 export function useBranchMeetingsMeta(enabled = true) {
@@ -800,8 +801,8 @@ function SettingsPanel() {
   );
 }
 
-type Tab = 'overview' | 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'marketers' | 'settings';
-const TABS: Tab[] = ['overview', 'today', 'history', 'report', 'weekly', 'wka', 'classes', 'marketers', 'settings'];
+type Tab = 'overview' | 'today' | 'history' | 'report' | 'weekly' | 'wka' | 'classes' | 'marketers' | 'evals' | 'settings';
+const TABS: Tab[] = ['overview', 'today', 'history', 'report', 'weekly', 'wka', 'classes', 'marketers', 'evals', 'settings'];
 
 export function BranchMeetingsPage() {
   const { data: meta } = useBranchMeetingsMeta();
@@ -821,6 +822,7 @@ export function BranchMeetingsPage() {
     ...(meta?.can_wka ? ([['wka', 'تقييم الفروع (WKA)']] as Array<[Tab, string]>) : []),
     ...(meta?.can_class_visits ? ([['classes', 'زيارات الفصول']] as Array<[Tab, string]>) : []),
     ...(meta?.can_marketers ? ([['marketers', 'المسوقين']] as Array<[Tab, string]>) : []),
+    ...(meta?.can_employee_evals ? ([['evals', 'تقييم الموظفين']] as Array<[Tab, string]>) : []),
     ...(meta?.can_manage ? ([['settings', 'الإعدادات']] as Array<[Tab, string]>) : []),
   ];
   // على الموبايل: التبويب المفتوح يفضل ظاهر في الشريط.
@@ -860,6 +862,7 @@ export function BranchMeetingsPage() {
           {tab === 'wka' && <WkaOverview canConfig={Boolean(meta?.can_wka_config)} canAnalyze={Boolean(meta?.can_wka_analysis)} />}
           {tab === 'classes' && <ClassVisitsTab />}
           {tab === 'marketers' && <MarketersTab />}
+          {tab === 'evals' && <EmployeeEvalsTab />}
           {tab === 'settings' && <SettingsPanel />}
         </div>
       )}

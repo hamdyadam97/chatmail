@@ -451,6 +451,9 @@ class WkaConfig(models.Model):
     # «أرقام المسوقين» (2026-12-23): the weekly figures of each marketer ([{"key", "label"}],
     # empty = the default ones; a key equal to a WKA line shows the marketers' total there).
     marketer_metrics = models.JSONField(default=list, blank=True)
+    # «تقييم الموظفين» (2026-12-31): the evaluation's items ([{"key", "label", "weight"}],
+    # empty = the default ones; the weights add up to 100).
+    employee_criteria = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -740,3 +743,60 @@ class ProgramTarget(models.Model):
     class Meta:
         db_table = "branch_program_targets"
         constraints = [models.UniqueConstraint(fields=["branch", "month"], name="uq_branch_program_target")]
+
+
+EVAL_STATUSES = [
+    ("draft", "مسودة"),
+    ("regional", "بانتظار المدير الإقليمي"),
+    ("executive", "بانتظار المدير التنفيذي"),
+    ("approved", "معتمد"),
+    ("returned", "أُعيد للمقيّم"),
+]
+EVAL_KINDS = [
+    ("staff", "موظف يقيّمه رئيس القسم"),
+    ("head", "رئيس قسم يقيّمه مدير الفرع"),
+]
+
+
+class EmployeeEvaluation(models.Model):
+    """«تقييم الموظفين» (user decision 2026-12-31): once a month a department head
+    evaluates the branch's employees and the branch manager its department heads;
+    the regional manager approves, then the executive director; after the final
+    approval the evaluation goes to the employee as a PDF in a correspondence.
+    The employee sees nothing of it in the system. Scores, notes and the items
+    as they were are sealed (`content_enc`); a return's reason too."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
+    month = models.DateField()  # the first of the month
+    employee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    evaluator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=8, choices=EVAL_KINDS)
+    department = models.CharField(max_length=12, blank=True, default="")  # the head's, for «staff»
+    content_enc = models.BinaryField()
+    status = models.CharField(max_length=10, choices=EVAL_STATUSES, default="draft")
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    regional_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    regional_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    returned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                    related_name="+")
+    returned_at = models.DateTimeField(null=True, blank=True)
+    return_enc = models.BinaryField(null=True, blank=True)
+    file = models.ForeignKey("correspondence.StoredFile", on_delete=models.PROTECT, null=True, blank=True,
+                             related_name="+")
+    correspondence = models.ForeignKey("correspondence.Correspondence", on_delete=models.PROTECT, null=True,
+                                       blank=True, related_name="+")
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                related_name="+")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "branch_employee_evals"
+        constraints = [models.UniqueConstraint(fields=["employee", "month"], name="uq_branch_employee_eval")]
+        indexes = [models.Index(fields=["branch", "month"])]

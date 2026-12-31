@@ -18,8 +18,8 @@ from apps.accounts.models import User
 from apps.branch_audits.services import branch_manager_ids
 from apps.org.models import Branch
 
-from .. import (ai_compare, class_visits, marketers, month_report, services, visits, week_eval, weekly, wka,
-               wka_analysis, wka_spec, wka_submit)
+from .. import (ai_compare, class_visits, employee_evals, marketers, month_report, services, visits, week_eval,
+               weekly, wka, wka_analysis, wka_spec, wka_submit)
 from ..models import (
     DEPARTMENTS,
     FIELD_KINDS,
@@ -228,6 +228,7 @@ class MetaView(APIView):
             "can_wka_analysis": wka.can_analyze(user),
             "can_class_visits": bool(class_visits.branches_for(user)),
             "can_marketers": bool(marketers.branches_for(user)),
+            "can_employee_evals": bool(employee_evals.branches_for(user)),
             "window": {"start": cfg.window_start, "end": cfg.window_end, "remind_before": cfg.remind_before,
                        "close_grace": cfg.close_grace},
             "remote_days": cfg.remote_days,
@@ -1142,3 +1143,78 @@ class MarketerConfigView(APIView):
 
     def put(self, request):
         return Response({"metrics": marketers.save_config(request.user, items=(request.data or {}).get("items"))})
+
+
+def _month_param(raw) -> date:
+    if not raw:
+        return services.month_start(services.local_today())
+    try:
+        return services.month_start(date.fromisoformat(f"{raw}-01"))
+    except ValueError:
+        raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
+
+
+class EmployeeEvalsView(APIView):
+    """GET ?branch=&month=YYYY-MM: the branches the viewer evaluates or approves
+    in (with what waits for them) and one branch's month.
+    POST {branch, month, employee, scores, notes, submit?}: write (and send for approval)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        branches = employee_evals.branches_for(user)
+        listed = [{"id": str(b.id), "name": b.name, "institute": b.institute.name,
+                   "pending": employee_evals.pending_count(user, b)} for b in branches]
+        wanted = request.query_params.get("branch")
+        if wanted:
+            branch = employee_evals.get_branch(user, wanted)
+        elif branches:
+            branch = next((b for b, x in zip(branches, listed) if x["pending"]), branches[0])
+        else:
+            return Response({"branches": [], "page": None})
+        month = _month_param(request.query_params.get("month"))
+        return Response({"branches": listed, "page": employee_evals.page(user, branch, month)})
+
+    def post(self, request):
+        d = request.data or {}
+        branch = employee_evals.get_branch(request.user, d.get("branch"))
+        ev = employee_evals.save(request.user, branch, employee_id=d.get("employee"), month=d.get("month"),
+                                 scores=d.get("scores") or {}, notes=d.get("notes", ""))
+        if d.get("submit"):
+            employee_evals.submit(request.user, ev)
+        return Response(employee_evals.page(request.user, branch, ev.month))
+
+
+class EmployeeEvalActionView(APIView):
+    """POST {action: submit|approve|return|send, reason?}; DELETE: a draft."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, eval_id):
+        ev = employee_evals.get_readable(request.user, eval_id)
+        d = request.data or {}
+        action = d.get("action")
+        if action == "submit":
+            ev = employee_evals.submit(request.user, ev)
+        elif action == "approve":
+            ev = employee_evals.approve(request.user, ev)
+        elif action == "return":
+            ev = employee_evals.return_(request.user, ev, reason=d.get("reason", ""))
+        elif action == "send":
+            ev = employee_evals.send(request.user, ev)
+        else:
+            raise ValidationError({"action": "إجراء غير معروف."})
+        return Response(employee_evals.page(request.user, ev.branch, ev.month))
+
+    def delete(self, request, eval_id):
+        ev = employee_evals.get_readable(request.user, eval_id)
+        branch, month = ev.branch, ev.month
+        employee_evals.delete(request.user, ev)
+        return Response(employee_evals.page(request.user, branch, month))
+
+
+class EmployeeEvalConfigView(APIView):
+    """PUT {items: [{key?, label, weight}]}: the evaluation's items (the executive)."""
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request):
+        return Response({"criteria": employee_evals.save_config(request.user, items=(request.data or {}).get("items"))})

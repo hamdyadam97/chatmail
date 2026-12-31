@@ -118,6 +118,7 @@ export function notificationTarget(n: AppNotification): string {
   if (n.ref_type === 'branch_meeting') return n.ref_id ? `/branch-meetings/${n.ref_id}` : '/branch-meetings';
   if (n.ref_type === 'branch_weekly' && n.ref_id) return `/branch-meetings/weekly/${n.ref_id}`;
   if (n.ref_type === 'branch_wka' && n.ref_id) return `/branch-meetings/wka/${n.ref_id}`;
+  if (n.ref_type === 'employee_eval') return '/branch-meetings?tab=evals';
   if (n.ref_type === 'announcement' && n.ref_id) return `/announcements/${n.ref_id}`;
   if (n.ref_type === 'external_message' && n.ref_id) return `/mail/external/${n.ref_id}`;
   if (n.ref_type === 'reminder' && n.ref_id) return `/reminders/${n.ref_id}`;

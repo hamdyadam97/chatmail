@@ -41,6 +41,7 @@ export interface MeetingMeta {
   can_wka_analysis: boolean;
   can_class_visits: boolean;
   can_marketers: boolean;
+  can_employee_evals?: boolean;
   window: { start: number; end: number; remind_before: number; close_grace: number };
   remote_days: number;
   departments: Array<{ key: Department; label: string }>;
@@ -691,6 +692,75 @@ export const marketersApi = {
     apiFetch<MarketersPage>(`/branch-meetings/marketers/${id}/`, { method: 'PUT', body: { month, week, targets } }),
   saveConfig: (items: Array<{ key?: string; label: string }>) =>
     apiFetch<{ metrics: Array<{ key: string; label: string }> }>('/branch-meetings/marketers/config/', { method: 'PUT', body: { items } }),
+};
+
+export type EvalCriterion = { key: string; label: string; weight: number };
+export type EvalStatus = 'draft' | 'regional' | 'executive' | 'approved' | 'returned';
+export type EmployeeEval = {
+  id: string;
+  month: string;
+  employee: UserRef;
+  evaluator: UserRef;
+  kind: 'staff' | 'head';
+  kind_label: string;
+  department: string;
+  department_label: string;
+  status: EvalStatus;
+  status_label: string;
+  criteria: EvalCriterion[];
+  scores: Record<string, number>;
+  notes: string;
+  final: number | null;
+  grade: string;
+  submitted_at: string | null;
+  regional_by: UserRef | null;
+  regional_at: string | null;
+  approved_by: UserRef | null;
+  approved_at: string | null;
+  returned_by: UserRef | null;
+  returned_at: string | null;
+  return_reason: string;
+  sent_by: UserRef | null;
+  sent_at: string | null;
+  correspondence_id: string | null;
+  can_edit: boolean;
+  can_submit: boolean;
+  can_delete: boolean;
+  can_approve: boolean;
+  can_return: boolean;
+  can_send: boolean;
+};
+export type EmployeeEvalsPage = {
+  branch: { id: string; name: string; institute: string };
+  month: string;
+  open: boolean;
+  role: string | null;
+  role_label: string;
+  can_configure: boolean;
+  criteria: EvalCriterion[];
+  has_regional: boolean;
+  mine: Array<{
+    employee: UserRef & { job_title: string };
+    kind: 'staff' | 'head';
+    kind_label: string;
+    department_label: string;
+    taken: boolean;
+    eval: EmployeeEval | null;
+  }>;
+  review: Array<EmployeeEval & { job_title: string; pending_me: boolean }>;
+};
+
+export const employeeEvalsApi = {
+  get: (branch: string | null, month: string) =>
+    apiFetch<{ branches: Array<{ id: string; name: string; institute: string; pending: number }>; page: EmployeeEvalsPage | null }>(
+      `/branch-meetings/employee-evals/?month=${month}${branch ? `&branch=${branch}` : ''}`),
+  save: (body: { branch: string; month: string; employee: string; scores: Record<string, string>; notes: string; submit: boolean }) =>
+    apiFetch<EmployeeEvalsPage>('/branch-meetings/employee-evals/', { method: 'POST', body }),
+  act: (id: string, action: 'submit' | 'approve' | 'return' | 'send', reason = '') =>
+    apiFetch<EmployeeEvalsPage>(`/branch-meetings/employee-evals/${id}/`, { method: 'POST', body: { action, reason } }),
+  remove: (id: string) => apiFetch<EmployeeEvalsPage>(`/branch-meetings/employee-evals/${id}/`, { method: 'DELETE' }),
+  saveConfig: (items: Array<{ key?: string; label: string; weight: number | string }>) =>
+    apiFetch<{ criteria: EvalCriterion[] }>('/branch-meetings/employee-evals/config/', { method: 'PUT', body: { items } }),
 };
 
 export const classVisitsApi = {

@@ -108,6 +108,9 @@ TITLES = {
     "branch_wka_submitted": "سلّم مدير الفرع تقييم WKA الشهري بتوقيع التعهد",
     "branch_wka_reopened": "أعاد المدير التنفيذي فتح تقييم WKA لفرعك للتعديل",
     "branch_week_low": "تقييم الأسبوع لفرع نزل تحت الحد أو بيقل أسبوعين ورا بعض — راجع التقرير الأسبوعي",
+    "employee_eval_pending": "تقييم موظف بانتظار اعتمادك",
+    "employee_eval_returned": "أُعيد إليك تقييم موظف للتعديل — راجع سبب الإرجاع",
+    "employee_eval_approved": "اعتُمد تقييم موظف قيّمته نهائيًا — يمكن إرساله للموظف",
     # Push-only (no notification row per chat message — the chat sidebar shows unread).
     "new_message": "رسالة محادثة جديدة",
 }
@@ -143,6 +146,8 @@ def app_url(ref_type: str, ref_id) -> str:
         return f"/branch-meetings/weekly/{ref_id}"
     if ref_type == "branch_wka" and ref_id:
         return f"/branch-meetings/wka/{ref_id}"
+    if ref_type == "employee_eval":
+        return "/branch-meetings?tab=evals"
     if ref_type == "task_order" and ref_id:
         return f"/task-orders/{ref_id}"
     if ref_type == "announcement" and ref_id:
