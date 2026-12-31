@@ -257,3 +257,20 @@ def test_login_name_ignores_letter_case(people, settings, user_factory):
     h_admin = auth_headers(login(APIClient(), "la_admin").json()["access"])
     r = APIClient().post("/api/v1/users/", {"username": "LA_Emp", "first_name": "x"}, format="json", **h_admin)
     assert r.status_code == 400 and "username" in r.json()
+
+
+def test_an_unused_request_that_ran_out_does_not_lock_the_employee_out(people, mails):
+    """2026-12-31: an unused request stayed «pending» past its 30 minutes, and every
+    later login handed it back — «انتهت صلاحية طلب الدخول» on every try."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    first = login(APIClient(), "la_emp").json()
+    LoginApproval.objects.filter(user=people["emp"]).update(expires_at=timezone.now() - timedelta(minutes=1))
+    again = login(APIClient(), "la_emp").json()
+    assert again["approval_required"] and again["approval_token"] != first["approval_token"]
+    r = APIClient().post(f"{AUTH}login/code/send/", {"approval_token": again["approval_token"], "to": "admin"},
+                         format="json")
+    assert r.status_code in (200, 204), r.content
+    assert LoginApproval.objects.filter(user=people["emp"], status="expired").count() == 1

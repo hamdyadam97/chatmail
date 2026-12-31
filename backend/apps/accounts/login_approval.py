@@ -129,7 +129,12 @@ def start(user, request) -> LoginApproval:
     and whichever response the browser applies last holds the same token."""
     from .api.services import parse_device_info
 
-    existing = LoginApproval.objects.filter(user=user, status="pending").first()
+    # An unused request outlives its 30 minutes as "pending" until someone lists
+    # them (pending()); reusing it locked the employee out — every login handed
+    # back the dead request and «انتهت صلاحية طلب الدخول» (2026-12-31). Retire it.
+    now = timezone.now()
+    LoginApproval.objects.filter(user=user, status="pending", expires_at__lte=now).update(status="expired")
+    existing = LoginApproval.objects.filter(user=user, status="pending", expires_at__gt=now).first()
     if existing is not None:
         return existing
     code = f"{secrets.randbelow(10**6):06d}"
