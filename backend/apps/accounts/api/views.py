@@ -109,8 +109,12 @@ def _new_browser_device(user, request) -> tuple[TrustedDevice, str]:
 def _complete_login(user, request) -> Response:
     """After all credential checks: a known browser (or approvals off) gets a
     session; a new browser gets a login-approval challenge instead."""
+    from apps.org import sandbox
+
     device = login_approval.known_device(user, request)
-    if device is None and login_approval.enabled():
+    # The store-review account cannot get a device code from an administrator;
+    # it sees nothing real (apps/org/sandbox.py), so it skips the check.
+    if device is None and login_approval.enabled() and not sandbox.is_sandbox(user):
         approval = login_approval.start(user, request)
         return Response({
             "approval_required": True,

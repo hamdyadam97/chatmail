@@ -59,7 +59,7 @@ def _active_memberships():
     today = timezone.localdate()
     return EmployeeMembership.objects.filter(user__is_active=True).filter(
         Q(ended_on__isnull=True) | Q(ended_on__gte=today)
-    )
+    ).exclude(user__memberships__institute__is_sandbox=True)  # the store-review sandbox gets none
 
 
 def _membership_unit(m):
@@ -93,6 +93,10 @@ def resolve_audience(*, publisher, target_type, unit, user_ids) -> list[str]:
         )
         if found != set(ids):
             raise ValidationError({"user_ids": "موظف غير معروف أو معطّل."})
+        from apps.org import sandbox
+
+        if set(ids) & sandbox.sandbox_user_ids():
+            raise ValidationError({"user_ids": sandbox.CROSS_TEXT})
         audience = ids
     elif target_type == "department":
         audience = memberships.filter(department=unit).values_list("user_id", flat=True)

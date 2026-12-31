@@ -5,3 +5,8 @@ class OrgConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.org"
     label = "org"
+
+    def ready(self):
+        from . import sandbox
+
+        sandbox.connect()

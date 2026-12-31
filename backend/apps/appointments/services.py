@@ -228,12 +228,12 @@ def _is_free(host, start_at, *, exclude_id=None) -> bool:
 
 
 def hosts(viewer) -> list[BookingProfile]:
-    return list(
-        BookingProfile.objects.select_related("user")
-        .filter(enabled=True, user__is_active=True, user__purged_at__isnull=True)
-        .exclude(user=viewer)
-        .order_by("user__full_name")
-    )
+    from apps.org import sandbox
+
+    qs = (BookingProfile.objects.select_related("user")
+          .filter(enabled=True, user__is_active=True, user__purged_at__isnull=True)
+          .exclude(user=viewer))
+    return list(sandbox.same_side(viewer, qs, field="user_id").order_by("user__full_name"))
 
 
 def get_host(host_id) -> User:
@@ -290,7 +290,10 @@ def _lock(host):
 
 
 def request(requester, host_id, kind: str, subject: str, start_at) -> Appointment:
+    from apps.org import sandbox
+
     host = get_host(host_id)
+    sandbox.check_together([requester.id, host.id])
     if host.id == requester.id:
         raise ValidationError({"host_id": "لا تطلب موعدًا مع نفسك."})
     profile = profile_for(host)

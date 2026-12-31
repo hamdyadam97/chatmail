@@ -189,6 +189,9 @@ class UserDirectoryView(APIView):
             # Senior positions first (the admin's order), then by name.
             .order_by(F("position__sort_order").asc(nulls_last=True), "full_name", "username")
         )
+        from apps.org import sandbox
+
+        users = sandbox.same_side(request.user, users)  # the store-review sandbox and staff never see each other
         return Response(DirectoryUserSerializer(users, many=True).data)
 
     def post(self, request):

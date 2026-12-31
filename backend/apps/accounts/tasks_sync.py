@@ -112,6 +112,7 @@ def build_payload(user_ids=None) -> tuple[dict, int]:
     people, skipped = [], 0
     users = User.objects.select_related("position").order_by("username")
     users = users.filter(purged_at__isnull=True) if user_ids is None else users.filter(id__in=list(user_ids))
+    users = users.exclude(memberships__institute__is_sandbox=True)  # the store-review sandbox stays here
     for user in users:
         email = address_for(user)
         if not email:

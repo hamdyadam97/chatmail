@@ -259,6 +259,9 @@ def _load_recipients(requester, to_ids, cc_ids, bcc_ids, *, require_to: bool) ->
         raise ValidationError({"cc_user_ids": "لا يتكرر المستلم في «إلى» و«نسخة»."})
     if len(all_ids) > MAX_RECIPIENTS:
         raise ValidationError({"to_user_ids": f"الحد الأقصى {MAX_RECIPIENTS} مستلمًا."})
+    from apps.org import sandbox
+
+    sandbox.check_together([requester.id, *all_ids])  # the store-review account stays on its side
     if str(requester.id) in all_ids:
         raise ValidationError({"to_user_ids": "لا يمكن إرسال المراسلة إلى نفسك."})
     users = {str(u.id): u for u in User.objects.filter(id__in=all_ids, is_active=True)}

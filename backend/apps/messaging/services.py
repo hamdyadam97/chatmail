@@ -94,6 +94,9 @@ def create_conversation(*, requester, type: str, member_user_ids: list, title: s
     users = list(User.objects.filter(id__in=ids, is_active=True))
     if len(users) != len(set(ids)):
         raise ValidationError({"member_user_ids": "Unknown or inactive user in member list."})
+    from apps.org import sandbox
+
+    sandbox.check_together([requester.id, *ids])
 
     if type == "dm":
         existing = _find_active_dm(requester, users[0])
@@ -158,6 +161,9 @@ def add_members(*, conversation, actor_membership, user_ids) -> list:
         raise PermissionDenied("dm conversations cannot have members added.")
     _forbid_correspondence_membership_change(conversation)
     users = list(User.objects.filter(id__in=user_ids, is_active=True))
+    from apps.org import sandbox
+
+    sandbox.check_together([actor_membership.user_id, *[u.id for u in users]])
     existing = {
         str(m.user_id)
         for m in ConversationMember.objects.filter(

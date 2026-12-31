@@ -1024,6 +1024,11 @@ class WorkflowListCreateView(APIView):
             qs = qs.filter(is_active=True)
         if request.query_params.get("signable") in ("0", "1"):
             qs = qs.filter(signable=request.query_params["signable"] == "1")
+        from apps.org import sandbox
+
+        # Request types name their approvers: each side sees only its own types.
+        qs = qs.filter(institute__is_sandbox=True) if sandbox.is_sandbox(request.user) \
+            else qs.exclude(institute__is_sandbox=True)
         return Response([_workflow_dict(w) for w in qs])
 
     def post(self, request):

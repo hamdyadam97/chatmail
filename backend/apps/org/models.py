@@ -29,6 +29,9 @@ class Institute(models.Model):
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=32, unique=True)  # used in reference numbers
     is_active = models.BooleanField(default=True)
+    # The store-review sandbox (2026-12-30): its people and the real ones never
+    # see or reach each other — see apps/org/sandbox.py.
+    is_sandbox = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

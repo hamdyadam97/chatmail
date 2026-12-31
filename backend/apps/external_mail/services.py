@@ -97,7 +97,9 @@ def resolve(address: str):
             own = ExternalMailbox.objects.filter(user=user).first()
             if own is not None and own.local_part and own.local_part != lp:
                 user = None  # renamed: the username is no longer an address
-    if user is None or not user.is_active or not mailbox_for(user).receiving_enabled:
+    from apps.org import sandbox
+
+    if user is None or not user.is_active or not mailbox_for(user).receiving_enabled or sandbox.is_sandbox(user):
         raise UnknownRecipient(address)
     return user
 
@@ -144,7 +146,8 @@ def set_image_sender(user, address: str, allow: bool) -> list[str]:
 def recipients_map_lines() -> list[str]:
     """For Postfix relay_recipient_maps: every address that may receive."""
     lines = []
-    users = User.objects.filter(is_active=True).select_related("external_mailbox")
+    users = (User.objects.filter(is_active=True).select_related("external_mailbox")
+             .exclude(memberships__institute__is_sandbox=True))  # the store-review sandbox gets no mail
     for user in users:
         mb = getattr(user, "external_mailbox", None)
         if mb is not None and not mb.receiving_enabled:
@@ -503,6 +506,10 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
 
     if not sending_configured():
         raise ValidationError({"detail": "الإرسال الخارجي غير مُعد على هذا الخادم."})
+    from apps.org import sandbox
+
+    if sandbox.is_sandbox(user):
+        raise PermissionDenied("البريد الخارجي غير متاح للحساب التجريبي.")
     if not mailbox_for(user).sending_enabled:
         raise PermissionDenied("الإرسال للخارج غير مفعّل لحسابك — اطلبه من مسؤول النظام.")
     address = address_for(user)
