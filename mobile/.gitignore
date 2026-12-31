@@ -47,3 +47,6 @@ yarn-error.*
 google-services.json
 # Firebase service-account keys are secrets: never in the repo
 *firebase-adminsdk*.json
+
+# EAS local signing credentials (written by scripts/build-store.sh, removed after)
+credentials.json

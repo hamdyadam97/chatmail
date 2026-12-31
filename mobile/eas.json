@@ -13,7 +13,8 @@
       "channel": "production",
       "environment": "production",
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "credentialsSource": "local"
       }
     },
     "appgallery": {
