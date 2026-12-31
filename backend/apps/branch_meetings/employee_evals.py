@@ -6,14 +6,18 @@
   holds it. New ones for this month or the one before.
 * Each item of the form (set by the executive director, weights adding up to
   100) gets a score out of 100; the final is the weighted mean.
-* Submitted: the branch's regional manager approves, then the executive
-  director (no regional manager: straight to the executive). Either returns it
-  to the evaluator with a written reason; the evaluator edits and submits again.
+* Submitted: a head's evaluation goes to the branch manager first (2026-12-31,
+  «لازم يعتمد مدير الفرع»); then the branch's regional manager, then the
+  executive director. A missing step is skipped (no regional manager: straight
+  to the executive), and the branch manager's own evaluations of the heads
+  start at the regional manager. Whoever it waits on can return it to the
+  evaluator with a written reason; the evaluator edits and submits again.
 * After the final approval the executive or the evaluator sends it to the
   employee: a PDF in a correspondence. The employee sees nothing else of it.
 
 Who reads an evaluation: its evaluator, and once submitted the branch's
-regional managers, the executives and the system administrators. Scores, notes
+manager (a head's evaluations), its regional managers, the executives and the
+system administrators. Scores, notes
 and the items as they stood are sealed; notifications carry fixed titles and
 the audit flags and counts.
 """
@@ -70,8 +74,48 @@ def role_of(user, branch) -> str | None:
     return None
 
 
+def is_manager(user, branch) -> bool:
+    return str(branch.id) in s.managed_branch_ids(user)
+
+
 def is_approver(user, branch) -> bool:
-    return str(branch.id) in s.regional_branch_ids(user) or s.is_executive(user)
+    return is_manager(user, branch) or str(branch.id) in s.regional_branch_ids(user) or s.is_executive(user)
+
+
+def _waits_on(user, ev) -> bool:
+    """The evaluation is at a step this user approves."""
+    return ((ev.status == "manager" and is_manager(user, ev.branch))
+            or (ev.status == "regional" and str(ev.branch_id) in s.regional_branch_ids(user))
+            or (ev.status == "executive" and s.is_executive(user)))
+
+
+def _next_step(ev, actor, after: str):
+    """(status, recipients) of the first step after `after` that has someone other than the actor."""
+    me = str(actor.id)
+    steps = ["manager", "regional", "executive"]
+    for step in steps[steps.index(after) + 1:] if after in steps else steps:
+        if step == "manager":
+            if ev.kind != "staff":
+                continue
+            to = [u for u in branch_manager_ids(ev.branch) if u != me]
+        elif step == "regional":
+            to = [u for u in s.regional_ids(ev.branch) if u != me]
+        else:
+            to = [u for u in executive_ids() if u != me]
+        if to or step == "executive":
+            return step, to
+    return "executive", []
+
+
+def chain(kind: str, branch) -> str:
+    """«مدير الفرع ← المدير الإقليمي ← المدير التنفيذي» — who approves an evaluation of this kind."""
+    names = []
+    if kind == "staff" and branch_manager_ids(branch):
+        names.append("مدير الفرع")
+    if s.regional_ids(branch):
+        names.append("المدير الإقليمي")
+    names.append("المدير التنفيذي")
+    return " ← ".join(names)
 
 
 def branches_for(user) -> list:
@@ -125,7 +169,9 @@ def can_read(user, ev) -> bool:
         return True
     if ev.status == "draft":
         return False
-    return is_approver(user, ev.branch) or w.is_admin(user)
+    if is_manager(user, ev.branch) and ev.kind == "staff":
+        return True
+    return (str(ev.branch_id) in s.regional_branch_ids(user) or s.is_executive(user)) or w.is_admin(user)
 
 
 def get_readable(user, eval_id) -> EmployeeEvaluation:
@@ -257,8 +303,8 @@ def eval_dict(ev, viewer, now=None) -> dict:
     content = content_of(ev)
     final = final_of(content)
     mine = ev.evaluator_id == viewer.id
-    branch_approver = str(ev.branch_id) in s.regional_branch_ids(viewer)
     executive = s.is_executive(viewer)
+    waits = _waits_on(viewer, ev)
     return {
         "id": str(ev.id),
         "month": ev.month.strftime("%Y-%m"),
@@ -276,6 +322,7 @@ def eval_dict(ev, viewer, now=None) -> dict:
         "final": final,
         "grade": grade(final),
         "submitted_at": _iso(ev.submitted_at),
+        "manager_by": _ref(ev.manager_by), "manager_at": _iso(ev.manager_at),
         "regional_by": _ref(ev.regional_by), "regional_at": _iso(ev.regional_at),
         "approved_by": _ref(ev.approved_by), "approved_at": _iso(ev.approved_at),
         "returned_by": _ref(ev.returned_by), "returned_at": _iso(ev.returned_at),
@@ -285,22 +332,21 @@ def eval_dict(ev, viewer, now=None) -> dict:
         "can_edit": mine and ev.status in ("draft", "returned"),
         "can_submit": mine and ev.status in ("draft", "returned") and final is not None,
         "can_delete": mine and ev.status == "draft",
-        "can_approve": (ev.status == "regional" and branch_approver) or (ev.status == "executive" and executive),
-        "can_return": (ev.status == "regional" and (branch_approver or executive))
-                      or (ev.status == "executive" and executive),
+        "can_approve": waits,
+        # The executive can also send it back while it waits on the regional manager.
+        "can_return": waits or (ev.status == "regional" and executive),
         "can_send": ev.status == "approved" and ev.sent_at is None and (mine or executive),
     }
 
 
-def _pending_for(user, ev) -> bool:
-    return ((ev.status == "regional" and str(ev.branch_id) in s.regional_branch_ids(user))
-            or (ev.status == "executive" and s.is_executive(user)))
+_pending_for = _waits_on
 
 
 def pending_count(user, branch) -> int:
     if not is_approver(user, branch):
         return 0
-    return sum(1 for ev in EmployeeEvaluation.objects.filter(branch=branch, status__in=("regional", "executive"))
+    return sum(1 for ev in EmployeeEvaluation.objects.select_related("branch")
+               .filter(branch=branch, status__in=("manager", "regional", "executive"))
                if _pending_for(user, ev))
 
 
@@ -308,8 +354,8 @@ def page(user, branch, month: date, now=None) -> dict:
     month = s.month_start(month)
     role = role_of(user, branch)
     rows = list(EmployeeEvaluation.objects.filter(branch=branch, month=month)
-                .select_related("branch", "employee", "evaluator", "regional_by", "approved_by", "returned_by",
-                                "sent_by"))
+                .select_related("branch", "employee", "evaluator", "manager_by", "regional_by", "approved_by",
+                                "returned_by", "sent_by"))
     by_employee = {str(ev.employee_id): ev for ev in rows}
     people = evaluable(user, branch, month)
     titles = job_titles(branch, list(people) + [str(ev.employee_id) for ev in rows])
@@ -326,6 +372,7 @@ def page(user, branch, month: date, now=None) -> dict:
             "kind_label": KIND_LABEL[kind],
             "department_label": DEPT_LABEL.get(dept, ""),
             "taken": taken,
+            "chain": chain(kind, branch),
             "eval": None if ev is None or taken else eval_dict(ev, user, now),
         })
     # Evaluations the viewer wrote whose employee left their list (a role changed) still show.
@@ -335,11 +382,11 @@ def page(user, branch, month: date, now=None) -> dict:
             mine.append({"employee": {**_ref(ev.employee), "job_title": titles.get(str(ev.employee_id), "")},
                          "kind": ev.kind, "kind_label": KIND_LABEL.get(ev.kind, ""),
                          "department_label": DEPT_LABEL.get(ev.department, ""), "taken": False,
-                         "eval": eval_dict(ev, user, now)})
+                         "chain": chain(ev.kind, branch), "eval": eval_dict(ev, user, now)})
     review = []
     if is_approver(user, branch) or w.is_admin(user):
-        order = {"regional": 0, "executive": 1, "returned": 2, "approved": 3}
-        for ev in sorted((r for r in rows if r.status != "draft" and r.evaluator_id != user.id),
+        order = {"manager": 0, "regional": 1, "executive": 2, "returned": 3, "approved": 4}
+        for ev in sorted((r for r in rows if r.evaluator_id != user.id and can_read(user, r)),
                          key=lambda r: (0 if _pending_for(user, r) else 1, order.get(r.status, 9), r.employee.shown_name)):
             review.append({**eval_dict(ev, user, now), "job_title": titles.get(str(ev.employee_id), ""),
                            "pending_me": _pending_for(user, ev)})
@@ -415,14 +462,13 @@ def submit(user, ev, now=None) -> EmployeeEvaluation:
             raise s.Conflict("التقييم اتبعت للاعتماد بالفعل.")
         if final_of(content_of(ev)) is None:
             raise ValidationError({"scores": "حط درجة لكل بند الأول."})
-        regionals = [u for u in s.regional_ids(ev.branch) if u != str(user.id)]
         again = ev.status == "returned"
-        ev.status = "regional" if regionals else "executive"
+        ev.status, to = _next_step(ev, user, "draft")
         ev.submitted_at = now
+        ev.manager_by, ev.manager_at = None, None
         ev.regional_by, ev.regional_at = None, None
         ev.returned_by, ev.returned_at, ev.return_enc = None, None, None
         ev.save()
-    to = regionals if regionals else [u for u in executive_ids() if u != str(user.id)]
     notify(to, "employee_eval_pending", ref_type=REF, ref_id=ev.id, actor=user)
     log(actor=user, action="employee_eval_submitted", target_type=REF, target_id=ev.id,
         metadata={"to": ev.status, "again": again})
@@ -433,18 +479,20 @@ def approve(user, ev, now=None) -> EmployeeEvaluation:
     now = now or s._now()
     with transaction.atomic():
         ev = _locked_row(ev)
-        if ev.status == "regional" and str(ev.branch_id) in s.regional_branch_ids(user):
-            ev.status, ev.regional_by, ev.regional_at = "executive", user, now
-            stage = "regional"
-        elif ev.status == "executive" and s.is_executive(user):
-            ev.status, ev.approved_by, ev.approved_at = "approved", user, now
-            stage = "executive"
-        else:
+        if not _waits_on(user, ev):
             raise PermissionDenied("التقييم مش بانتظار اعتمادك.")
+        stage, to = ev.status, []
+        if stage == "manager":
+            ev.manager_by, ev.manager_at = user, now
+            ev.status, to = _next_step(ev, user, "manager")
+        elif stage == "regional":
+            ev.regional_by, ev.regional_at = user, now
+            ev.status, to = _next_step(ev, user, "regional")
+        else:
+            ev.status, ev.approved_by, ev.approved_at = "approved", user, now
         ev.save()
-    if stage == "regional":
-        notify([u for u in executive_ids() if u != str(user.id)], "employee_eval_pending",
-               ref_type=REF, ref_id=ev.id, actor=user)
+    if stage != "executive":
+        notify(to, "employee_eval_pending", ref_type=REF, ref_id=ev.id, actor=user)
     else:
         notify([str(ev.evaluator_id)], "employee_eval_approved", ref_type=REF, ref_id=ev.id, actor=user)
     log(actor=user, action="employee_eval_approved", target_type=REF, target_id=ev.id, metadata={"stage": stage})
@@ -458,9 +506,7 @@ def return_(user, ev, *, reason: str, now=None) -> EmployeeEvaluation:
     now = now or s._now()
     with transaction.atomic():
         ev = _locked_row(ev)
-        regional = str(ev.branch_id) in s.regional_branch_ids(user)
-        if not ((ev.status == "regional" and (regional or s.is_executive(user)))
-                or (ev.status == "executive" and s.is_executive(user))):
+        if not (_waits_on(user, ev) or (ev.status == "regional" and s.is_executive(user))):
             raise PermissionDenied("التقييم مش بانتظار اعتمادك.")
         stage = ev.status
         ev.status, ev.returned_by, ev.returned_at = "returned", user, now
@@ -515,6 +561,8 @@ def send(user, ev, now=None) -> EmployeeEvaluation:
             criteria=content["criteria"], scores=content["scores"], notes=content["notes"],
             final=final, grade=grade(final),
             trail=[("قيّمه", ev.evaluator.shown_name, _day(ev.submitted_at) if ev.submitted_at else ""),
+                   *([("اعتمده مدير الفرع", ev.manager_by.shown_name, _day(ev.manager_at))]
+                     if ev.manager_by_id else []),
                    *([("اعتمده المدير الإقليمي", ev.regional_by.shown_name, _day(ev.regional_at))]
                      if ev.regional_by_id else []),
                    ("اعتمده المدير التنفيذي", ev.approved_by.shown_name if ev.approved_by_id else "",

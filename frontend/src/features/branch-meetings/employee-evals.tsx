@@ -19,6 +19,7 @@ import { monthLabel, tone } from './wka';
 const FIELD = 'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm';
 const STATUS_TONE: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-700',
+  manager: 'bg-amber-50 text-amber-800',
   regional: 'bg-amber-50 text-amber-800',
   executive: 'bg-amber-50 text-amber-800',
   returned: 'bg-red-50 text-red-700',
@@ -62,6 +63,7 @@ function EvalSummary({ ev }: { ev: EmployeeEval }) {
       {ev.notes && <p className="whitespace-pre-line rounded-lg bg-gray-50 p-3 text-gray-800">{ev.notes}</p>}
       <ul className="space-y-0.5 text-xs text-gray-500">
         {ev.submitted_at && <li>قيّمه {ev.evaluator.full_name} — {day(ev.submitted_at)}</li>}
+        {ev.manager_by && <li>اعتمده مدير الفرع {ev.manager_by.full_name} — {day(ev.manager_at)}</li>}
         {ev.regional_by && <li>اعتمده المدير الإقليمي {ev.regional_by.full_name} — {day(ev.regional_at)}</li>}
         {ev.approved_by && <li>اعتمده المدير التنفيذي {ev.approved_by.full_name} — {day(ev.approved_at)}</li>}
         {ev.sent_by && (
@@ -157,7 +159,7 @@ function EvalForm({ page, row, onDone }: { page: EmployeeEvalsPage; row: Employe
         </span>
       </div>
       <p className="text-xs text-gray-500">
-        بعد الإرسال: {page.has_regional ? 'المدير الإقليمي يعتمد، ثم المدير التنفيذي.' : 'المدير التنفيذي يعتمد.'} التقييم ما بيتعدلش إلا لو اترجع لك.
+        بعد الإرسال يعتمده: {row.chain}. التقييم ما بيتعدلش إلا لو اترجع لك.
       </p>
       {save.error && <p className="text-sm text-red-600">{toUserMessage(save.error, 'تعذر الحفظ')}</p>}
     </div>
@@ -180,7 +182,7 @@ function EvalActions({ ev, onDone }: { ev: EmployeeEval; onDone: (p: EmployeeEva
       <div className="flex flex-wrap gap-2">
         {ev.can_approve && (
           <Button size="sm" onClick={() => act.mutate('approve')} disabled={act.isPending} data-testid="ev-approve">
-            {ev.status === 'regional' ? 'اعتماد وإحالة للمدير التنفيذي' : 'اعتماد نهائي'}
+            {ev.status === 'executive' ? 'اعتماد نهائي' : 'اعتماد وإحالة'}
           </Button>
         )}
         {ev.can_return && !returning && (

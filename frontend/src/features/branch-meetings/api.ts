@@ -695,7 +695,7 @@ export const marketersApi = {
 };
 
 export type EvalCriterion = { key: string; label: string; weight: number };
-export type EvalStatus = 'draft' | 'regional' | 'executive' | 'approved' | 'returned';
+export type EvalStatus = 'draft' | 'manager' | 'regional' | 'executive' | 'approved' | 'returned';
 export type EmployeeEval = {
   id: string;
   month: string;
@@ -713,6 +713,8 @@ export type EmployeeEval = {
   final: number | null;
   grade: string;
   submitted_at: string | null;
+  manager_by: UserRef | null;
+  manager_at: string | null;
   regional_by: UserRef | null;
   regional_at: string | null;
   approved_by: UserRef | null;
@@ -745,6 +747,7 @@ export type EmployeeEvalsPage = {
     kind_label: string;
     department_label: string;
     taken: boolean;
+    chain: string;
     eval: EmployeeEval | null;
   }>;
   review: Array<EmployeeEval & { job_title: string; pending_me: boolean }>;

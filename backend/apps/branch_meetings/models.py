@@ -747,6 +747,7 @@ class ProgramTarget(models.Model):
 
 EVAL_STATUSES = [
     ("draft", "مسودة"),
+    ("manager", "بانتظار مدير الفرع"),
     ("regional", "بانتظار المدير الإقليمي"),
     ("executive", "بانتظار المدير التنفيذي"),
     ("approved", "معتمد"),
@@ -761,7 +762,8 @@ EVAL_KINDS = [
 class EmployeeEvaluation(models.Model):
     """«تقييم الموظفين» (user decision 2026-12-31): once a month a department head
     evaluates the branch's employees and the branch manager its department heads;
-    the regional manager approves, then the executive director; after the final
+    a head's evaluation is approved by the branch manager first (2026-12-31, «لازم
+    يعتمد مدير الفرع»), then the regional manager, then the executive director; after the final
     approval the evaluation goes to the employee as a PDF in a correspondence.
     The employee sees nothing of it in the system. Scores, notes and the items
     as they were are sealed (`content_enc`); a return's reason too."""
@@ -776,6 +778,9 @@ class EmployeeEvaluation(models.Model):
     content_enc = models.BinaryField()
     status = models.CharField(max_length=10, choices=EVAL_STATUSES, default="draft")
     submitted_at = models.DateTimeField(null=True, blank=True)
+    manager_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+    manager_at = models.DateTimeField(null=True, blank=True)
     regional_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                     related_name="+")
     regional_at = models.DateTimeField(null=True, blank=True)

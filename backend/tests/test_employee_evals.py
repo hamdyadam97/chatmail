@@ -1,6 +1,6 @@
 """«تقييم الموظفين» — a department head evaluates the branch's employees, the branch
-manager its heads; the regional manager approves, then the executive; either
-returns with a reason; after the final approval the executive or the evaluator
+manager its heads; a head's evaluation goes to the branch manager, then the
+regional manager, then the executive; whoever it waits on returns it with a reason; after the final approval the executive or the evaluator
 sends it to the employee as a PDF in a correspondence. Sealed throughout."""
 import pytest
 
@@ -77,15 +77,27 @@ def test_the_flow_sealed_and_sent(api_client, org, clock):
     assert "ملتزم".encode() not in bytes(ev.content_enc) and b"attendance" not in bytes(ev.content_enc)
     # A draft is the evaluator's own; incomplete scores cannot be sent.
     assert _page(api_client, org, "bm_rm")["review"] == []
+    assert _page(api_client, org, "bm_mgr")["review"] == []
     assert api_client.post(f"{EV}{ev.id}/", {"action": "approve"}, format="json", **h["bm_rm"]).status_code == 403
     assert _act(api_client, org, "bm_fin", ev.id, "submit").status_code == 400
     assert _save(api_client, org, "bm_fin", clerk, scores={**FULL, "quality": 120}).status_code == 400
     page = _save(api_client, org, "bm_fin", clerk, submit=True).json()
-    mine = next(r for r in page["mine"] if r["employee"]["username"] == "bm_clerk")["eval"]
-    assert mine["status"] == "regional" and mine["final"] == 90.0 and mine["grade"] == "ممتاز"
-    assert Notification.objects.filter(user=org["rm"], kind="employee_eval_pending").count() == 1
-    # Sent: no more edits; the executive waits for the regional manager.
+    row = next(r for r in page["mine"] if r["employee"]["username"] == "bm_clerk")
+    mine = row["eval"]
+    assert row["chain"] == "مدير الفرع ← المدير الإقليمي ← المدير التنفيذي"
+    # The branch manager first (2026-12-31 «لازم يعتمد مدير الفرع»).
+    assert mine["status"] == "manager" and mine["final"] == 90.0 and mine["grade"] == "ممتاز"
+    assert Notification.objects.filter(user=org["mgr"], kind="employee_eval_pending").count() == 1
+    assert not Notification.objects.filter(user=org["rm"], kind="employee_eval_pending").exists()
+    # Sent: no more edits; the regional manager and the executive wait for the branch manager.
     assert _save(api_client, org, "bm_fin", clerk).status_code == 409
+    assert _act(api_client, org, "bm_rm", ev.id, "approve").status_code == 403
+    assert _act(api_client, org, "bm_exec", ev.id, "approve").status_code == 403
+    review = _page(api_client, org, "bm_mgr")["review"][0]
+    assert review["pending_me"] and review["can_approve"] and review["can_return"]
+    assert _act(api_client, org, "bm_mgr", ev.id, "approve").status_code == 200
+    assert Notification.objects.filter(user=org["rm"], kind="employee_eval_pending").count() == 1
+    assert _act(api_client, org, "bm_mgr", ev.id, "approve").status_code == 403
     assert _act(api_client, org, "bm_exec", ev.id, "approve").status_code == 403
     # The regional manager returns it with a reason; the evaluator edits and sends again.
     assert _act(api_client, org, "bm_rm", ev.id, "return", reason="").status_code == 400
@@ -95,7 +107,10 @@ def test_the_flow_sealed_and_sent(api_client, org, clock):
     mine = next(r for r in _page(api_client, org, "bm_fin")["mine"] if r["employee"]["username"] == "bm_clerk")["eval"]
     assert mine["return_reason"] == "راجع درجة التعاون" and mine["can_edit"]
     _save(api_client, org, "bm_fin", clerk, scores={**FULL, "teamwork": 75}, submit=True)
-    # Regional, then the executive.
+    # Sent again: back to the branch manager, then regional, then the executive.
+    ev.refresh_from_db()
+    assert ev.status == "manager" and ev.manager_by is None
+    assert _act(api_client, org, "bm_mgr", ev.id, "approve").status_code == 200
     review = _page(api_client, org, "bm_rm")["review"][0]
     assert review["pending_me"] and review["can_approve"] and review["final"] == 86.0
     assert _act(api_client, org, "bm_rm", ev.id, "approve").status_code == 200
@@ -104,7 +119,8 @@ def test_the_flow_sealed_and_sent(api_client, org, clock):
     assert _act(api_client, org, "bm_exec", ev.id, "approve").status_code == 200
     assert Notification.objects.filter(user=org["fin"], kind="employee_eval_approved").count() == 1
     ev.refresh_from_db()
-    assert ev.status == "approved" and ev.regional_by == org["rm"] and ev.approved_by == org["ex"]
+    assert ev.status == "approved" and ev.manager_by == org["mgr"] and ev.regional_by == org["rm"]
+    assert ev.approved_by == org["ex"]
     # The system admin reads; the employee does not.
     assert _page(api_client, org, "bm_admin")["review"][0]["status"] == "approved"
     assert api_client.post(f"{EV}{ev.id}/", {"action": "send"}, format="json", **h["bm_clerk"]).status_code == 403
@@ -131,7 +147,10 @@ def test_no_regional_goes_to_the_executive_and_drafts_delete(api_client, org, cl
     UserRoleAssignment.objects.filter(user=org["rm"]).update(expires_at=timezone.now() - timedelta(days=1))
     page = _save(api_client, org, "bm_mgr", org["mkt"], submit=True).json()
     ev = next(r for r in page["mine"] if r["employee"]["username"] == "bm_mkt")["eval"]
+    # The manager's own evaluation of a head skips the manager step; no regional: the executive.
     assert ev["status"] == "executive" and ev["kind"] == "head"
+    # A head's evaluation by the manager is not for the other heads to read.
+    assert _page(api_client, org, "bm_fin")["review"] == []
     assert _act(api_client, org, "bm_exec", ev["id"], "approve").status_code == 200
     _save(api_client, org, "bm_fin", _clerk(org))
     draft = EmployeeEvaluation.objects.get(employee=_clerk(org))

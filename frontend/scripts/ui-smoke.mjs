@@ -4027,7 +4027,7 @@ async function main() {
         mkScore === '100%' && mkHint.includes('2'), `score=${mkScore} hint=${mkHint}`);
 
       // «تقييم الموظفين» (2026-12-31): أحمد (رئيس القسم المالي) يقيّم موظف في فرعه (90/80/70/100/85 = 85 «جيد جدًا»)
-      // ويبعته للاعتماد؛ الإقليمي (لو للفرع إقليمي) ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة داخلية.
+      // ويبعته للاعتماد؛ مدير الفرع ثم الإقليمي (لو للفرع إقليمي) ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة داخلية.
       {
         const hp = ahmed.page;
         await hp.goto(`${UI}/branch-meetings?tab=evals`);
@@ -4044,7 +4044,7 @@ async function main() {
         await hp.getByTestId('ev-submit').click({ timeout: 10000 }).catch(() => undefined);
         const submitted = await hp.locator(`[data-testid="ev-row"][data-name="${evName}"] [data-testid="ev-status"]`)
           .filter({ hasNotText: 'مسودة' }).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
-        // الاعتماد: الإقليمي لو الطلب عنده، وبعدين التنفيذي.
+        // الاعتماد: مدير الفرع الأول (لازم)، والإقليمي لو الطلب عنده، وبعدين التنفيذي.
         const approveAs = async (page) => {
           await page.goto(`${UI}/branch-meetings?tab=evals`);
           const row = page.locator(`[data-testid="ev-review-row"][data-name="${evName}"]`).first();
@@ -4055,6 +4055,7 @@ async function main() {
           await btn.waitFor({ state: 'detached', timeout: 10000 }).catch(() => undefined);
           return true;
         };
+        const byManager = await approveAs(mp);
         const byRegional = await approveAs(mohamed2.page);
         const byExec = await approveAs(xp);
         const xRow = xp.locator(`[data-testid="ev-review-row"][data-name="${evName}"]`).first();
@@ -4068,12 +4069,13 @@ async function main() {
             // الاسم المعروض فيه اللقب («د. …»)، والتقييم الوحيد لأحمد في الاختبار.
             'e = E.objects.get(evaluator__username="ahmed"); ' +
             'assert e.status == "approved" and e.sent_at and e.correspondence_id, (e.status, e.sent_at); ' +
+            'assert e.manager_by.username == "manager"; ' +
             'assert can_read(e.employee, e.correspondence); assert A.objects.filter(correspondence=e.correspondence).count() == 1',
         ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
         if (!evDb) console.log(`    لقطة: ${await shot(archivist, 'employee-evals')}`);
-        check('تقييم الموظفين: رئيس القسم يقيّم موظف في فرعه (85) ويبعته للاعتماد، الإقليمي ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة',
-          Boolean(evName) && evFinal === '85' && submitted && byExec && evSent && evDb,
-          `name=${evName} final=${evFinal} submitted=${submitted} regional=${byRegional} exec=${byExec} sent=${evSent} db=${evDb}`);
+        check('تقييم الموظفين: رئيس القسم يقيّم موظف في فرعه (85) ويبعته للاعتماد، مدير الفرع ثم الإقليمي ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة',
+          Boolean(evName) && evFinal === '85' && submitted && byManager && byExec && evSent && evDb,
+          `name=${evName} final=${evFinal} submitted=${submitted} manager=${byManager} regional=${byRegional} exec=${byExec} sent=${evSent} db=${evDb}`);
       }
     }
 
