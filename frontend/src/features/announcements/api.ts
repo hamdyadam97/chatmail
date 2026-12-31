@@ -22,6 +22,8 @@ export interface Announcement {
   priority: AnnouncementPriority;
   requires_ack: boolean;
   ack_due_at: string | null;
+  /** عدم الإقرار في المهلة يترتب عليه إنذار/خصم (قرار المدير التنفيذي). */
+  ack_penalty?: boolean;
   status: 'draft' | 'published' | 'withdrawn';
   created_at: string;
   published_at: string | null;
@@ -53,7 +55,19 @@ export interface ComplianceRow {
   acknowledged_at: string | null;
   overdue: boolean;
   reminder_count: number;
+  /** مخالف: ما أقرّش في المهلة على تعميم بإنذار/خصم. */
+  violation?: {
+    state: 'unread' | 'read' | 'late_ack';
+    state_label: string;
+    decision: ViolationDecision | null;
+    decision_label: string;
+    decision_days: number | null;
+    decided_by: string | null;
+    decided_at: string | null;
+  } | null;
 }
+
+export type ViolationDecision = 'excused' | 'notice' | 'warning' | 'deduction';
 
 export interface Compliance {
   total: number;
@@ -61,6 +75,11 @@ export interface Compliance {
   read: number;
   acknowledged: number;
   overdue: number;
+  penalty?: boolean;
+  violations?: number;
+  undecided?: number;
+  can_decide?: boolean;
+  decisions?: { value: ViolationDecision; label: string }[];
   rows: ComplianceRow[];
 }
 
@@ -84,6 +103,7 @@ export interface PublishBody extends AudienceTarget {
   priority: AnnouncementPriority;
   requires_ack: boolean;
   ack_due_at: string | null;
+  ack_penalty?: boolean;
   client_ref: string;
   title: string;
   body: string;
@@ -112,6 +132,8 @@ export const announcementsApi = {
   markRead: (id: string) => apiFetch<null>(`/announcements/${id}/read/`, { method: 'POST' }),
   ack: (id: string) => apiFetch<{ acknowledged_at: string }>(`/announcements/${id}/ack/`, { method: 'POST' }),
   compliance: (id: string) => apiFetch<Compliance>(`/announcements/${id}/compliance/`),
+  decide: (id: string, body: { user_ids: string[]; decision: ViolationDecision; days?: number | null }) =>
+    apiFetch<Compliance>(`/announcements/${id}/violations/`, { method: 'POST', body }),
   newMembers: (id: string) =>
     apiFetch<{ can_add: boolean; users: { id: string; full_name: string; username: string; branch?: string | null; institute?: string | null }[] }>(
       `/announcements/${id}/new-members/`,

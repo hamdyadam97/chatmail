@@ -4105,6 +4105,45 @@ async function main() {
           Boolean(evName) && evFinal === '85' && submitted && byManager && byExec && evSent && evDb,
           `name=${evName} final=${evFinal} submitted=${submitted} manager=${byManager} regional=${byRegional} exec=${byExec} sent=${evSent} db=${evDb}`);
       }
+      // «إنذار وخصم التعميم» (2026-12-31): خانة النشر ظاهرة للناشر؛ تعميم بإنذار/خصم عدّت مهلته، فاللي ما أقرّوش
+      // اتعلّموا، والمدير التنفيذي يختار واحد منهم ويقرر «خصم يومين».
+      {
+        await mp.goto(`${UI}/announcements/new`);
+        const penaltyBox = await mp.getByTestId('ann-penalty').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const annFile = path.join(ARTIFACTS, 'penalty-ann-id.txt');
+        const made = await runPython(
+          'import uuid; from datetime import timedelta; from django.utils import timezone; from apps.accounts.models import User; ' +
+            'from apps.org.models import Branch; from apps.announcements import services as S; from apps.announcements.models import Announcement; ' +
+            'a, _ = S.publish(publisher=User.objects.get(username="manager"), target_type="branch", target_id=Branch.objects.get(code="RYD").id, ' +
+            'user_ids=[], priority="normal", requires_ack=True, ack_due_at=timezone.now() + timedelta(hours=1), ack_penalty=True, ' +
+            'membership_id=None, client_ref=uuid.uuid4(), title="تعميم البصمة", body="الالتزام بالبصمة يوميًا"); ' +
+            'Announcement.objects.filter(id=a.id).update(ack_due_at=timezone.now() - timedelta(minutes=1)); ' +
+            'assert S.mark_overdue() >= 1; ' +
+            `open(r"${annFile}", "w").write(str(a.id))`,
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        const { readFileSync } = await import('node:fs');
+        const penaltyId = made ? readFileSync(annFile, 'utf8').trim() : '-';
+        await xp.goto(`${UI}/announcements/${penaltyId}`);
+        const vRow = xp.getByTestId('violation-row').first();
+        await vRow.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const vName = (await vRow.getAttribute('data-name').catch(() => null)) ?? '';
+        await vRow.locator('input[type="checkbox"]').check().catch(() => undefined);
+        await xp.getByTestId('violation-choice').selectOption('deduction').catch(() => undefined);
+        await xp.getByTestId('violation-days').fill('2').catch(() => undefined);
+        await xp.getByTestId('violation-apply').click({ timeout: 10000 }).catch(() => undefined);
+        const decided = await xp.locator('[data-testid="violation-row"]', { hasText: 'خصم 2' }).first()
+          .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        const vDb = await runPython(
+          'from apps.announcements.models import AnnouncementRecipient as R; from apps.notifications.models import Notification as N; ' +
+            `r = R.objects.get(announcement_id=${JSON.stringify(penaltyId)}, decision="deduction"); ` +
+            'assert r.decision_days == 2 and r.decided_by.username == "archivist"; ' +
+            'assert N.objects.filter(user=r.user, kind="announcement_ack_decision").exists() and N.objects.filter(user=r.user, kind="announcement_ack_overdue").exists()',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!decided) console.log(`    لقطة: ${await shot(archivist, 'announcement-penalty')}`);
+        check('إنذار وخصم التعميم: خانة «يترتب عليه إنذار/خصم» عند النشر، واللي ما أقرّش بعد المهلة يظهر في «المخالفون»، والمدير التنفيذي يقرر «خصم يومين» فيوصله إشعار',
+          penaltyBox && made && Boolean(vName) && decided && vDb,
+          `box=${penaltyBox} made=${made} name=${vName} decided=${decided} db=${vDb}`);
+      }
     }
 
     section('9) أخطاء الـConsole');

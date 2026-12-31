@@ -73,6 +73,10 @@ class Announcement(models.Model):
     priority = models.CharField(max_length=16, choices=PRIORITIES, default="normal")
     requires_ack = models.BooleanField(default=True)
     ack_due_at = models.DateTimeField(null=True, blank=True)
+    # «عدم الإقرار في المهلة يترتب عليه إنذار/خصم» (user decision 2026-12-31): the
+    # publisher's choice. After the deadline whoever did not acknowledge is marked
+    # and warned, and the executive director decides on each one.
+    ack_penalty = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=STATUSES, default="draft")
     client_ref = models.UUIDField()
     created_at = models.DateTimeField(auto_now_add=True)
@@ -95,6 +99,10 @@ class Announcement(models.Model):
                 condition=Q(requires_ack=True) | Q(ack_due_at__isnull=True),
                 name="ck_announcement_due_needs_ack",
             ),
+            models.CheckConstraint(
+                condition=Q(ack_penalty=False) | Q(ack_due_at__isnull=False),
+                name="ck_announcement_penalty_needs_due",
+            ),
         ]
         indexes = [
             models.Index(fields=["status", "ack_due_at"], name="idx_announcement_due"),
@@ -103,6 +111,14 @@ class Announcement(models.Model):
     @property
     def is_published(self) -> bool:
         return self.status in ("published", "withdrawn")
+
+
+DECISIONS = [
+    ("excused", "معذور — بلا جزاء"),
+    ("notice", "تنبيه"),
+    ("warning", "إنذار"),
+    ("deduction", "خصم"),
+]
 
 
 class AnnouncementRecipient(models.Model):
@@ -123,6 +139,14 @@ class AnnouncementRecipient(models.Model):
     # the content, but outside the declared audience — not counted in
     # compliance, never asked to acknowledge, never reminded.
     observer = models.BooleanField(default=False)
+    # An ack_penalty announcement past its deadline, not acknowledged in time
+    # (set once by the hourly job; a late acknowledgement keeps it).
+    overdue_at = models.DateTimeField(null=True, blank=True)
+    decision = models.CharField(max_length=12, choices=DECISIONS, blank=True, default="")
+    decision_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "announcement_recipients"

@@ -18,7 +18,9 @@ import {
   type Announcement,
   type AnnouncementPriority,
   type AudienceTarget,
+  type Compliance,
   type ComplianceRow,
+  type ViolationDecision,
   type TargetType,
   type UserRef,
 } from './api';
@@ -269,6 +271,7 @@ function ComposeForm() {
   const [priority, setPriority] = useState<AnnouncementPriority>('normal');
   const [requiresAck, setRequiresAck] = useState(true);
   const [dueAt, setDueAt] = useState('');
+  const [penalty, setPenalty] = useState(false);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -338,6 +341,7 @@ function ComposeForm() {
         priority,
         requires_ack: requiresAck,
         ack_due_at: requiresAck && dueAt ? new Date(dueAt).toISOString() : null,
+        ack_penalty: requiresAck && Boolean(dueAt) && penalty,
         client_ref: crypto.randomUUID(),
         title: subject.trim(),
         body,
@@ -496,6 +500,17 @@ function ComposeForm() {
               <Input id="ann-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
             </div>
           )}
+          {requiresAck && (
+            <label className="flex items-start gap-2 text-sm text-gray-700 sm:col-span-2">
+              <input type="checkbox" checked={penalty} onChange={(e) => setPenalty(e.target.checked)} className="mt-1 accent-primary-600" data-testid="ann-penalty" />
+              <span>
+                عدم الإقرار في المهلة يترتب عليه إنذار/خصم
+                <span className="block text-xs text-gray-500">
+                  {dueAt ? 'بعد الموعد، اللي ما أقرّش يوصله إنذار، والمدير التنفيذي يقرر: تنبيه، إنذار، أو خصم.' : 'حدد الموعد النهائي للإقرار الأول.'}
+                </span>
+              </span>
+            </label>
+          )}
         </div>
 
         <div>
@@ -596,6 +611,95 @@ function placeOf(u: ComplianceRow['user']): string {
   const x = u as { branch?: string | null; institute?: string | null; primary_membership?: { branch?: string | null; institute?: string | null } | null };
   const m = x.primary_membership;
   return x.branch ?? m?.branch ?? x.institute ?? m?.institute ?? 'بلا فرع';
+}
+
+/** «المخالفون» (2026-12-31): على تعميم بإنذار/خصم، اللي ما أقرّوش في المهلة — والمدير التنفيذي يقرر
+ * لواحد أو أكتر مرة واحدة: معذور، تنبيه، إنذار، أو خصم بالأيام. النظام بيسجّل القرار بس. */
+function Violations({ a, data }: { a: Announcement; data: Compliance }) {
+  const queryClient = useQueryClient();
+  const rows = data.rows.filter((r) => r.violation);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [decision, setDecision] = useState<ViolationDecision>('warning');
+  const [days, setDays] = useState('1');
+  const decide = useMutation({
+    mutationFn: () => announcementsApi.decide(a.id, {
+      user_ids: picked, decision, days: decision === 'deduction' ? Number(days) : null,
+    }),
+    onSuccess: (c) => {
+      setPicked([]);
+      queryClient.setQueryData(['announcements', 'compliance', a.id], c);
+    },
+  });
+  if (!rows.length) {
+    return (
+      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="violations-note">
+        عدم الإقرار في المهلة يترتب عليه إنذار/خصم — اللي ما يقرّش لحد الموعد يظهر هنا، والمدير التنفيذي يقرر.
+      </p>
+    );
+  }
+  const all = picked.length === rows.length;
+  return (
+    <section className="space-y-2 rounded-xl border border-red-200 bg-red-50/40 p-3" data-testid="violations">
+      <h3 className="text-sm font-semibold text-red-900">
+        المخالفون — ما أقرّوش في المهلة ({rows.length}{data.undecided ? `، ${data.undecided} بلا قرار` : ''})
+      </h3>
+      {data.can_decide && (
+        <label className="flex items-center gap-2 text-xs text-gray-700">
+          <input type="checkbox" className="accent-primary-600" checked={all}
+            onChange={() => setPicked(all ? [] : rows.map((r) => r.user.id))} data-testid="violations-all" />
+          تحديد الكل
+        </label>
+      )}
+      <ul className="divide-y divide-red-100 rounded-lg bg-white">
+        {rows.map((r) => {
+          const v = r.violation!;
+          return (
+            <li key={r.user.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" data-testid="violation-row" data-name={r.user.full_name}>
+              {data.can_decide && (
+                <input type="checkbox" className="accent-primary-600" aria-label={`تحديد ${r.user.full_name}`}
+                  checked={picked.includes(r.user.id)}
+                  onChange={(e) => setPicked((xs) => (e.target.checked ? [...xs, r.user.id] : xs.filter((x) => x !== r.user.id)))} />
+              )}
+              <span className="font-medium text-gray-900">{r.user.full_name}</span>
+              <span className="text-xs text-gray-500">{unitLabel(r.user) || ''}</span>
+              <span className={cn('rounded-full px-2 py-0.5 text-xs', v.state === 'late_ack' ? 'bg-amber-50 text-amber-800' : 'bg-red-50 text-red-700')}>
+                {v.state_label}
+              </span>
+              <span className="ms-auto text-xs" data-testid="violation-decision">
+                {v.decision ? (
+                  <span className={v.decision === 'excused' ? 'text-gray-600' : 'font-medium text-red-800'}>
+                    {v.decision_label}{v.decision === 'deduction' && v.decision_days ? ` ${v.decision_days} ${v.decision_days === 1 ? 'يوم' : 'أيام'}` : ''}
+                    <span className="font-normal text-gray-500"> — {v.decided_by}، {formatDate(v.decided_at)}</span>
+                  </span>
+                ) : (
+                  <span className="text-gray-400">بانتظار قرار المدير التنفيذي</span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {data.can_decide && (
+        <div className="flex flex-wrap items-end gap-2">
+          <select aria-label="القرار" value={decision} onChange={(e) => setDecision(e.target.value as ViolationDecision)}
+            className="h-9 rounded-lg border border-gray-300 bg-white px-2 text-sm" data-testid="violation-choice">
+            {(data.decisions ?? []).map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+          </select>
+          {decision === 'deduction' && (
+            <label className="flex items-center gap-1.5 text-sm text-gray-700">
+              <Input aria-label="أيام الخصم" className="w-16 text-center" dir="ltr" inputMode="numeric" value={days}
+                onChange={(e) => setDays(e.target.value)} data-testid="violation-days" />
+              يوم
+            </label>
+          )}
+          <Button size="sm" disabled={!picked.length} loading={decide.isPending} onClick={() => decide.mutate()} data-testid="violation-apply">
+            تطبيق على المحددين ({picked.length})
+          </Button>
+          {decide.isError && <p className="w-full text-sm text-red-600">{toUserMessage(decide.error, 'تعذر تسجيل القرار')}</p>}
+        </div>
+      )}
+    </section>
+  );
 }
 
 /** جدول الالتزام نفسه — على الشاشة بسكرول، وفي الطباعة كله. */
@@ -783,6 +887,7 @@ function ComplianceCard({ a }: { a: Announcement }) {
       <div className="max-h-96 overflow-y-auto">
         {rows.length ? <ComplianceTable rows={rows} /> : <p className="py-6 text-center text-sm text-gray-400">مفيش حد هنا.</p>}
       </div>
+      {data.penalty && <Violations a={a} data={data} />}
       <p className="text-xs text-gray-500">بيانات وصفية فقط — التقرير لا يكشف محتوى التعميم لمن ليس من مستلميه.</p>
       {printing &&
         createPortal(

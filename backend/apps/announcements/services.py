@@ -18,6 +18,13 @@ Invariants:
   * Compliance (who received/read/acknowledged) is metadata, visible to the
     publisher and to announcements.track_ack holders of the target unit —
     never the content.
+  * «إنذار وخصم» (user decision 2026-12-31): an announcement published with
+    ack_penalty (needs a deadline) marks, once past its deadline, every counted
+    recipient who did not acknowledge in time (not read at all, or read and not
+    acknowledged — the same case, both shown) and warns them; the executive
+    director then decides for each: excused, notice, warning or a deduction of
+    1–30 days. A late acknowledgement keeps the mark. The system records the
+    decision; payroll is outside it.
 """
 import hashlib
 import json
@@ -39,7 +46,7 @@ from apps.messaging.services import message_content, store_message
 from apps.notifications.services import notify
 from apps.org.models import Branch, Department, EmployeeMembership, Institute
 
-from .models import Announcement, AnnouncementRecipient, AnnouncementSequence
+from .models import DECISIONS, Announcement, AnnouncementRecipient, AnnouncementSequence
 
 MAX_TITLE = 300
 MAX_BODY = 50_000
@@ -342,7 +349,8 @@ def preview_audience(*, publisher, target_type, target_id, user_ids, branch_ids=
 
 
 def publish(*, publisher, target_type, target_id, user_ids, priority, requires_ack, ack_due_at,
-            membership_id, client_ref, title, body, branch_ids=None, attachment_ids=()) -> tuple[Announcement, bool]:
+            membership_id, client_ref, title, body, branch_ids=None, attachment_ids=(),
+            ack_penalty=False) -> tuple[Announcement, bool]:
     """Resolve the audience, seal {title, body, attachments}, issue the number,
     notify. Files (e.g. the letter as PDF) are uploaded first like mail
     attachments and bound to the announcement's message here."""
@@ -359,6 +367,8 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
         raise ValidationError({"body": "التعميم طويل جدًا."})
     if ack_due_at is not None and (not requires_ack or ack_due_at <= timezone.now()):
         raise ValidationError({"ack_due_at": "الموعد النهائي يتطلب طلب إقرار ويجب أن يكون في المستقبل."})
+    if ack_penalty and ack_due_at is None:
+        raise ValidationError({"ack_penalty": "الإنذار والخصم محتاجين موعد نهائي للإقرار."})
     membership = resolve_sender_membership(publisher, membership_id)
     unit = resolve_target(target_type, target_id, branch_ids)
     audience = resolve_audience(publisher=publisher, target_type=target_type, unit=unit, user_ids=user_ids)
@@ -397,6 +407,7 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
             priority=priority,
             requires_ack=requires_ack,
             ack_due_at=ack_due_at,
+            ack_penalty=bool(ack_penalty),
             client_ref=client_ref,
             reference_number=allocate_reference(membership, now),
             status="published",
@@ -415,7 +426,7 @@ def publish(*, publisher, target_type, target_id, user_ids, priority, requires_a
         target_type="announcement",
         target_id=a.id,
         metadata={"reference_number": a.reference_number, "target_type": target_type,
-                  "recipient_count": len(audience), "files": len(files)},
+                  "recipient_count": len(audience), "files": len(files), "penalty": bool(ack_penalty)},
     )
     return a, True
 
@@ -630,11 +641,21 @@ def acknowledge(*, user, announcement) -> AnnouncementRecipient:
 
 # --- compliance + reminders ------------------------------------------------------------------
 
-def compliance(announcement) -> dict:
+DECISION_LABEL = dict(DECISIONS)
+MAX_DEDUCTION_DAYS = 30
+
+
+def can_decide(user, announcement) -> bool:
+    from apps.branch_audits.services import is_executive
+
+    return bool(announcement.ack_penalty) and is_executive(user) and can_track(user, announcement)
+
+
+def compliance(announcement, viewer=None) -> dict:
     from apps.org.labels import primary_units
 
     now = timezone.now()
-    rows = list(counted_recipients(announcement).select_related("user").order_by("user__full_name"))
+    rows = list(counted_recipients(announcement).select_related("user", "decided_by").order_by("user__full_name"))
     units = primary_units(r.user_id for r in rows)
     overdue = bool(announcement.requires_ack and announcement.ack_due_at and announcement.ack_due_at < now)
     return {
@@ -643,6 +664,11 @@ def compliance(announcement) -> dict:
         "read": sum(1 for r in rows if r.read_at),
         "acknowledged": sum(1 for r in rows if r.acknowledged_at),
         "overdue": sum(1 for r in rows if overdue and not r.acknowledged_at),
+        "penalty": announcement.ack_penalty,
+        "violations": sum(1 for r in rows if r.overdue_at),
+        "undecided": sum(1 for r in rows if r.overdue_at and not r.decision),
+        "can_decide": bool(viewer) and can_decide(viewer, announcement),
+        "decisions": [{"value": v, "label": l} for v, l in DECISIONS],
         "rows": [
             {
                 "user": {
@@ -657,6 +683,17 @@ def compliance(announcement) -> dict:
                 "acknowledged_at": r.acknowledged_at.isoformat() if r.acknowledged_at else None,
                 "overdue": overdue and not r.acknowledged_at,
                 "reminder_count": r.reminder_count,
+                # «المخالفون»: marked after the deadline; not read at all, or read and not acknowledged.
+                "violation": None if not r.overdue_at else {
+                    "state": "late_ack" if r.acknowledged_at else ("read" if r.read_at else "unread"),
+                    "state_label": ("أقرّ متأخرًا" if r.acknowledged_at
+                                    else "اطّلع ولم يقرّ" if r.read_at else "لم يطّلع"),
+                    "decision": r.decision or None,
+                    "decision_label": DECISION_LABEL.get(r.decision, ""),
+                    "decision_days": r.decision_days,
+                    "decided_by": r.decided_by.shown_name if r.decided_by_id else None,
+                    "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+                },
             }
             for r in rows
         ],
@@ -707,3 +744,65 @@ def send_due_reminders(now=None) -> int:
         )
         total += _send_reminders(a, rows)
     return total
+
+
+# --- «إنذار وخصم» ------------------------------------------------------------------------------
+
+def mark_overdue(now=None) -> int:
+    """Hourly (with the reminders; idempotent): for every ack_penalty
+    announcement past its deadline, mark who did not acknowledge in time, warn
+    them, and tell the executives there are decisions waiting."""
+    from apps.branch_audits.services import executive_ids
+
+    now = now or timezone.now()
+    total = 0
+    due = Announcement.objects.filter(status="published", ack_penalty=True, ack_due_at__isnull=False,
+                                      ack_due_at__lte=now)
+    for a in due:
+        rows = counted_recipients(a).filter(overdue_at__isnull=True).filter(
+            Q(acknowledged_at__isnull=True) | Q(acknowledged_at__gt=a.ack_due_at))
+        ids = list(rows.values_list("id", flat=True))
+        if not ids:
+            continue
+        users = list(AnnouncementRecipient.objects.filter(id__in=ids).values_list("user_id", flat=True))
+        with transaction.atomic():
+            AnnouncementRecipient.objects.filter(id__in=ids, overdue_at__isnull=True).update(overdue_at=now)
+            notify(users, "announcement_ack_overdue", ref_type="announcement", ref_id=a.id)
+            notify(executive_ids(), "announcement_ack_violations", ref_type="announcement", ref_id=a.id)
+        log(actor=None, action="announcement_ack_overdue", target_type="announcement", target_id=a.id,
+            metadata={"count": len(ids)})
+        total += len(ids)
+    return total
+
+
+def decide(user, announcement, *, user_ids, decision: str, days=None) -> int:
+    """The executive director's decision on the marked recipients (one or many at once)."""
+    if not can_decide(user, announcement):
+        raise PermissionDenied("قرار الإنذار والخصم للمدير التنفيذي، على تعميم يترتب عليه جزاء.")
+    if decision not in DECISION_LABEL:
+        raise ValidationError({"decision": "اختر القرار."})
+    if decision == "deduction":
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            raise ValidationError({"days": f"أيام الخصم من 1 إلى {MAX_DEDUCTION_DAYS}."})
+        if not 1 <= days <= MAX_DEDUCTION_DAYS:
+            raise ValidationError({"days": f"أيام الخصم من 1 إلى {MAX_DEDUCTION_DAYS}."})
+    else:
+        days = None
+    ids = {str(u) for u in (user_ids or [])}
+    if not ids:
+        raise ValidationError({"user_ids": "اختر الموظفين."})
+    rows = list(counted_recipients(announcement).filter(user_id__in=ids, overdue_at__isnull=False))
+    if len(rows) != len(ids):
+        raise ValidationError({"user_ids": "القرار على المخالفين في التعميم ده بس."})
+    now = timezone.now()
+    with transaction.atomic():
+        AnnouncementRecipient.objects.filter(id__in=[r.id for r in rows]).update(
+            decision=decision, decision_days=days, decided_by=user, decided_at=now)
+        if decision != "excused":
+            notify([r.user_id for r in rows], "announcement_ack_decision", ref_type="announcement",
+                   ref_id=announcement.id, actor=user)
+    log(actor=user, action="announcement_ack_decided", target_type="announcement", target_id=announcement.id,
+        metadata={"decision": decision, "days": days, "count": len(rows)})
+    return len(rows)

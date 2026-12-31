@@ -38,6 +38,7 @@ def announcement_dict(a: Announcement, viewer, row=None) -> dict:
         "priority": a.priority,
         "requires_ack": a.requires_ack,
         "ack_due_at": a.ack_due_at.isoformat() if a.ack_due_at else None,
+        "ack_penalty": a.ack_penalty,
         "status": a.status,
         "created_at": a.created_at.isoformat(),
         "published_at": a.published_at.isoformat() if a.published_at else None,
@@ -75,6 +76,7 @@ class PublishSerializer(serializers.Serializer):
     priority = serializers.ChoiceField(choices=[c for c, _ in Announcement.PRIORITIES], default="normal")
     requires_ack = serializers.BooleanField(default=True)
     ack_due_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+    ack_penalty = serializers.BooleanField(default=False)
     sender_membership_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     client_ref = serializers.UUIDField()
     title = serializers.CharField(max_length=300)
@@ -141,6 +143,7 @@ class AnnouncementListCreateView(APIView):
             priority=d["priority"],
             requires_ack=d["requires_ack"],
             ack_due_at=d["ack_due_at"],
+            ack_penalty=d["ack_penalty"],
             membership_id=d["sender_membership_id"],
             client_ref=d["client_ref"],
             title=d["title"],
@@ -239,7 +242,18 @@ class ComplianceView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, announcement_id):
-        return Response(services.compliance(services.get_trackable(request.user, announcement_id)))
+        return Response(services.compliance(services.get_trackable(request.user, announcement_id), request.user))
+
+
+class ViolationsView(APIView):
+    """POST {user_ids, decision, days} — the executive's decision on who did not acknowledge in time."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, announcement_id):
+        a = services.get_trackable(request.user, announcement_id)
+        services.decide(request.user, a, user_ids=request.data.get("user_ids") or [],
+                        decision=str(request.data.get("decision") or ""), days=request.data.get("days"))
+        return Response(services.compliance(a, request.user))
 
 
 class RemindView(APIView):
