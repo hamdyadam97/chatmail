@@ -91,6 +91,21 @@ def test_targets_weeks_scores_and_wka(api_client, org, clock, monkeypatch):
     assert _put(api_client, org, "bm_mgr", other, targets).status_code == 400
 
 
+def test_a_week_that_started_last_month(api_client, org, clock):
+    """1 Jan 2027 is a Friday: the open week started on 26 Dec, so its page shows December, and the
+    manager can still set December's target for it (and January's, the current month)."""
+    from datetime import date
+    clock["now"] = at(9, 5, day=date(2027, 1, 1))
+    page = _add(api_client, org, "bm_mgr", "خالد المسوق").json()
+    assert page["week_start"] == "2026-12-26" and page["month"] == "2026-12" and page["can_target"]
+    mid = _row(page, "خالد المسوق")["id"]
+    for month in ("2026-12", "2027-01", "2027-02"):
+        assert _put(api_client, org, "bm_mgr", mid, {"month": month, "targets": {"calls": 100}}).status_code == 200, month
+    assert _put(api_client, org, "bm_mgr", mid, {"month": "2026-11", "targets": {"calls": 100}}).status_code == 400
+    page = _put(api_client, org, "bm_mgr", mid, {"week": "2026-12-26", "values": {"calls": 25}}).json()
+    assert _row(page, "خالد المسوق")["week_score"] == 100.0
+
+
 def test_the_executive_sets_the_figures(api_client, org, clock):
     h = org["h"]
     url = f"{MK}config/"

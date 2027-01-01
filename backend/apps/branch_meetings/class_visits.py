@@ -285,7 +285,7 @@ def add_trainer(user, branch, name: str) -> Trainer:
     if len(active) >= 200:
         raise ValidationError({"name": "القائمة وصلت 200 مدرب."})
     with transaction.atomic():
-        t = Trainer(branch=branch, created_by=user, name_enc=b"")
+        t = Trainer(branch=branch, created_by=user, name_enc=b"", created_at=s._now())
         t.name_enc = vault.seal_json({"name": name}, purpose="branch-trainer-name", owner=t.id)
         t.save()
     log(actor=user, action="branch_trainer_added", target_type="branch", target_id=str(branch.id), metadata={})

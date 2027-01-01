@@ -4051,8 +4051,14 @@ async function main() {
       await mp.goto(`${UI}/branch-meetings/wka/${wkaId}`);
       const mkHint = await mp.locator('[data-testid="wka-line"][data-key="offers_reg"] [data-testid="wka-marketers-hint"]').innerText({ timeout: 15000 }).catch(() => '');
       if (mkScore !== '100%') console.log(`    لقطة: ${await shot(manager, 'marketers')}`);
+      // The week starts on Saturday; in a month's first days it can start in the previous month, and then its
+      // figures count for that month, not for this month's WKA.
+      const mkToday = new Date();
+      const mkWeekStart = new Date(mkToday);
+      mkWeekStart.setDate(mkToday.getDate() - ((mkToday.getDay() + 1) % 7));
+      const mkSameMonth = mkWeekStart.getMonth() === mkToday.getMonth();
       check('أرقام المسوقين: مدير الفرع يضيف مسوّق ويحدد المستهدف الشهري ويدخل أرقام الأسبوع فيطلع التقييم 100%، والمجموع جنب بنده في WKA',
-        mkScore === '100%' && mkHint.includes('2'), `score=${mkScore} hint=${mkHint}`);
+        mkScore === '100%' && (mkSameMonth ? mkHint.includes('2') : !mkHint.includes('2')), `score=${mkScore} hint=${mkHint} same=${mkSameMonth}`);
 
       // «تقييم الموظفين» (2026-12-31): أحمد (رئيس القسم المالي) يقيّم موظف في فرعه (90/80/70/100/85 = 85 «جيد جدًا»)
       // ويبعته للاعتماد؛ مدير الفرع ثم الإقليمي (لو للفرع إقليمي) ثم التنفيذي يعتمد، والتنفيذي يبعته للموظف PDF في مراسلة داخلية.

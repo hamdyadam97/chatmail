@@ -36,6 +36,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 DEPARTMENTS = [
     ("finance", "القسم المالي"),
@@ -653,7 +654,7 @@ class Trainer(models.Model):
     branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
     name_enc = models.BinaryField()  # {"name"}, sealed
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)  # set from the service clock on add
     removed_at = models.DateTimeField(null=True, blank=True)
     removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="+")
@@ -689,7 +690,7 @@ class Marketer(models.Model):
     branch = models.ForeignKey("org.Branch", on_delete=models.PROTECT, related_name="+")
     name_enc = models.BinaryField()  # {"name"}, sealed
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)  # set from the service clock on add
     removed_at = models.DateTimeField(null=True, blank=True)
     removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                    related_name="+")

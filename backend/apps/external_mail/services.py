@@ -572,7 +572,13 @@ def send(user, *, to, cc=(), subject: str, body: str, attachments=(), reply_to_i
         logger.warning("brevo request failed")
         raise SendFailed()
     if resp.status_code >= 300:
-        logger.warning("brevo rejected the message (status=%s)", resp.status_code)
+        # Brevo's error code only (e.g. «unauthorized», «not_enough_credits», «invalid_parameter»):
+        # never its message, which may echo addresses.
+        try:
+            code = str((resp.json() or {}).get("code") or "")[:60]
+        except (ValueError, AttributeError, TypeError):
+            code = ""
+        logger.warning("brevo rejected the message (status=%s code=%s)", resp.status_code, code)
         if resp.status_code == 413 or (files and resp.status_code == 400 and "size" in (getattr(resp, "text", "") or "").lower()):
             raise ValidationError({"attachments": "مزوّد البريد رفض حجم المرفقات — قلّلها أو ابعتها على رسالتين."})
         raise SendFailed()

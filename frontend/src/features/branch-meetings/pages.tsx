@@ -376,11 +376,12 @@ function ProgramsCard({ data }: { data: MeetingSettings }) {
   const list = items ?? data.programs;
   const save = useMutation({
     mutationFn: () => branchMeetingsApi.savePrograms(list.filter((p) => p.label.trim())),
-    onSuccess: () => {
+    // Wait for the fresh list before dropping the draft, so the old one doesn't flash back.
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
       setItems(null);
       setError(null);
       setSaved(true);
-      void queryClient.invalidateQueries({ queryKey: ['branch-meetings', 'settings'] });
     },
     onError: (err) => setError(toUserMessage(err, 'تعذر حفظ البرامج')),
   });
@@ -730,7 +731,7 @@ function SettingsPanel() {
       </div>
 
       <div id="set-fields" className="scroll-mt-14"><SharedFieldsCard data={data} /></div>
-      <div id="set-programs" className="scroll-mt-14"><ProgramsCard key={data.programs.map((p) => p.key + p.label).join('|')} data={data} /></div>
+      <div id="set-programs" className="scroll-mt-14"><ProgramsCard data={data} /></div>
 
       <Card id="set-leaves" className="scroll-mt-14 space-y-3 p-4">
         <h3 className="font-semibold text-gray-900">الإجازات</h3>

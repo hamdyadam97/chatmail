@@ -184,7 +184,9 @@ def page(user, branch, week: date, now=None) -> dict:
     start = week_of(week)
     month = s.month_start(start)
     weeks = _month_weeks(month)
-    people = marketers_in(branch, min(weeks[0], start) if weeks else start, s.next_month(month))
+    # Up to the end of the week too: the month's last week runs into the next month.
+    people = marketers_in(branch, min(weeks[0], start) if weeks else start,
+                          max(s.next_month(month), start + timedelta(days=7)))
     ids = [m.id for m in people]
     week_rows = {(r.marketer_id, r.week_start): r for r in MarketerWeek.objects.filter(
         marketer_id__in=ids, week_start__in=set(weeks) | {start})}
@@ -271,7 +273,7 @@ def add_marketer(user, branch, name: str) -> Marketer:
     if len(active) >= 100:
         raise ValidationError({"name": "القائمة وصلت 100 مسوّق."})
     with transaction.atomic():
-        m = Marketer(branch=branch, created_by=user, name_enc=b"")
+        m = Marketer(branch=branch, created_by=user, name_enc=b"", created_at=s._now())
         m.name_enc = vault.seal_json({"name": name}, purpose="branch-marketer-name", owner=m.id)
         m.save()
     log(actor=user, action="branch_marketer_added", target_type="branch", target_id=str(branch.id), metadata={})
@@ -326,7 +328,10 @@ def save_targets(user, marketer_id, month, targets) -> Marketer:
     except ValueError:
         raise ValidationError({"month": "الشهر بصيغة YYYY-MM."})
     this = s.month_start(s.local_today())
-    if first not in (this, s.next_month(this)):
+    # The month of a week still open for figures counts too: on the first days of a month the current week
+    # can start in the previous one (weeks start on Saturday), and its page shows that month.
+    allowed = {this, s.next_month(this)} | {s.month_start(wk) for wk in open_weeks()}
+    if first not in allowed:
         raise ValidationError({"month": "المستهدف للشهر الحالي أو الجاي بس."})
     if locked(m.branch, first):
         raise ValidationError({"month": "تقييم WKA للشهر ده اتسلّم بالتعهد."})

@@ -170,8 +170,12 @@ function extractErrorMessage(data: unknown, depth = 0): string | undefined {
 export function toUserMessage(error: unknown, fallback = 'حدث خطأ غير متوقع، حاول مرة أخرى'): string {
   if (error instanceof ApiError) {
     if (error.status === 401 && error.message.startsWith('انتهت الجلسة')) return error.message;
-    // جسم 5xx قد يكون صفحة خطأ/traceback كاملة — لا تُعرض للمستخدم.
-    if (error.status >= 500) return 'خطأ في الخادم، حاول لاحقًا';
+    // جسم 5xx قد يكون صفحة خطأ/traceback كاملة — لا تُعرض للمستخدم؛ إلا رسالة JSON قصيرة
+    // كتبها الخادم عمدًا (مثل 502 «تعذر إرسال البريد الخارجي الآن» لما مزوّد البريد يرفض).
+    if (error.status >= 500) {
+      const said = error.data && typeof error.data === 'object' ? extractErrorMessage(error.data) : undefined;
+      return said && said.length < 300 ? said : 'خطأ في الخادم، حاول لاحقًا';
+    }
     const fromData = extractErrorMessage(error.data);
     if (fromData) return fromData;
     if (error.status === 401) return 'بيانات الدخول غير صحيحة';
