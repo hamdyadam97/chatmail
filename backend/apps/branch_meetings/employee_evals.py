@@ -14,6 +14,11 @@
   evaluator with a written reason; the evaluator edits and submits again.
 * After the final approval the executive or the evaluator sends it to the
   employee: a PDF in a correspondence. The employee sees nothing else of it.
+* Up the ladder (2027-01-02, «تدريجيًا للإدارة»): the regional manager evaluates
+  the branch managers of their branches — approved by the executive director —
+  and the executive director evaluates the regional managers (final as they submit
+  it). An employee never reads their own evaluation; a regional manager's is read
+  by the executives and the system administrators only.
 
 Who reads an evaluation: its evaluator, and once submitted the branch's
 manager (a head's evaluations), its regional managers, the executives and the
@@ -99,6 +104,8 @@ def _next_step(ev, actor, after: str):
                 continue
             to = [u for u in branch_manager_ids(ev.branch) if u != me]
         elif step == "regional":
+            if ev.kind in ("manager", "regional"):  # written by the regional manager / above them
+                continue
             to = [u for u in s.regional_ids(ev.branch) if u != me]
         else:
             to = [u for u in executive_ids() if u != me]
@@ -109,10 +116,12 @@ def _next_step(ev, actor, after: str):
 
 def chain(kind: str, branch) -> str:
     """«مدير الفرع ← المدير الإقليمي ← المدير التنفيذي» — who approves an evaluation of this kind."""
+    if kind == "regional":
+        return "نهائي بتوقيع المدير التنفيذي (مفيش اعتماد بعده)"
     names = []
     if kind == "staff" and branch_manager_ids(branch):
         names.append("مدير الفرع")
-    if s.regional_ids(branch):
+    if kind in ("staff", "head") and s.regional_ids(branch):
         names.append("المدير الإقليمي")
     names.append("المدير التنفيذي")
     return " ← ".join(names)
@@ -161,14 +170,28 @@ def evaluable(user, branch, month: date) -> dict:
 
         for u in User.objects.filter(id__in=[h for h in heads if h != me], is_active=True).order_by("full_name"):
             out[str(u.id)] = (u, "head", "")
+    # Up the ladder: the regional manager evaluates the branch's managers, the executive its regional managers.
+    from apps.accounts.models import User
+
+    if str(branch.id) in s.regional_branch_ids(user):
+        for u in User.objects.filter(id__in=[m for m in managers if m != me], is_active=True).order_by("full_name"):
+            out[str(u.id)] = (u, "manager", "")
+    if s.is_executive(user):
+        regionals = [r for r in s.regional_ids(branch) if r != me and r not in managers]
+        for u in User.objects.filter(id__in=regionals, is_active=True).order_by("full_name"):
+            out[str(u.id)] = (u, "regional", "")
     return out
 
 
 def can_read(user, ev) -> bool:
+    if ev.employee_id == user.id:  # the employee gets the PDF by mail, nothing here
+        return False
     if ev.evaluator_id == user.id:
         return True
     if ev.status == "draft":
         return False
+    if ev.kind == "regional":  # not the other regional managers
+        return s.is_executive(user) or w.is_admin(user)
     if is_manager(user, ev.branch) and ev.kind == "staff":
         return True
     return (str(ev.branch_id) in s.regional_branch_ids(user) or s.is_executive(user)) or w.is_admin(user)
@@ -358,6 +381,11 @@ def page(user, branch, month: date, now=None) -> dict:
                                 "returned_by", "sent_by"))
     by_employee = {str(ev.employee_id): ev for ev in rows}
     people = evaluable(user, branch, month)
+    # A regional manager shows in each of their branches: the one evaluation may have been written in another.
+    for ev in (EmployeeEvaluation.objects.filter(month=month, employee_id__in=list(people)).exclude(branch=branch)
+               .select_related("branch", "employee", "evaluator", "manager_by", "regional_by", "approved_by",
+                               "returned_by", "sent_by")):
+        by_employee.setdefault(str(ev.employee_id), ev)
     titles = job_titles(branch, list(people) + [str(ev.employee_id) for ev in rows])
     creatable = month in open_months(now)
     mine = []
@@ -463,13 +491,18 @@ def submit(user, ev, now=None) -> EmployeeEvaluation:
         if final_of(content_of(ev)) is None:
             raise ValidationError({"scores": "حط درجة لكل بند الأول."})
         again = ev.status == "returned"
-        ev.status, to = _next_step(ev, user, "draft")
+        if ev.kind == "regional":  # the executive director's own: final as it is submitted
+            ev.status, to = "approved", []
+            ev.approved_by, ev.approved_at = user, now
+        else:
+            ev.status, to = _next_step(ev, user, "draft")
         ev.submitted_at = now
         ev.manager_by, ev.manager_at = None, None
         ev.regional_by, ev.regional_at = None, None
         ev.returned_by, ev.returned_at, ev.return_enc = None, None, None
         ev.save()
-    notify(to, "employee_eval_pending", ref_type=REF, ref_id=ev.id, actor=user)
+    if to:
+        notify(to, "employee_eval_pending", ref_type=REF, ref_id=ev.id, actor=user)
     log(actor=user, action="employee_eval_submitted", target_type=REF, target_id=ev.id,
         metadata={"to": ev.status, "again": again})
     return ev
@@ -555,9 +588,11 @@ def send(user, ev, now=None) -> EmployeeEvaluation:
         titles = job_titles(ev.branch, [str(ev.employee_id)])
         data = pdf_mod.build(
             employee=ev.employee.shown_name, job_title=titles.get(str(ev.employee_id), ""),
-            branch=ev.branch.name, institute=ev.branch.institute.name, month=label,
+            # A regional manager's is not about the branch it happened to be written from.
+            branch="" if ev.kind == "regional" else ev.branch.name, institute=ev.branch.institute.name, month=label,
             evaluator=ev.evaluator.shown_name,
-            evaluator_role="مدير الفرع" if ev.kind == "head" else f"رئيس {DEPT_LABEL.get(ev.department, 'القسم')}",
+            evaluator_role={"head": "مدير الفرع", "manager": "المدير الإقليمي", "regional": "المدير التنفيذي"}.get(
+                ev.kind, f"رئيس {DEPT_LABEL.get(ev.department, 'القسم')}"),
             criteria=content["criteria"], scores=content["scores"], notes=content["notes"],
             final=final, grade=grade(final),
             trail=[("قيّمه", ev.evaluator.shown_name, _day(ev.submitted_at) if ev.submitted_at else ""),
@@ -565,8 +600,9 @@ def send(user, ev, now=None) -> EmployeeEvaluation:
                      if ev.manager_by_id else []),
                    *([("اعتمده المدير الإقليمي", ev.regional_by.shown_name, _day(ev.regional_at))]
                      if ev.regional_by_id else []),
-                   ("اعتمده المدير التنفيذي", ev.approved_by.shown_name if ev.approved_by_id else "",
-                    _day(ev.approved_at) if ev.approved_at else "")],
+                   *([] if ev.kind == "regional" else
+                     [("اعتمده المدير التنفيذي", ev.approved_by.shown_name if ev.approved_by_id else "",
+                       _day(ev.approved_at) if ev.approved_at else "")])],
             reference=reference, issued=_day(now),
         )
         stored = store_blob(user, data, name=f"تقييم الأداء — {ev.employee.shown_name} — {label}.pdf",
@@ -576,7 +612,8 @@ def send(user, ev, now=None) -> EmployeeEvaluation:
                 requester=user, to_ids=[str(ev.employee_id)], cc_ids=[], bcc_ids=[], priority="normal",
                 classification="normal", due_date=None, membership_id=None, client_ref=uuid.uuid4(),
                 subject=f"تقييم الأداء — {label}",
-                body=(f"مرفق تقييم أدائك عن شهر {label} في فرع {ev.branch.name}، بعد اعتماده من الإدارة."),
+                body=(f"مرفق تقييم أدائك عن شهر {label}، بعد اعتماده من الإدارة." if ev.kind == "regional" else
+                      f"مرفق تقييم أدائك عن شهر {label} في فرع {ev.branch.name}، بعد اعتماده من الإدارة."),
                 attachment_ids=[str(stored.id)], send=True,
             )
         except (ValidationError, PermissionDenied):

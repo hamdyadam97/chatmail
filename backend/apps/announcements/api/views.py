@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 import base64
 
-from .. import services
+from .. import services, violations_report
 from apps.org.labels import with_units
 
 from ..models import Announcement, AnnouncementRecipient
@@ -189,7 +189,33 @@ class TargetsView(APIView):
             "institutes": [unit(i) for i in t["institutes"]],
             "branches": [{**unit(b), "institute": b.institute.name} for b in t["branches"]],
             "can_track": services.tracks_any(request.user),
+            "can_report_violations": violations_report.can_report(request.user),
         })
+
+
+class ViolationsReportView(APIView):
+    """GET ?month=YYYY-MM: «تقرير مخالفات التعاميم» as .xlsx (the executive director;
+    the announcements they track; audited with counts only)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.http import HttpResponse
+
+        from apps.audit.services import log, request_context
+
+        month = violations_report.parse_month(request.query_params.get("month"))
+        rows = violations_report.collect(request.user, month)
+        log(actor=request.user, action="announcement_violations_exported", target_type="announcements",
+            target_id=None, metadata={"month": month.strftime("%Y-%m"), "rows": len(rows)},
+            **request_context(request))
+        response = HttpResponse(
+            violations_report.build_workbook(rows, month),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="announcement-violations-{month:%Y-%m}.xlsx"'
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class AudiencePreviewView(APIView):

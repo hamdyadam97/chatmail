@@ -51,8 +51,11 @@ def test_who_evaluates_whom(api_client, org, clock):
     # The manager: the department heads.
     mgr = {r["employee"]["username"]: r["kind"] for r in _page(api_client, org, "bm_mgr")["mine"]}
     assert mgr == {"bm_fin": "head", "bm_mkt": "head", "bm_adm": "head"}
-    # The regional manager and the executive evaluate nobody here.
-    assert _page(api_client, org, "bm_rm")["mine"] == []
+    # Up the ladder (2027-01-02): the regional manager the branch manager, the executive the regional manager.
+    rm = {r["employee"]["username"]: r["kind"] for r in _page(api_client, org, "bm_rm")["mine"]}
+    assert rm == {"bm_mgr": "manager"}
+    ex = {r["employee"]["username"]: r["kind"] for r in _page(api_client, org, "bm_exec")["mine"]}
+    assert ex == {"bm_rm": "regional"}
     assert _save(api_client, org, "bm_fin", org["mgr"]).status_code == 403
     assert _save(api_client, org, "bm_fin", org["mkt"]).status_code == 403
     assert _save(api_client, org, "bm_mgr", _clerk(org)).status_code == 403
@@ -171,3 +174,41 @@ def test_the_items_are_the_executives(api_client, org, clock):
     page = _save(api_client, org, "bm_fin", _clerk(org), scores={keys[0]: 100, keys[1]: 50}).json()
     ev = next(x for x in page["mine"] if x["employee"]["username"] == "bm_clerk")["eval"]
     assert ev["final"] == 80.0 and ev["grade"] == "جيد جدًا"
+
+
+def test_up_the_ladder(api_client, org, clock):
+    """«تدريجيًا للإدارة» (2027-01-02): the regional manager evaluates the branch manager —
+    the executive approves; the executive evaluates the regional manager — final at once.
+    Nobody reads their own; a regional manager's only the executives and admins."""
+    from apps.branch_meetings import employee_evals as ee
+
+    mgr, rm = org["mgr"], org["rm"]
+
+    # The branch manager by the regional manager → the executive approves.
+    assert _save(api_client, org, "bm_rm", mgr, submit=True).status_code == 200
+    ev = EmployeeEvaluation.objects.get(employee=mgr)
+    assert ev.kind == "manager" and ev.status == "executive"
+    assert Notification.objects.filter(kind="employee_eval_pending", user=org["ex"]).exists()
+    assert _act(api_client, org, "bm_mgr", ev.id, "approve").status_code == 403
+    assert not ee.can_read(mgr, ev)  # not their own
+    assert all(r["employee"]["username"] != "bm_mgr" for r in _page(api_client, org, "bm_mgr")["review"])
+    row = next(r for r in _page(api_client, org, "bm_rm")["mine"] if r["employee"]["username"] == "bm_mgr")
+    assert row["chain"] == "المدير التنفيذي"
+    assert _act(api_client, org, "bm_exec", ev.id, "approve").status_code == 200
+    ev.refresh_from_db()
+    assert ev.status == "approved" and ev.approved_by.username == "bm_exec" and ev.regional_by is None
+    assert _act(api_client, org, "bm_rm", ev.id, "send").status_code == 200
+    assert CorrespondenceParticipant.objects.filter(correspondence=EmployeeEvaluation.objects.get(id=ev.id)
+                                                    .correspondence, user=mgr, kind="to").exists()
+
+    # The regional manager by the executive → final as submitted; no other regional reads it.
+    row = next(r for r in _page(api_client, org, "bm_exec")["mine"] if r["employee"]["username"] == "bm_rm")
+    assert "نهائي" in row["chain"]
+    assert _save(api_client, org, "bm_exec", rm, submit=True).status_code == 200
+    ev2 = EmployeeEvaluation.objects.get(employee=rm)
+    assert ev2.kind == "regional" and ev2.status == "approved" and ev2.approved_by.username == "bm_exec"
+    assert not ee.can_read(rm, ev2) and not ee.can_read(mgr, ev2)
+    assert ee.can_read(org["admin"], ev2) and ee.can_read(org["ex"], ev2)
+    assert all(r["employee"]["username"] != "bm_rm" for r in _page(api_client, org, "bm_mgr")["review"])
+    assert _act(api_client, org, "bm_exec", ev2.id, "send").status_code == 200
+    assert AuditLog.objects.filter(action="employee_eval_submitted", target_id=str(ev2.id)).exists()

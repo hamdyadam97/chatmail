@@ -247,7 +247,8 @@ def test_audience_preview_matches_publish_and_permission(api_client, org):
 def test_publish_targets_follow_the_role(api_client, user_factory, org, branch_b):
     t = api_client.get(f"{ANN_URL}targets/", **org["h_pub"]).json()  # branch manager of branch_a
     assert not t["all"] and t["institutes"] == [] and [b["id"] for b in t["branches"]] == [str(org["branch_a"].id)]
-    assert api_client.get(f"{ANN_URL}targets/", **org["h_e1"]).json() == {"all": False, "institutes": [], "branches": [], "can_track": False}
+    assert api_client.get(f"{ANN_URL}targets/", **org["h_e1"]).json() == {"all": False, "institutes": [], "branches": [], "can_track": False,
+                                                                          "can_report_violations": False}
     exe = make_employee(user_factory, "a_exec", org["branch_a"])
     assign_role(exe, "executive")
     t = api_client.get(f"{ANN_URL}targets/", **auth(api_client, "a_exec")).json()

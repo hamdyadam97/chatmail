@@ -87,3 +87,43 @@ def test_penalty_marks_late_ones_and_the_executive_decides(api_client, org, exe)
                            format="json", **h_exe).status_code == 403
     for a in AuditLog.objects.filter(action__startswith="announcement_ack"):
         assert set(a.metadata) <= {"count", "decision", "days"}
+
+
+def test_monthly_violations_report(api_client, org, exe):  # noqa: F811
+    """«تقرير مخالفات التعاميم» (2027-01-02): the month of the deadline; who, what was
+    decided, how many days; the executive only; audited with counts."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    due = timezone.now() + timedelta(hours=1)
+    ann = published(api_client, org, ack_due_at=due.isoformat(), ack_penalty=True)
+    assert ack(api_client, org["h_e1"], ann).status_code == 200
+    services.mark_overdue(now=due + timedelta(minutes=5))
+    h_exe = auth(api_client, "a_exe")
+    api_client.post(f"{ANN_URL}{ann['id']}/violations/", {"user_ids": [str(org["e3"].id)], "decision": "deduction",
+                                                          "days": 3}, format="json", **h_exe)
+    month = timezone.localtime(due).strftime("%Y-%m")
+    url = f"{ANN_URL}violations-report/?month={month}"
+
+    assert api_client.get(f"{ANN_URL}targets/", **h_exe).json()["can_report_violations"] is True
+    assert api_client.get(f"{ANN_URL}targets/", **org["h_pub"]).json()["can_report_violations"] is False
+    assert api_client.get(url, **org["h_pub"]).status_code == 403
+    assert api_client.get(f"{ANN_URL}violations-report/?month=2027-13", **h_exe).status_code == 400
+
+    r = api_client.get(url, **h_exe)
+    assert r.status_code == 200 and r["Content-Type"].startswith("application/vnd.openxmlformats")
+    wb = load_workbook(BytesIO(r.content))
+    summary = {row[1]: row for row in wb["ملخص الموظفين"].iter_rows(min_row=4, values_only=True)}
+    assert set(summary) == {"a_e2", "a_e3"}  # e1 acknowledged in time
+    assert summary["a_e3"][4] == 1 and summary["a_e3"][9] == 1 and summary["a_e3"][10] == 3
+    assert summary["a_e2"][5] == 1  # not decided yet
+    details = list(wb["التفاصيل"].iter_rows(min_row=4, values_only=True))
+    e3 = next(d for d in details if d[5] == "a_e3")
+    assert e3[0] == ann["reference_number"] and e3[8] == "لم يطّلع" and e3[9] == "خصم" and e3[10] == 3
+    log = AuditLog.objects.get(action="announcement_violations_exported")
+    assert log.metadata == {"month": month, "rows": 2}
+
+    # Another month: nothing.
+    other = api_client.get(f"{ANN_URL}violations-report/?month=2020-01", **h_exe)
+    assert list(load_workbook(BytesIO(other.content))["ملخص الموظفين"].iter_rows(min_row=4, values_only=True)) == []

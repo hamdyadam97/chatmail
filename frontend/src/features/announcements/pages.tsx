@@ -8,6 +8,7 @@ import { cn } from '../../shared/lib/cn';
 import { FileDrop } from '../../shared/ui/FileDrop';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
 import { toUserMessage } from '../../shared/api';
+import { saveBlob } from '../../shared/lib/download';
 import { PrivacyNote, RecipientPicker, formatDate } from '../correspondence/components';
 import { correspondenceApi, type AttachmentMeta } from '../correspondence/api';
 import { downloadAttachment } from '../correspondence/content';
@@ -109,6 +110,41 @@ function AnnouncementList({ box }: { box: 'received' | 'published' }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** «تقرير مخالفات التعاميم» (2027-01-02): المدير التنفيذي ينزّل Excel بمخالفات شهر —
+ * مين اتنبّه ومين اتخصم منه وكام يوم — حسب موعد الإقرار. */
+function ViolationsReportCard() {
+  const now = new Date();
+  const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+  const [error, setError] = useState<string | null>(null);
+  const download = useMutation({
+    mutationFn: () => announcementsApi.violationsReport(month),
+    onSuccess: (blob) => {
+      setError(null);
+      saveBlob(blob, `مخالفات-التعاميم-${month}.xlsx`);
+    },
+    onError: (err) => setError(toUserMessage(err, 'تعذر تنزيل التقرير')),
+  });
+  return (
+    <Card className="flex flex-wrap items-end gap-3 p-4" data-testid="violations-report">
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-semibold text-gray-900">تقرير مخالفات التعاميم</h3>
+        <p className="mt-1 text-xs text-gray-500">
+          لكل شهر: مين ماأقرّش في المهلة، والقرار (معذور، تنبيه، إنذار، خصم) وعدد أيام الخصم. التعاميم اللي موعد إقرارها في الشهر ده.
+        </p>
+      </div>
+      <div>
+        <Label htmlFor="violations-month">الشهر</Label>
+        <Input id="violations-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
+      </div>
+      <Button onClick={() => download.mutate()} loading={download.isPending} disabled={!month} data-testid="violations-report-download">
+        <FileDown className="h-4 w-4" />
+        تنزيل Excel
+      </Button>
+      {error && <p className="basis-full text-sm text-red-600">{error}</p>}
+    </Card>
   );
 }
 
@@ -252,6 +288,7 @@ export function Announcements() {
             </button>
           ))}
         </div>
+        {tab === 'tracking' && targets?.can_report_violations && <ViolationsReportCard />}
         {tab === 'tracking' ? <TrackingList /> : <AnnouncementList key={tab} box={tab} />}
       </div>
     </>

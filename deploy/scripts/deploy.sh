@@ -51,6 +51,7 @@ echo "== remove content of the retired per-device encryption (no-op once done)"
 ( cd "$APP/backend" && runuser -u correspondence -- "$PY" manage.py sync_request_executors )
 ( cd "$APP/backend" && runuser -u correspondence -- "$PY" manage.py deliver_announcements_to_members )
 ( cd "$APP/backend" && runuser -u correspondence -- "$PY" manage.py notify_audit_notes )
+( cd "$APP/backend" && runuser -u correspondence -- "$PY" manage.py clean_usernames )
 
 echo "== frontend build (same-origin API)"
 ( cd "$APP/frontend" && npm ci --no-audit --no-fund \

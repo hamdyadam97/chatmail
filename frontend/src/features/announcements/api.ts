@@ -1,5 +1,5 @@
 /** `/api/v1/announcements/*` — التعاميم. المحتوى محفوظ مشفّرًا على الخادم ويُعاد للناشر والمستلمين. */
-import { apiFetch } from '../../shared/api';
+import { ApiError, apiFetch, rawFetch } from '../../shared/api';
 import type { AttachmentMeta } from '../correspondence/api';
 
 export type TargetType = 'users' | 'department' | 'branch' | 'branches' | 'institute' | 'all';
@@ -97,6 +97,8 @@ export interface PublishTargets {
   branches: Array<{ id: string; name: string; code: string; institute: string }>;
   /** يتابع اطلاع التعاميم في نطاقه (تبويب «متابعة التعاميم»). */
   can_track?: boolean;
+  /** المدير التنفيذي: «تقرير مخالفات التعاميم» الشهري (Excel). */
+  can_report_violations?: boolean;
 }
 
 export interface PublishBody extends AudienceTarget {
@@ -142,6 +144,12 @@ export const announcementsApi = {
   remind: (id: string) => apiFetch<{ reminded: number }>(`/announcements/${id}/remind/`, { method: 'POST' }),
   withdraw: (id: string) => apiFetch<Announcement>(`/announcements/${id}/withdraw/`, { method: 'POST' }),
   targets: () => apiFetch<PublishTargets>('/announcements/targets/'),
+  /** ملف Excel: مخالفات شهر (حسب موعد الإقرار). */
+  violationsReport: async (month: string): Promise<Blob> => {
+    const res = await rawFetch(`/announcements/violations-report/?month=${encodeURIComponent(month)}`, {});
+    if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+    return res.blob();
+  },
   institutes: () => apiFetch<OrgUnit[]>('/org/institutes/'),
   branches: () => apiFetch<OrgUnit[]>('/org/branches/'),
   departments: () => apiFetch<OrgUnit[]>('/org/departments/'),

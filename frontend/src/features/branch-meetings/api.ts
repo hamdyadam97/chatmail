@@ -696,12 +696,15 @@ export const marketersApi = {
 
 export type EvalCriterion = { key: string; label: string; weight: number };
 export type EvalStatus = 'draft' | 'manager' | 'regional' | 'executive' | 'approved' | 'returned';
+/** Who evaluated whom: a head's staff, the manager's heads, the regional's branch manager, the executive's regionals. */
+export type EvalKind = 'staff' | 'head' | 'manager' | 'regional';
+
 export type EmployeeEval = {
   id: string;
   month: string;
   employee: UserRef;
   evaluator: UserRef;
-  kind: 'staff' | 'head';
+  kind: EvalKind;
   kind_label: string;
   department: string;
   department_label: string;
@@ -743,7 +746,7 @@ export type EmployeeEvalsPage = {
   has_regional: boolean;
   mine: Array<{
     employee: UserRef & { job_title: string };
-    kind: 'staff' | 'head';
+    kind: EvalKind;
     kind_label: string;
     department_label: string;
     taken: boolean;

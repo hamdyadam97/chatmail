@@ -10,7 +10,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -4209,6 +4209,62 @@ async function main() {
           Boolean(evName) && evFinal === '85' && submitted && byManager && byExec && evSent && evDb,
           `name=${evName} final=${evFinal} submitted=${submitted} manager=${byManager} regional=${byRegional} exec=${byExec} sent=${evSent} db=${evDb}`);
       }
+      // «تدريجيًا للإدارة» (2027-01-02): محمد (الإقليمي) يقيّم مدير الفرع ويبعته، والتنفيذي يعتمده؛
+      // والتنفيذي يقيّم محمد نفسه فيبقى نهائي على طول.
+      {
+        const ladderFile = path.join(ARTIFACTS, 'eval-ladder.txt').replace(/\\/g, '/');
+        await runPython(
+          'from apps.branch_meetings.models import EmployeeEvaluation as E; from apps.branch_meetings import services as s; ' +
+            'from apps.accounts.models import User; from apps.authorization.models import Role, UserRoleAssignment as RA; ' +
+            'b = E.objects.get(evaluator__username="ahmed").branch; m = User.objects.get(username="mohamed"); ' +
+            'RA.objects.get_or_create(user=m, role=Role.objects.get(code="regional_manager"), institute=b.institute, branch=b, department=None) ' +
+            'if str(b.id) not in s.regional_branch_ids(m) else None; ' +
+            `open("${ladderFile}", "w").write(str(b.id))`,
+        ).catch((e) => console.log(`    ${String(e).slice(0, 300)}`));
+        const ladderBranch = existsSync(ladderFile) ? readFileSync(ladderFile, 'utf8').trim() : '';
+        const openEvals = async (page) => {
+          await page.goto(`${UI}/branch-meetings?tab=evals`);
+          await page.getByTestId('ev-tab').waitFor({ timeout: 15000 }).catch(() => undefined);
+          const picker = page.getByTestId('ev-branch');
+          if (await picker.isVisible({ timeout: 3000 }).catch(() => false)) await picker.selectOption(ladderBranch).catch(() => undefined);
+        };
+        const evaluate = async (page, row) => {
+          await row.waitFor({ timeout: 15000 }).catch(() => undefined);
+          const name = (await row.getAttribute('data-name').catch(() => null)) ?? '';
+          await row.getByTestId('ev-open').click({ timeout: 10000 }).catch(() => undefined);
+          for (const key of ['attendance', 'quality', 'delivery', 'teamwork', 'conduct']) {
+            await page.getByTestId(`ev-score-${key}`).fill('90', { timeout: 10000 }).catch(() => undefined);
+          }
+          await page.getByTestId('ev-notes').fill('إدارة منضبطة للفرع').catch(() => undefined);
+          await page.getByTestId('ev-submit').click({ timeout: 10000 }).catch(() => undefined);
+          await page.locator(`[data-testid="ev-row"][data-name="${name}"] [data-testid="ev-status"]`)
+            .filter({ hasNotText: 'مسودة' }).first().waitFor({ timeout: 15000 }).catch(() => undefined);
+          return name;
+        };
+        const rp = mohamed2.page;
+        await openEvals(rp);
+        const rmTitle = (await rp.getByTestId('ev-mine').locator('h3').innerText({ timeout: 15000 }).catch(() => '')).trim();
+        const mgrName = await evaluate(rp, rp.locator('[data-testid="ev-row"][data-kind="manager"]').first());
+        await openEvals(xp);
+        const xReview = xp.locator(`[data-testid="ev-review-row"][data-name="${mgrName}"]`).first();
+        const xLabel = await xReview.innerText({ timeout: 15000 }).catch(() => '');
+        await xReview.getByTestId('ev-approve').click({ timeout: 10000 }).catch(() => undefined);
+        await xReview.getByTestId('ev-approve').waitFor({ state: 'detached', timeout: 10000 }).catch(() => undefined);
+        const xTitle = (await xp.getByTestId('ev-mine').locator('h3').innerText({ timeout: 15000 }).catch(() => '')).trim();
+        const rmName = await evaluate(xp, xp.locator('[data-testid="ev-row"]', { hasText: 'محمد الشهري' }).first());
+        const ladderDb = await runPython(
+          'from apps.branch_meetings.models import EmployeeEvaluation as E; ' +
+            'm = E.objects.get(evaluator__username="mohamed", kind="manager"); ' +
+            'assert m.status == "approved" and m.approved_by.username == "archivist", (m.status, m.approved_by_id); ' +
+            'r = E.objects.get(employee__username="mohamed", kind="regional"); ' +
+            'assert r.status == "approved" and r.evaluator.username == "archivist" and r.approved_by_id == r.evaluator_id, r.status',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        if (!ladderDb) console.log(`    لقطة: ${await shot(archivist, 'eval-ladder')}`);
+        check('تقييم الإدارة: الإقليمي يقيّم مدير الفرع والتنفيذي يعتمده، والتنفيذي يقيّم الإقليمي فيبقى نهائي على طول',
+          Boolean(ladderBranch && mgrName && rmName) && (rmTitle.includes('تقييم مدير الفرع') || rmTitle.includes('تقييماتك')) && xLabel.includes('قيّمه المدير الإقليمي')
+            && xTitle.includes('المديرين الإقليميين') && ladderDb,
+          `branch=${Boolean(ladderBranch)} mgr=${mgrName} rm=${rmName} rmTitle=${rmTitle} xLabel=${xLabel.slice(0, 80)} xTitle=${xTitle} db=${ladderDb}`);
+      }
       // «إنذار وخصم التعميم» (2026-12-31): خانة النشر ظاهرة للناشر؛ تعميم بإنذار/خصم عدّت مهلته، فاللي ما أقرّوش
       // اتعلّموا، والمدير التنفيذي يختار واحد منهم ويقرر «خصم يومين».
       {
@@ -4247,6 +4303,36 @@ async function main() {
         check('إنذار وخصم التعميم: خانة «يترتب عليه إنذار/خصم» عند النشر، واللي ما أقرّش بعد المهلة يظهر في «المخالفون»، والمدير التنفيذي يقرر «خصم يومين» فيوصله إشعار',
           penaltyBox && made && Boolean(vName) && decided && vDb,
           `box=${penaltyBox} made=${made} name=${vName} decided=${decided} db=${vDb}`);
+
+        // «تقرير مخالفات التعاميم» (2027-01-02): المدير التنفيذي ينزّل Excel الشهر اللي فيه موعد الإقرار،
+        // وفيه الموظف اللي اتخصم منه يومين.
+        const monthFile = path.join(ARTIFACTS, 'penalty-month.txt').replace(/\\/g, '/');
+        await runPython(
+          'from django.utils import timezone; from apps.announcements.models import Announcement as A; ' +
+            `a = A.objects.get(id=${JSON.stringify(penaltyId)}); ` +
+            `open(${JSON.stringify(monthFile)}, "w").write(timezone.localtime(a.ack_due_at).strftime("%Y-%m"))`,
+        ).catch(() => undefined);
+        const penaltyMonth = existsSync(monthFile) ? readFileSync(monthFile, 'utf8').trim() : '';
+        await xp.goto(`${UI}/announcements`);
+        await xp.getByRole('button', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
+        await xp.locator('#violations-month').fill(penaltyMonth, { timeout: 15000 }).catch(() => undefined);
+        const [dl] = await Promise.all([
+          xp.waitForEvent('download', { timeout: 20000 }).catch(() => null),
+          xp.getByTestId('violations-report-download').click({ timeout: 10000 }).catch(() => undefined),
+        ]);
+        const xlsx = path.join(ARTIFACTS, 'violations.xlsx').replace(/\\/g, '/');
+        if (dl) await dl.saveAs(xlsx).catch(() => undefined);
+        const reportOk = Boolean(dl) && await runPython(
+          'from openpyxl import load_workbook; from apps.announcements.models import AnnouncementRecipient as R; ' +
+            `r = R.objects.get(announcement_id=${JSON.stringify(penaltyId)}, decision="deduction"); ` +
+            `wb = load_workbook(${JSON.stringify(xlsx)}); ` +
+            'rows = {row[1]: row for row in wb["ملخص الموظفين"].iter_rows(min_row=4, values_only=True)}; ' +
+            'row = rows[r.user.username]; assert row[9] == 1 and row[10] == 2, row; ' +
+            'd = [x for x in wb["التفاصيل"].iter_rows(min_row=4, values_only=True) if x[5] == r.user.username]; ' +
+            'assert d and d[0][9] == "خصم" and d[0][10] == 2, d',
+        ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+        check('تقرير مخالفات التعاميم: المدير التنفيذي ينزّل Excel الشهر، وفيه مين اتخصم منه وكام يوم',
+          Boolean(penaltyMonth) && reportOk, `month=${penaltyMonth} file=${Boolean(dl)} ok=${reportOk}`);
       }
     }
 

@@ -69,13 +69,13 @@ def build(*, employee: str, job_title: str, branch: str, institute: str, month: 
     font(18, True, WHITE)
     put(M, 8, W, 9, "تقييم الأداء الشهري")
     font(10.5, False, LIGHT)
-    put(M, 19, W, 6, f"{institute} — فرع {branch}")
+    put(M, 19, W, 6, f"{institute} — فرع {branch}" if branch else institute)
     font(10.5, True, WHITE)
     put(M, 19, W, 6, month, "L")
     pdf.set_y(42)
 
     # Who.
-    rows = [("الموظف", employee), ("الوظيفة", job_title or "—"), ("الفرع", branch), ("الشهر", month),
+    rows = [("الموظف", employee), ("الوظيفة", job_title or "—"), ("الفرع", branch or "—"), ("الشهر", month),
             ("المقيّم", f"{evaluator} ({evaluator_role})")]
     pdf.set_fill_color(*CREAM)
     box_h = len(rows) * 7 + 4

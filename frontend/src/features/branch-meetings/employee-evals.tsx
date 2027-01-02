@@ -11,7 +11,7 @@ import { ClipboardCheck, Plus, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { Button, Card, EmptyState, Input, Spinner } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
-import { employeeEvalsApi, type EmployeeEval, type EmployeeEvalsPage, type EvalCriterion } from './api';
+import { employeeEvalsApi, type EmployeeEval, type EmployeeEvalsPage, type EvalCriterion, type EvalKind } from './api';
 import { MonthNav } from './month-nav';
 import { thisMonth } from './time';
 import { monthLabel, tone } from './wka';
@@ -25,6 +25,20 @@ const STATUS_TONE: Record<string, string> = {
   returned: 'bg-red-50 text-red-700',
   approved: 'bg-emerald-50 text-emerald-800',
 };
+
+/** What the viewer evaluates, by the kinds in their list (up the ladder: 2027-01-02). One person can hold
+ * two roles in a branch (a head who is also its regional manager), so a mixed list gets a general title. */
+const MINE_TITLE: Record<EvalKind, string> = {
+  staff: 'تقييم موظفي الفرع',
+  head: 'تقييم رؤساء الأقسام',
+  manager: 'تقييم مدير الفرع',
+  regional: 'تقييم المديرين الإقليميين',
+};
+
+function mineTitle(rows: { kind: EvalKind }[]): string {
+  const kinds = new Set(rows.map((r) => r.kind));
+  return kinds.size === 1 ? MINE_TITLE[rows[0].kind] : 'تقييماتك';
+}
 
 function day(iso: string | null): string {
   return iso ? new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long' }).format(new Date(iso)) : '';
@@ -341,7 +355,7 @@ export function EmployeeEvalsTab() {
                       </span>
                     </div>
                     <p className="text-xs text-gray-500">
-                      {ev.kind === 'head' ? 'رئيس قسم — قيّمه مدير الفرع' : `قيّمه ${ev.department_label ? `رئيس ${ev.department_label}` : 'رئيس القسم'}`} {ev.evaluator.full_name}
+                      {ev.kind === 'head' ? 'رئيس قسم — قيّمه مدير الفرع' : ev.kind === 'manager' ? 'مدير الفرع — قيّمه المدير الإقليمي' : ev.kind === 'regional' ? 'مدير إقليمي — قيّمه المدير التنفيذي' : `قيّمه ${ev.department_label ? `رئيس ${ev.department_label}` : 'رئيس القسم'}`} {ev.evaluator.full_name}
                       {ev.status === 'returned' && ev.returned_by ? ` · أرجعه ${ev.returned_by.full_name}` : ''}
                     </p>
                     <EvalSummary ev={ev} />
@@ -354,14 +368,14 @@ export function EmployeeEvalsTab() {
           {page.mine.length > 0 && (
             <section className="space-y-3" data-testid="ev-mine">
               <h3 className="font-semibold text-gray-900">
-                {page.role === 'manager' ? 'تقييم رؤساء الأقسام' : 'تقييم موظفي الفرع'} — {monthLabel(page.month)}
+                {mineTitle(page.mine)} — {monthLabel(page.month)}
               </h3>
               {!page.open && <p className="text-xs text-gray-500">التقييم الجديد للشهر الحالي أو اللي قبله بس — الشهر ده للقراءة.</p>}
               {page.mine.map((row) => {
                 const ev = row.eval;
                 const expanded = openRow === row.employee.id;
                 return (
-                  <Card key={row.employee.id} className="space-y-3 p-4" data-testid="ev-row" data-name={row.employee.full_name}>
+                  <Card key={row.employee.id} className="space-y-3 p-4" data-testid="ev-row" data-name={row.employee.full_name} data-kind={row.kind}>
                     <div className="flex flex-wrap items-center gap-2">
                       <b className="text-gray-900">{row.employee.full_name}</b>
                       <span className="text-xs text-gray-500">{row.employee.job_title || row.kind_label}</span>
