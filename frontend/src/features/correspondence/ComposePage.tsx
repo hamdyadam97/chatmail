@@ -24,6 +24,8 @@ import { saveDraft, sendCorrespondence, uploadAll, type ComposeInput } from './s
 
 const MAX_FILES = 20;
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // حد الخادم للملف
+// الحفظ التلقائي في «المسودات»: بعد ثانيتين من آخر تعديل، وفورًا عند مغادرة الصفحة.
+const AUTOSAVE_MS = 2000;
 
 export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean; onCancel?: () => void }) {
   const navigate = useNavigate();
@@ -58,6 +60,16 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [autosave, setAutosave] = useState<{ state: 'saving' | 'saved' | 'failed'; at?: Date } | null>(null);
+  // الإحالة لا تُحفظ مسودة (كزر «حفظ كمسودة»).
+  const canDraft = !forwardParam;
+  // آخر ما حُفظ (null = لم يكتمل التحميل بعد)، وسلسلة الحفظ (حفظ واحد في كل مرة).
+  const lastSig = useRef<string | null>(null);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const lastError = useRef<unknown>(null);
+  const createdHere = useRef(false);
+  const busy = useRef(false); // أثناء الإرسال
+  const closed = useRef(false); // أُرسلت أو تُجوهلت: لا حفظ بعدها
 
   useEffect(() => {
     let cancelled = false;
@@ -119,27 +131,102 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
     files,
   });
 
+  // بصمة المحتوى: المرفق بالاسم والحجم، فنقله من «جديد» إلى «مرفوع» بعد الحفظ لا يعدّ تعديلًا.
+  const sig = JSON.stringify([
+    to, cc, priority, classification, dueDate, subject, rich.text, rich.marks,
+    [...saved.map((a) => `${a.name}:${a.size}`), ...files.map((f) => `${f.name}:${f.size}`)],
+  ]);
+  const hasContent = Boolean(subject.trim() || body.trim() || to.length || cc.length || files.length || saved.length);
+  const latest = useRef({ sig, hasContent, input: input() });
+  latest.current = { sig, hasContent, input: input() };
+
+  const persist = (): Promise<void> => {
+    const run = async () => {
+      const { sig: s, hasContent: any, input: inp } = latest.current;
+      if (!canDraft || closed.current || busy.current || lastSig.current === null || s === lastSig.current) return;
+      if (!draftId.current && !any) return;
+      setAutosave({ state: 'saving' });
+      try {
+        const before = new Set(inp.attachments.map((a) => a.id));
+        const draft = draftId.current
+          ? await saveDraft(draftId.current, inp)
+          : await sendCorrespondence(inp, { send: false, clientRef: clientRef.current });
+        if (!draftId.current) createdHere.current = true;
+        draftId.current = draft.id;
+        if (inp.files.length) {
+          const uploaded = (draft.content?.attachments ?? []).filter((a) => !before.has(a.id));
+          setFiles((prev) => prev.filter((f) => !inp.files.includes(f)));
+          setSaved((prev) => [...prev, ...uploaded]);
+        }
+        lastSig.current = s;
+        lastError.current = null;
+        setAutosave({ state: 'saved', at: new Date() });
+        void queryClient.invalidateQueries({ queryKey: ['correspondences'] });
+      } catch (err) {
+        // أول حفظ فشل: لو الخادم عمل المسودة فعلًا، الإرسال بنفس client_ref هيبعت نسختها القديمة.
+        if (!draftId.current) clientRef.current = crypto.randomUUID();
+        lastError.current = err;
+        setAutosave({ state: 'failed' });
+      }
+    };
+    chain.current = chain.current.then(run);
+    return chain.current;
+  };
+
+  // بعد التحميل: ما ظهر هو المحفوظ؛ وبعدها كل تعديل يُحفظ بعد AUTOSAVE_MS من السكون.
+  useEffect(() => {
+    if (loading || !canDraft || closed.current) return;
+    if (lastSig.current === null) {
+      lastSig.current = sig;
+      return;
+    }
+    if (sig === lastSig.current) return;
+    const timer = window.setTimeout(() => void persist(), AUTOSAVE_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, loading, canDraft]);
+
+  // مغادرة الصفحة داخل النظام: يُحفظ فورًا. إغلاق التبويب قبل الحفظ: تنبيه المتصفح.
+  useEffect(() => {
+    const pending = () => {
+      const { sig: s, hasContent: any } = latest.current;
+      return canDraft && !closed.current && lastSig.current !== null && s !== lastSig.current && Boolean(draftId.current || any);
+    };
+    const warn = (e: BeforeUnloadEvent) => {
+      if (!pending()) return;
+      void persist();
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      if (pending()) void persist();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const onSaveDraft = async () => {
     setError(null);
-    setSending(true);
-    try {
-      const draft = draftId.current
-        ? await saveDraft(draftId.current, input())
-        : await sendCorrespondence(input(), { send: false, clientRef: clientRef.current });
-      draftId.current = draft.id;
-      setSaved(draft.content?.attachments ?? []);
-      setFiles([]);
-      await queryClient.invalidateQueries({ queryKey: ['correspondences'] });
-      setNotice(
-        toExt.length + ccExt.length > 0
-          ? 'حُفظت المسودة للموظفين — العناوين الخارجية لا تُحفظ في المسودة، أضفها عند الإرسال.'
-          : 'حُفظت المسودة — تجدها في «المسودات» من أي جهاز.',
-      );
-    } catch (err) {
-      setError(toUserMessage(err, 'تعذر حفظ المسودة'));
-    } finally {
-      setSending(false);
+    await persist();
+    if (lastError.current) return setError(toUserMessage(lastError.current, 'تعذر حفظ المسودة'));
+    if (!draftId.current) return setError('اكتب شيئًا أولًا لحفظه.');
+    setNotice(
+      toExt.length + ccExt.length > 0
+        ? 'حُفظت المسودة للموظفين — العناوين الخارجية لا تُحفظ في المسودة، أضفها عند الإرسال.'
+        : 'حُفظت المسودة — تجدها في «المسودات» من أي جهاز.',
+    );
+  };
+
+  // «تجاهل»: المسودة اللي اتعملت تلقائيًا في الجلسة دي تتمسح.
+  const onDiscard = async () => {
+    closed.current = true;
+    await chain.current;
+    if (createdHere.current && draftId.current) {
+      await correspondenceApi.discard(draftId.current).catch(() => undefined);
+      void queryClient.invalidateQueries({ queryKey: ['correspondences'] });
     }
+    onCancel?.();
   };
 
   const onSend = async (e: React.FormEvent) => {
@@ -155,6 +242,8 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
       return setError(externalTooBigText());
     }
     setSending(true);
+    busy.current = true;
+    await chain.current; // حفظ تلقائي جارٍ يخلص الأول (فلا تتعمل مسودة تانية)
     let stage: 'internal' | 'external' = 'internal';
     try {
       // الملفات الجديدة تترفع مرة واحدة: الداخلي يربطها بمعرّفها، والخارجي يبعتها بمعرّفها
@@ -173,7 +262,15 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
           ? await saveDraft(draftId.current, base, true)
           : await sendCorrespondence(base, { forwardOfId: forwardOf?.id, clientRef: clientRef.current });
         internalSent.current = sent.id;
+        closed.current = true;
         await queryClient.invalidateQueries({ queryKey: ['correspondences'] });
+      } else if (!hasInternal && createdHere.current && draftId.current) {
+        // للخارج فقط: المسودة التلقائية مالهاش لازمة.
+        await correspondenceApi.discard(draftId.current).catch(() => undefined);
+        draftId.current = null;
+        createdHere.current = false;
+        closed.current = true;
+        void queryClient.invalidateQueries({ queryKey: ['correspondences'] });
       }
       stage = 'external';
       if (hasExternal && !externalSent.current) {
@@ -205,6 +302,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
         setError(toUserMessage(err, stage === 'external' ? 'تعذر الإرسال الخارجي' : 'تعذر إرسال المراسلة'));
       }
     } finally {
+      busy.current = false;
       setSending(false);
     }
   };
@@ -229,7 +327,7 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
           {sending ? 'جارٍ الإرسال…' : 'إرسال'}
         </Button>
         {onCancel && (
-          <button type="button" onClick={onCancel} disabled={sending} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100">
+          <button type="button" onClick={() => void onDiscard()} disabled={sending} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100">
             <Trash2 className="h-4 w-4" />
             تجاهل
           </button>
@@ -244,6 +342,20 @@ export function ComposeForm({ embedded = false, onCancel }: { embedded?: boolean
             <Save className="h-4 w-4" />
             حفظ كمسودة
           </button>
+        )}
+        {autosave && (
+          <span
+            className={cn('px-1 text-xs', autosave.state === 'failed' ? 'text-amber-700' : 'text-gray-500')}
+            aria-live="polite"
+            data-testid="autosave-status"
+            data-state={autosave.state}
+          >
+            {autosave.state === 'saving'
+              ? 'جارٍ الحفظ في المسودات…'
+              : autosave.state === 'saved'
+                ? `حُفظت في المسودات ${autosave.at?.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) ?? ''}`
+                : 'تعذر الحفظ التلقائي — هيتعاد مع أي تعديل'}
+          </span>
         )}
         <span className="ms-auto hidden xl:block">
           <PrivacyNote />

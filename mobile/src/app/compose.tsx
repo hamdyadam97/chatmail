@@ -1,14 +1,14 @@
 /** رسالة جديدة (اختيار المستلمين من دليل الموظفين) أو رد داخل المحادثة. */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ReplyIsNotDecision } from '@/components/approvals';
 import { Avatar, T, success, tap } from '@/components/ui';
-import { api, errorText } from '@/lib/api';
+import { api, errorText, retryTransient } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { AttachmentMeta, DirectoryUser, MailDetail } from '@/lib/types';
@@ -58,6 +58,20 @@ export default function ComposeScreen() {
   // الرد: من المستلمين من لم تصله رسائل أسبق — يختار المرسل لكل واحد هل يراها.
   const [thread, setThread] = useState<MailDetail['thread_items']>([]);
   const [history, setHistory] = useState<string[]>([]);
+  // الحفظ التلقائي في «المسودات» (رسالة جديدة فقط، مش رد): بعد ثانيتين من آخر تعديل، وعند الخروج من
+  // الشاشة أو من التطبيق. المسودة تتعمل مرة واحدة (نفس client_ref) وبعدها تتحدّث.
+  const draftRef = useRef<string | null>(draftId ?? null);
+  const ref = useRef(clientRef());
+  const kept = useRef<{ priority: string; classification: string; due_date: string | null }>({
+    priority: 'normal', classification: 'normal', due_date: null,
+  });
+  const [loaded, setLoaded] = useState(!draftId);
+  const [autoSaved, setAutoSaved] = useState<'saving' | 'saved' | 'failed' | null>(null);
+  const lastSig = useRef<string | null>(null);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const createdHere = useRef(false);
+  const busy = useRef(false);
+  const closed = useRef(false);
   const newcomers = [...to, ...cc]
     .map((u) => ({ u, id: String(u.id), missing: thread.filter((it) => it.reader_ids && !it.reader_ids.includes(String(u.id))).length }))
     .filter((n) => n.missing > 0);
@@ -115,6 +129,8 @@ export default function ComposeScreen() {
         setSubject(d.content?.subject ?? d.subject ?? '');
         setRich({ text: d.content?.body ?? '', marks: d.content?.marks ?? [] });
         setFiles((d.content?.attachments ?? []).map((meta) => ({ key: meta.id, name: meta.name, meta })));
+        kept.current = { priority: d.priority ?? 'normal', classification: d.classification ?? 'normal', due_date: d.due_date ?? null };
+        setLoaded(true);
       })
       .catch((err) => Alert.alert('تعذر فتح المسودة', errorText(err)));
   }, [draftId]);
@@ -136,27 +152,92 @@ export default function ComposeScreen() {
   const draftBody = () => ({
     to_user_ids: to.map((u) => String(u.id)),
     cc_user_ids: cc.map((u) => String(u.id)),
-    priority: 'normal',
-    classification: 'normal',
-    due_date: null,
+    ...kept.current,
     subject: subject.trim(),
     body,
     marks: rich.marks,
     attachment_ids: attachmentIds,
   });
 
+  const sig = JSON.stringify([to.map((u) => String(u.id)), cc.map((u) => String(u.id)), subject, rich.text, rich.marks, attachmentIds]);
+  const hasContent = Boolean(subject.trim() || body.trim() || to.length || cc.length || attachmentIds.length);
+  const latest = useRef({ sig, hasContent, body: draftBody() });
+  latest.current = { sig, hasContent, body: draftBody() };
+
+  /** يحفظ آخر حالة لو اتغيرت (حفظ واحد في كل مرة). يرمي الخطأ للي طالبه. */
+  const persist = (): Promise<void> => {
+    const run = async () => {
+      const { sig: s, hasContent: any, body: b } = latest.current;
+      if (isReply || closed.current || busy.current || lastSig.current === null || s === lastSig.current) return;
+      if (!draftRef.current && !any) return;
+      setAutoSaved('saving');
+      try {
+        if (draftRef.current) await api(`/correspondences/${draftRef.current}/`, { method: 'PATCH', body: b });
+        else {
+          const d = await api<{ id: string }>('/correspondences/', { method: 'POST', body: { ...b, client_ref: ref.current, send: false } });
+          draftRef.current = d.id;
+          createdHere.current = true;
+        }
+        lastSig.current = s;
+        setAutoSaved('saved');
+      } catch (err) {
+        // أول حفظ فشل: لو الخادم عمل المسودة فعلًا، الإرسال بنفس client_ref هيبعت نسختها القديمة.
+        if (!draftRef.current) ref.current = clientRef();
+        setAutoSaved('failed');
+        throw err;
+      }
+    };
+    const next = chain.current.then(run);
+    chain.current = next.catch(() => undefined);
+    return next;
+  };
+
+  useEffect(() => {
+    if (isReply || !loaded || closed.current) return;
+    if (lastSig.current === null) {
+      lastSig.current = sig;
+      return;
+    }
+    if (sig === lastSig.current || uploading) return;
+    const timer = setTimeout(() => void persist().catch(() => undefined), 2000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, loaded, uploading]);
+
+  // الخروج من الشاشة بأي طريقة (زرار الرجوع أو السحب) أو من التطبيق: يتحفظ فورًا.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') void persist().catch(() => undefined);
+    });
+    return () => {
+      sub.remove();
+      void persist().catch(() => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const saveDraft = async () => {
     setSending(true);
     try {
-      if (draftId) await api(`/correspondences/${draftId}/`, { method: 'PATCH', body: draftBody() });
-      else await api('/correspondences/', { method: 'POST', body: { ...draftBody(), client_ref: clientRef(), send: false } });
+      await persist();
       success();
+      closed.current = true;
       router.back();
     } catch (err) {
       Alert.alert('تعذر حفظ المسودة', errorText(err));
     } finally {
       setSending(false);
     }
+  };
+
+  // «تجاهل»: المسودة اللي اتعملت تلقائيًا من الشاشة دي تتمسح.
+  const discard = async () => {
+    closed.current = true;
+    await chain.current;
+    if (createdHere.current && draftRef.current) {
+      await api(`/correspondences/${draftRef.current}/`, { method: 'DELETE' }).catch(() => undefined);
+    }
+    router.back();
   };
 
   const chosen = useMemo(() => new Set([...to, ...cc].map((u) => String(u.id)).concat(String(user?.id))), [to, cc, user]);
@@ -177,12 +258,15 @@ export default function ComposeScreen() {
 
   const send = async () => {
     setSending(true);
+    busy.current = true;
+    await chain.current; // حفظ تلقائي جارٍ يخلص الأول
+    const draftId = draftRef.current;
     try {
       if (isReply) {
-        await api(`/correspondences/${replyTo}/reply/`, {
+        await retryTransient(() => api(`/correspondences/${replyTo}/reply/`, {
           method: 'POST',
           body: {
-            client_ref: clientRef(),
+            client_ref: ref.current,
             priority: 'normal',
             due_date: null,
             subject: subject.trim(),
@@ -193,24 +277,28 @@ export default function ComposeScreen() {
             cc_user_ids: cc.map((u) => String(u.id)),
             history_user_ids: newcomers.map((n) => n.id).filter((id) => history.includes(id)),
           },
-        });
+        }));
       } else if (draftId) {
-        await api(`/correspondences/${draftId}/`, { method: 'PATCH', body: draftBody() });
-        await api(`/correspondences/${draftId}/send/`, { method: 'POST' });
+        const b = draftBody();
+        await retryTransient(() => api(`/correspondences/${draftId}/`, { method: 'PATCH', body: b }));
+        await retryTransient(() => api(`/correspondences/${draftId}/send/`, { method: 'POST' }));
       } else {
-        await api('/correspondences/', { method: 'POST', body: { ...draftBody(), client_ref: clientRef(), send: true } });
+        const b = { ...draftBody(), client_ref: ref.current, send: true };
+        await retryTransient(() => api('/correspondences/', { method: 'POST', body: b }));
       }
+      closed.current = true;
       success();
       router.back();
     } catch (err) {
       Alert.alert('لم تُرسل الرسالة', errorText(err));
     } finally {
+      busy.current = false;
       setSending(false);
     }
   };
 
   const cancel = () => {
-    if (!body.trim() && (isReply || !to.length) && !files.length) return router.back();
+    if (!body.trim() && (isReply || !to.length) && !files.length) return isReply ? router.back() : void discard();
     if (isReply) {
       return Alert.alert('تجاهل الرد؟', 'لن يُحفظ.', [
         { text: 'متابعة الكتابة', style: 'cancel' },
@@ -219,7 +307,7 @@ export default function ComposeScreen() {
     }
     Alert.alert('حفظ كمسودة؟', 'تجدها في «المسودات» وتكملها من أي جهاز.', [
       { text: 'حفظ كمسودة', onPress: () => void saveDraft() },
-      { text: 'تجاهل', style: 'destructive', onPress: () => router.back() },
+      { text: 'تجاهل', style: 'destructive', onPress: () => void discard() },
       { text: 'متابعة الكتابة', style: 'cancel' },
     ]);
   };
@@ -230,7 +318,14 @@ export default function ComposeScreen() {
         <Pressable hitSlop={10} onPress={cancel}>
           <Text style={styles.cancel}>إلغاء</Text>
         </Pressable>
-        <Text style={styles.barTitle}>{isReply ? 'رد' : 'رسالة جديدة'}</Text>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.barTitle}>{isReply ? 'رد' : 'رسالة جديدة'}</Text>
+          {autoSaved && (
+            <Text style={styles.autoSaved}>
+              {autoSaved === 'saving' ? 'جارٍ الحفظ…' : autoSaved === 'saved' ? 'محفوظة في المسودات' : 'تعذر الحفظ التلقائي'}
+            </Text>
+          )}
+        </View>
         <Pressable hitSlop={10} disabled={!canSend} onPress={send} style={[styles.sendBtn, !canSend && { opacity: 0.4 }]}>
           {sending ? <ActivityIndicator color="#fff" /> : <Ionicons name="send" size={18} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />}
         </Pressable>
@@ -424,6 +519,7 @@ const styles = StyleSheet.create({
   },
   cancel: { fontSize: 17, color: colors.navy },
   barTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+  autoSaved: { fontSize: 11, color: colors.textMuted, marginTop: 1 },
   sendBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.navyFill, alignItems: 'center', justifyContent: 'center' },
   line: {
     alignItems: 'center',

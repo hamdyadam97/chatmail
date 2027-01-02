@@ -1002,6 +1002,77 @@ async function main() {
       check('ahmed: وصلته المراسلة المرسلة من المسودة', (await got.count()) > 0);
     }
 
+    // الحفظ التلقائي (2027-01-02): ما يتكتب يتحفظ في «المسودات» لوحده بعد ثانيتين، والانتقال لصفحة تانية
+    // يحفظ آخر تعديل فورًا، و«تجاهل» يمسح المسودة اللي اتعملت تلقائيًا.
+    {
+      const p = mohamed2.page;
+      const autoSubject = `تلقائي ${Date.now()}`;
+      await p.goto(`${UI}/mail/inbox`);
+      await p.click('button:has-text("رسالة جديدة")').catch(() => undefined);
+      await p.locator('#subject').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await p.fill('#subject', autoSubject).catch(() => undefined);
+      const autoSaved = await p.locator('[data-testid="autosave-status"][data-state="saved"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await p.fill('#body', 'سطر اتكتب قبل الانتقال مباشرة').catch(() => undefined);
+      await p.locator('a[href="/mail/drafts"]').first().click({ timeout: 10000 }).catch(() => undefined);
+      const autoRow = p.locator(`button:has-text("${autoSubject}")`);
+      const listed = await autoRow.first().waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+      await autoRow.first().click().catch(() => undefined);
+      const flushed = await p.locator('text=سطر اتكتب قبل الانتقال مباشرة').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      // «تجاهل» بعد الحفظ التلقائي: المسودة تتمسح.
+      const gone = `يتجاهل ${Date.now()}`;
+      await p.goto(`${UI}/mail/inbox`);
+      await p.click('button:has-text("رسالة جديدة")').catch(() => undefined);
+      await p.locator('#subject').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await p.fill('#subject', gone).catch(() => undefined);
+      await p.locator('[data-testid="autosave-status"][data-state="saved"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await p.getByRole('button', { name: 'تجاهل' }).click({ timeout: 10000 }).catch(() => undefined);
+      await p.waitForURL((u) => !u.pathname.includes("compose"), { timeout: 10000 }).catch(() => undefined);
+      await p.goto(`${UI}/mail/drafts`);
+      await autoRow.first().waitFor({ timeout: 20000 }).catch(() => undefined);
+      const discarded = (await p.locator(`button:has-text("${gone}")`).count()) === 0;
+      if (!autoSaved || !flushed || !discarded) console.log(`    لقطة: ${await shot(mohamed2, 'autosave')}`);
+      check('الحفظ التلقائي: المكتوب يتحفظ في «المسودات» لوحده، والانتقال لصفحة تانية يحفظ آخر تعديل، و«تجاهل» يمسحها',
+        autoSaved && listed && flushed && discarded, `saved=${autoSaved} listed=${listed} flushed=${flushed} discarded=${discarded}`);
+
+      // إعادة المحاولة (2027-01-02): الخادم بيعيد التشغيل لحظة الإرسال (nginx يرد 502 صفحة HTML) —
+      // الإرسال يتعاد لوحده والرسالة توصل مرة واحدة.
+      const retrySubject = `إعادة ${Date.now()}`;
+      await p.goto(`${UI}/mail/inbox`);
+      await p.click('button:has-text("رسالة جديدة")').catch(() => undefined);
+      await p.locator('#subject').waitFor({ timeout: 15000 }).catch(() => undefined);
+      await p.fill('#to', 'أحمد').catch(() => undefined);
+      await p.locator('[role="listbox"] [role="option"]:has-text("أحمد العتيبي")').first().click({ timeout: 10000 }).catch(() => undefined);
+      await p.fill('#subject', retrySubject).catch(() => undefined);
+      await p.fill('#body', 'رسالة وقت إعادة تشغيل الخادم').catch(() => undefined);
+      await p.locator('[data-testid="autosave-status"][data-state="saved"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+      let failedOnce = 0;
+      const flaky = async (route) => {
+        if (failedOnce === 0 && ['POST', 'PATCH'].includes(route.request().method())) {
+          failedOnce += 1;
+          return route.fulfill({ status: 502, contentType: 'text/html', body: '<html><body>502 Bad Gateway</body></html>' });
+        }
+        return route.continue();
+      };
+      const errorsBefore = p.errors.length;
+      await p.route(/\/api\/v1\/correspondences\//, flaky);
+      await p.getByRole('button', { name: 'إرسال', exact: true }).click({ timeout: 10000 }).catch(() => undefined);
+      const retried = await p.waitForURL(/\/mail\/sent\//, { timeout: 30000 }).then(() => true).catch(() => false);
+      await p.unroute(/\/api\/v1\/correspondences\//, flaky);
+      // الـ502 ده احنا اللي عاملينه: المتصفح بيسجله في الـconsole، ومش خطأ في الواجهة.
+      p.errors.splice(errorsBefore, p.errors.length - errorsBefore,
+        ...p.errors.slice(errorsBefore).filter((e) => !e.includes('502 (Bad Gateway)')));
+      const once = await runPython(
+        'from apps.correspondence.models import Correspondence as C; ' +
+          'sent = C.objects.filter(sender__username="mohamed", status="sent").order_by("-sent_at")[:1]; ' +
+          'from apps.correspondence.services import correspondence_content as cc; ' +
+          `assert cc(sent[0])["subject"] == ${JSON.stringify(retrySubject)}; ` +
+          `assert not [d for d in C.objects.filter(sender__username="mohamed", status="draft") if (cc(d) or {}).get("subject") == ${JSON.stringify(retrySubject)}]`,
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      if (!retried) console.log(`    لقطة: ${await shot(mohamed2, 'send-retry')}`);
+      check('إعادة المحاولة: 502 من nginx لحظة الإرسال والرسالة بتوصل لوحدها مرة واحدة (ومفيش مسودة فاضلة)',
+        failedOnce === 1 && retried && once, `failed=${failedOnce} retried=${retried} once=${once}`);
+    }
+
     section('7ب) الأرشيف المركزي');
     const archivist = await newDevice(browser, 'archivist', 'Archivist@12345');
 

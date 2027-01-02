@@ -3,7 +3,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { Alert } from 'react-native';
 
-import { API_BASE, ApiError, authHeaders, refreshSession } from './api';
+import { API_BASE, ApiError, authHeaders, refreshSession, retryTransient } from './api';
 import type { AttachmentMeta } from './types';
 
 export interface LocalFile {
@@ -34,7 +34,8 @@ export async function uploadMultipart<T>(path: string, fields: Record<string, st
 }
 
 /** مرفق مراسلة: الخادم يختمه ويعيد معرّفه. */
-export const uploadAttachment = (file: LocalFile) => uploadMultipart<AttachmentMeta>('/attachments/', {}, file);
+export const uploadAttachment = (file: LocalFile) =>
+  retryTransient(() => uploadMultipart<AttachmentMeta>('/attachments/', {}, file));
 
 /** قائمة «إرفاق»: تصوير، من الصور، أو ملف. */
 export function pickFile(onPicked: (f: LocalFile) => void) {

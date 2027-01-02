@@ -10,6 +10,7 @@ import {
   type Priority,
 } from './api';
 import type { Mark } from '../../shared/lib/richtext';
+import { retryTransient } from '../../shared/api';
 
 export interface ComposeInput {
   to: string[];
@@ -28,7 +29,8 @@ export interface ComposeInput {
 
 export async function uploadAll(files: File[]): Promise<AttachmentMeta[]> {
   const out: AttachmentMeta[] = [];
-  for (const file of files) out.push(await correspondenceApi.upload(file));
+  // إعادة الخادم تشغيله لحظة الإرسال (نشر تحديث) ما توقعش الرسالة: كل خطوة تتعاد لوحدها.
+  for (const file of files) out.push(await retryTransient(() => correspondenceApi.upload(file)));
   return out;
 }
 
@@ -53,13 +55,14 @@ export async function sendCorrespondence(
   { forwardOfId, send = true, clientRef = crypto.randomUUID() }: { forwardOfId?: string; send?: boolean; clientRef?: string } = {},
 ): Promise<CorrespondenceDetail> {
   const body = { ...(await bodyOf(input)), client_ref: clientRef, send };
-  return forwardOfId ? correspondenceApi.forward(forwardOfId, body) : correspondenceApi.compose(body);
+  return retryTransient(() => (forwardOfId ? correspondenceApi.forward(forwardOfId, body) : correspondenceApi.compose(body)));
 }
 
 /** تحديث مسودة محفوظة، ثم إرسالها إن طُلب. */
 export async function saveDraft(id: string, input: ComposeInput, send = false): Promise<CorrespondenceDetail> {
-  const saved = await correspondenceApi.updateDraft(id, await bodyOf(input));
-  return send ? correspondenceApi.sendDraft(id) : saved;
+  const body = await bodyOf(input);
+  const saved = await retryTransient(() => correspondenceApi.updateDraft(id, body));
+  return send ? retryTransient(() => correspondenceApi.sendDraft(id)) : saved;
 }
 
 export interface ReplyInput {
@@ -78,8 +81,8 @@ export interface ReplyInput {
 
 export async function replyToCorrespondence(parent: CorrespondenceDetail, input: ReplyInput): Promise<CorrespondenceDetail> {
   const uploaded = await uploadAll(input.files);
-  return correspondenceApi.reply(parent.id, {
-    client_ref: crypto.randomUUID(),
+  const body = {
+    client_ref: crypto.randomUUID(), // نفس المعرّف في الإعادة: الرد ما يتكررش
     priority: input.priority,
     due_date: input.dueDate,
     subject: input.subject,
@@ -88,5 +91,6 @@ export async function replyToCorrespondence(parent: CorrespondenceDetail, input:
     attachment_ids: uploaded.map((a) => a.id),
     ...(input.to ? { to_user_ids: input.to, cc_user_ids: input.cc ?? [] } : {}),
     ...(input.history?.length ? { history_user_ids: input.history } : {}),
-  });
+  };
+  return retryTransient(() => correspondenceApi.reply(parent.id, body));
 }

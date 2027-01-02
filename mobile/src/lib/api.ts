@@ -175,11 +175,34 @@ function firstMessage(data: unknown): string | null {
   return null;
 }
 
+/** عطل عابر: الشبكة وقعت، أو الخادم بيعيد التشغيل (502/503/504 من غير رد JSON منه). */
+export function isTransient(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return err.status === 0 || ([502, 503, 504].includes(err.status) && !(err.data && typeof err.data === 'object'));
+}
+
+/** يعيد الطلب لو العطل عابر (بعد ثانيتين، ثم خمس) — للطلبات اللي تكرارها آمن بس
+ * (إرسال بـclient_ref، تحديث مسودة، إرسال مسودة، رفع ملف). */
+export async function retryTransient<T>(fn: () => Promise<T>, waits: number[] = [2000, 5000]): Promise<T> {
+  for (let i = 0; ; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= waits.length || !isTransient(err)) throw err;
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+
 /** رسالة عربية مناسبة للعرض. */
 export function errorText(err: unknown, fallback = 'حدث خطأ، حاول مرة أخرى'): string {
   if (err instanceof ApiError) {
     if (err.status === 0) return err.message;
-    if (err.status >= 500) return 'خطأ في الخادم، حاول لاحقًا';
+    if (err.status >= 500) {
+      // رسالة JSON قصيرة كتبها الخادم عمدًا تظهر هي؛ غير كده الرسالة العامة.
+      const said = err.data && typeof err.data === 'object' ? firstMessage(err.data) : null;
+      return said ?? 'خطأ في الخادم، حاول لاحقًا';
+    }
     return firstMessage(err.data) ?? (err.status === 401 ? err.message : fallback);
   }
   return fallback;

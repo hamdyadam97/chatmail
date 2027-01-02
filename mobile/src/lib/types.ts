@@ -43,6 +43,7 @@ export interface MailSummary {
   preview: string;
   has_attachments: boolean;
   priority: 'low' | 'normal' | 'high' | 'urgent';
+  classification?: string;
   status: 'draft' | 'sent' | 'closed';
   created_at: string;
   sent_at: string | null;

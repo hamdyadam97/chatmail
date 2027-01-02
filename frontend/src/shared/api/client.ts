@@ -141,6 +141,28 @@ export async function rawFetch(path: string, init: RequestInit): Promise<Respons
   return res;
 }
 
+/** عطل عابر: الشبكة وقعت، أو الخادم بيعيد التشغيل (502/503/504 من nginx من غير رد JSON من الخادم نفسه).
+ * رد JSON (زي 502 «تعذر إرسال البريد الخارجي») قرار من الخادم، مش عطل عابر. */
+export function isTransient(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return [502, 503, 504].includes(error.status) && !(error.data && typeof error.data === 'object');
+  }
+  return error instanceof TypeError; // fetch: الطلب ما وصلش
+}
+
+/** يعيد الطلب لو العطل عابر (بعد ثانيتين، ثم خمس). للطلبات اللي تكرارها آمن بس:
+ * إرسال بـclient_ref، تحديث مسودة، إرسال مسودة، رفع ملف. */
+export async function retryTransient<T>(fn: () => Promise<T>, waits: number[] = [2000, 5000]): Promise<T> {
+  for (let i = 0; ; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= waits.length || !isTransient(err)) throw err;
+      await new Promise((r) => setTimeout(r, waits[i]));
+    }
+  }
+}
+
 function extractErrorMessage(data: unknown, depth = 0): string | undefined {
   if (Array.isArray(data) && depth < 4) {
     // أخطاء متداخلة (مثل {steps: [{approver_selectors: ["…"]}, {}]}): أول رسالة فيها.
