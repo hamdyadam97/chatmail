@@ -12,6 +12,18 @@ import { api, errorText, retryTransient } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { colors, font, radius, row, textRight } from '@/lib/theme';
 import type { AttachmentMeta, DirectoryUser, MailDetail } from '@/lib/types';
+import type { Mark } from '@/lib/richtext';
+
+interface ReplyDraft {
+  subject: string;
+  body: string;
+  marks: Mark[];
+  to_user_ids: string[];
+  cc_user_ids: string[];
+  history_user_ids: string[];
+  priority: string;
+  attachments: AttachmentMeta[];
+}
 import { pickFile, uploadAttachment } from '@/lib/upload';
 import { countLabel, MAX_SHOWN, searchPeople } from '@/lib/peopleSearch';
 import { FormatBar, richChildren } from '@/components/RichText';
@@ -65,7 +77,9 @@ export default function ComposeScreen() {
   const kept = useRef<{ priority: string; classification: string; due_date: string | null }>({
     priority: 'normal', classification: 'normal', due_date: null,
   });
-  const [loaded, setLoaded] = useState(!draftId);
+  const [loaded, setLoaded] = useState(!draftId && !replyTo);
+  // الرد: مسودته منفصلة على الخادم (/reply-draft/)، مش مراسلة.
+  const hasReplyDraft = useRef(false);
   const [autoSaved, setAutoSaved] = useState<'saving' | 'saved' | 'failed' | null>(null);
   const lastSig = useRef<string | null>(null);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -103,17 +117,37 @@ export default function ComposeScreen() {
         setTo(toList);
         setCc(ccList);
         setShowCc(ccList.length > 0);
+        // مسودة رد محفوظة (من الموبايل أو الويب): الشاشة تفتح عليها.
+        return api<{ draft: ReplyDraft | null }>(`/correspondences/${replyTo}/reply-draft/`).then(({ draft }) => {
+          if (!draft) return;
+          hasReplyDraft.current = true;
+          const byId = new Map([...toList, ...ccList].map((u) => [String(u.id), u]));
+          const person = (id: string) => byId.get(id) ?? { id, full_name: '', username: '' };
+          setTo(draft.to_user_ids.map(person));
+          setCc(draft.cc_user_ids.map(person));
+          setShowCc(draft.cc_user_ids.length > 0);
+          setHistory(draft.history_user_ids);
+          if (draft.subject) setSubject(draft.subject);
+          setRich({ text: draft.body, marks: draft.marks ?? [] });
+          setFiles(draft.attachments.map((meta) => ({ key: meta.id, name: meta.name, meta })));
+          kept.current = { ...kept.current, priority: draft.priority ?? 'normal' };
+          setAutoSaved('saved');
+        });
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setLoaded(true));
   }, [replyTo, user]);
 
   // من أُرشف حسابه لا يبقى مستلمًا (الخادم يرفض المعطّل).
+  // ومن اتضاف في مسودة الرد ياخد اسمه من الدليل.
   useEffect(() => {
     if (!isReply || !users.length) return;
-    const active = new Set(users.map((u) => String(u.id)));
-    setTo((v) => v.filter((u) => active.has(String(u.id))));
-    setCc((v) => v.filter((u) => active.has(String(u.id))));
-  }, [isReply, users]);
+    const byId = new Map(users.map((u) => [String(u.id), u]));
+    const fix = (v: DirectoryUser[]) =>
+      v.filter((u) => byId.has(String(u.id))).map((u) => (u.full_name ? u : byId.get(String(u.id)) ?? u));
+    setTo(fix);
+    setCc(fix);
+  }, [isReply, users, loaded]);
 
   // فتح مسودة محفوظة: المستلمون والموضوع والنص ومرفقاتها.
   useEffect(() => {
@@ -159,16 +193,44 @@ export default function ComposeScreen() {
     attachment_ids: attachmentIds,
   });
 
-  const sig = JSON.stringify([to.map((u) => String(u.id)), cc.map((u) => String(u.id)), subject, rich.text, rich.marks, attachmentIds]);
-  const hasContent = Boolean(subject.trim() || body.trim() || to.length || cc.length || attachmentIds.length);
-  const latest = useRef({ sig, hasContent, body: draftBody() });
-  latest.current = { sig, hasContent, body: draftBody() };
+  const sig = JSON.stringify([to.map((u) => String(u.id)), cc.map((u) => String(u.id)), subject, rich.text, rich.marks, attachmentIds, history]);
+  // الرد: المستلمون والموضوع جايين جاهزين، فالمحتوى هو النص والمرفقات.
+  const hasContent = isReply
+    ? Boolean(body.trim() || attachmentIds.length)
+    : Boolean(subject.trim() || body.trim() || to.length || cc.length || attachmentIds.length);
+  const latest = useRef({ sig, hasContent, body: draftBody(), history });
+  latest.current = { sig, hasContent, body: draftBody(), history };
 
   /** يحفظ آخر حالة لو اتغيرت (حفظ واحد في كل مرة). يرمي الخطأ للي طالبه. */
   const persist = (): Promise<void> => {
     const run = async () => {
-      const { sig: s, hasContent: any, body: b } = latest.current;
-      if (isReply || closed.current || busy.current || lastSig.current === null || s === lastSig.current) return;
+      const { sig: s, hasContent: any, body: b, history: chosen } = latest.current;
+      if (closed.current || busy.current || lastSig.current === null || s === lastSig.current) return;
+      if (isReply) {
+        const url = `/correspondences/${replyTo}/reply-draft/`;
+        if (!any) {
+          // اتمسح كل اللي اتكتب: المسودة تتمسح.
+          if (hasReplyDraft.current) await api(url, { method: 'DELETE' });
+          hasReplyDraft.current = false;
+          lastSig.current = s;
+          setAutoSaved(null);
+          return;
+        }
+        setAutoSaved('saving');
+        try {
+          await api(url, {
+            method: 'PUT',
+            body: { ...b, history_user_ids: chosen },
+          });
+          hasReplyDraft.current = true;
+          lastSig.current = s;
+          setAutoSaved('saved');
+        } catch (err) {
+          setAutoSaved('failed');
+          throw err;
+        }
+        return;
+      }
       if (!draftRef.current && !any) return;
       setAutoSaved('saving');
       try {
@@ -193,7 +255,7 @@ export default function ComposeScreen() {
   };
 
   useEffect(() => {
-    if (isReply || !loaded || closed.current) return;
+    if (!loaded || closed.current) return;
     if (lastSig.current === null) {
       lastSig.current = sig;
       return;
@@ -234,7 +296,9 @@ export default function ComposeScreen() {
   const discard = async () => {
     closed.current = true;
     await chain.current;
-    if (createdHere.current && draftRef.current) {
+    if (isReply && hasReplyDraft.current) {
+      await api(`/correspondences/${replyTo}/reply-draft/`, { method: 'DELETE' }).catch(() => undefined);
+    } else if (!isReply && createdHere.current && draftRef.current) {
       await api(`/correspondences/${draftRef.current}/`, { method: 'DELETE' }).catch(() => undefined);
     }
     router.back();
@@ -298,11 +362,12 @@ export default function ComposeScreen() {
   };
 
   const cancel = () => {
-    if (!body.trim() && (isReply || !to.length) && !files.length) return isReply ? router.back() : void discard();
+    if (!body.trim() && (isReply || !to.length) && !files.length) return void discard();
     if (isReply) {
-      return Alert.alert('تجاهل الرد؟', 'لن يُحفظ.', [
+      return Alert.alert('حفظ الرد؟', 'يفضل محفوظ وتكمّله لما تفتح الرسالة تاني، من أي جهاز.', [
+        { text: 'حفظ', onPress: () => void saveDraft() },
+        { text: 'تجاهل', style: 'destructive', onPress: () => void discard() },
         { text: 'متابعة الكتابة', style: 'cancel' },
-        { text: 'تجاهل', style: 'destructive', onPress: () => router.back() },
       ]);
     }
     Alert.alert('حفظ كمسودة؟', 'تجدها في «المسودات» وتكملها من أي جهاز.', [

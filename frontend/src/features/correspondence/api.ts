@@ -97,8 +97,23 @@ export interface ThreadItem {
   forwarded: ForwardedQuote | null;
 }
 
+/** «مسودة الرد»: اللي الموظف بيكتبه ردًا على المراسلة، محفوظ على الخادم (له وحده). */
+export interface ReplyDraft {
+  subject: string;
+  body: string;
+  marks: Mark[];
+  to_user_ids: string[];
+  cc_user_ids: string[];
+  history_user_ids: string[];
+  priority: Priority;
+  attachments: AttachmentMeta[];
+  updated_at: string;
+}
+
 export interface CorrespondenceDetail extends CorrespondenceSummary {
   content: CorrespondenceContent | null;
+  /** عندي مسودة رد محفوظة على المراسلة دي. */
+  reply_draft?: boolean;
   forwarded_from_reference: string | null;
   thread_items: ThreadItem[];
   /** تحت كل اسم: «المنصب · الفرع» (معرّف المستخدم ← النص). */
@@ -190,6 +205,21 @@ export const correspondenceApi = {
     }),
   close: (id: string) => apiFetch<CorrespondenceDetail>(`${BASE}/${id}/close/`, { method: 'POST' }),
   discard: (id: string) => apiFetch<null>(`${BASE}/${id}/`, { method: 'DELETE' }),
+  replyDraft: (id: string) => apiFetch<{ draft: ReplyDraft | null }>(`${BASE}/${id}/reply-draft/`).then((r) => r.draft),
+  saveReplyDraft: (
+    id: string,
+    body: {
+      subject: string;
+      body: string;
+      marks: Mark[];
+      to_user_ids: string[];
+      cc_user_ids: string[];
+      history_user_ids: string[];
+      priority: Priority;
+      attachment_ids: string[];
+    },
+  ) => apiFetch<{ draft: ReplyDraft }>(`${BASE}/${id}/reply-draft/`, { method: 'PUT', body }).then((r) => r.draft),
+  discardReplyDraft: (id: string) => apiFetch<null>(`${BASE}/${id}/reply-draft/`, { method: 'DELETE' }),
 
   /** رفع ملف (multipart) — الخادم يشفّره ويعيد اسمه وحجمه ومعرّفه. */
   upload: async (file: File): Promise<AttachmentMeta> => {

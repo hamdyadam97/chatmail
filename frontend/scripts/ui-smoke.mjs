@@ -1071,6 +1071,33 @@ async function main() {
       if (!retried) console.log(`    لقطة: ${await shot(mohamed2, 'send-retry')}`);
       check('إعادة المحاولة: 502 من nginx لحظة الإرسال والرسالة بتوصل لوحدها مرة واحدة (ومفيش مسودة فاضلة)',
         failedOnce === 1 && retried && once, `failed=${failedOnce} retried=${retried} once=${once}`);
+
+      // «مسودة الرد» (2027-01-02): أحمد يبدأ رد ويسيب المراسلة لصفحة تانية — لما يرجع يلاقي الصندوق مفتوح
+      // على اللي كتبه، و«تجاهل» يمسحه. ومحمد (طرف في نفس المراسلة) مايشوفش حاجة منه.
+      const a = ahmed.page;
+      await a.goto(`${UI}/mail/inbox`);
+      const retryRow = a.locator(`button:has-text("${retrySubject}")`).first();
+      await retryRow.click({ timeout: 20000 }).catch(() => undefined);
+      await a.getByRole('button', { name: 'رد', exact: true }).first().click({ timeout: 15000 }).catch(() => undefined);
+      await a.fill('[aria-label="نص الرد"]', 'رد لسه بيتكتب ومتسابش').catch(() => undefined);
+      const replySaved = await a.locator('[data-testid="reply-autosave"][data-state="saved"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      await a.locator('a[href="/mail/sent"]').first().click({ timeout: 10000 }).catch(() => undefined);
+      await a.waitForURL(/\/mail\/sent/, { timeout: 10000 }).catch(() => undefined);
+      await a.locator('a[href="/mail/inbox"]').first().click({ timeout: 10000 }).catch(() => undefined);
+      await retryRow.click({ timeout: 20000 }).catch(() => undefined);
+      const restored = await a.locator('[aria-label="نص الرد"]:has-text("رد لسه بيتكتب ومتسابش")').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+      const sealedAndOwn = await runPython(
+        'from apps.correspondence.models import ReplyDraft as R; r = R.objects.get(user__username="ahmed"); ' +
+          'assert "بيتكتب".encode() not in bytes(r.content_enc); ' +
+          'assert not R.objects.filter(user__username="mohamed").exists()',
+      ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
+      await a.getByTestId('reply-discard').click({ timeout: 10000 }).catch(() => undefined);
+      await a.locator('[aria-label="نص الرد"]').waitFor({ state: 'detached', timeout: 10000 }).catch(() => undefined);
+      const replyGone = await runPython('from apps.correspondence.models import ReplyDraft as R; assert not R.objects.exists()')
+        .then(() => true).catch(() => false);
+      if (!replySaved || !restored) console.log(`    لقطة: ${await shot(ahmed, 'reply-draft')}`);
+      check('مسودة الرد: الرد اللي بيتكتب يتحفظ لوحده، والرجوع للمراسلة يفتح الصندوق عليه، ومتشفّر ولصاحبه بس، و«تجاهل» يمسحه',
+        replySaved && restored && sealedAndOwn && replyGone, `saved=${replySaved} restored=${restored} sealed=${sealedAndOwn} gone=${replyGone}`);
     }
 
     section('7ب) الأرشيف المركزي');

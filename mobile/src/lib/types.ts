@@ -44,6 +44,8 @@ export interface MailSummary {
   has_attachments: boolean;
   priority: 'low' | 'normal' | 'high' | 'urgent';
   classification?: string;
+  /** عندي مسودة رد محفوظة عليها. */
+  reply_draft?: boolean;
   status: 'draft' | 'sent' | 'closed';
   created_at: string;
   sent_at: string | null;

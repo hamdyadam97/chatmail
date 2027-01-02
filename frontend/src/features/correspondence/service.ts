@@ -72,6 +72,8 @@ export interface ReplyInput {
   priority: Priority;
   dueDate: string | null;
   files: File[];
+  /** مرفقات اترفعت قبل كده (مع حفظ مسودة الرد). */
+  attachments?: AttachmentMeta[];
   /** المستلمون بعد تعديل المستخدم (يحددهم الخادم إن غابت). */
   to?: string[];
   cc?: string[];
@@ -88,7 +90,7 @@ export async function replyToCorrespondence(parent: CorrespondenceDetail, input:
     subject: input.subject,
     body: input.body,
     marks: input.marks,
-    attachment_ids: uploaded.map((a) => a.id),
+    attachment_ids: [...(input.attachments ?? []), ...uploaded].map((a) => a.id),
     ...(input.to ? { to_user_ids: input.to, cc_user_ids: input.cc ?? [] } : {}),
     ...(input.history?.length ? { history_user_ids: input.history } : {}),
   };

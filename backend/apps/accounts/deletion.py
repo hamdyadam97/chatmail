@@ -26,6 +26,7 @@ DISPOSABLE = {
     "notifications.notification", "notifications.pushsubscription", "notifications.apppushtoken",
     "notifications.notificationpreference",
     "external_mail.externalmailbox", "approvals.usersignature",
+    "correspondence.replydraft",
 }
 
 
@@ -90,6 +91,9 @@ def purge(user: User) -> dict:
         for draft_id in drafts:
             discard_draft(user, draft_id)
         counts["drafts"] = len(drafts)
+        from apps.correspondence.models import ReplyDraft
+
+        counts["reply_drafts"] = ReplyDraft.objects.filter(user=user).delete()[0]
 
         counts["external_messages"] = ExternalMessage.objects.filter(owner=user).count()
         ExternalAttachment.objects.filter(message__owner=user).delete()

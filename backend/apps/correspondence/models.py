@@ -382,3 +382,22 @@ class EncryptedAttachment(models.Model):
 
     def __str__(self):
         return f"{self.stored_file_id}@{self.correspondence_id or self.message_id}"
+
+
+class ReplyDraft(models.Model):
+    """«مسودة الرد» (user decision 2027-01-02): what an employee is writing as a reply to
+    one correspondence, saved as they type and restored when they open it again. Kept
+    apart from the reply itself: preparing a reply adds its new recipients to the
+    thread, so nothing of it touches the thread until it is sent. One per employee per
+    item; sealed; deleted when the reply goes out or they discard it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    correspondence = models.ForeignKey(Correspondence, on_delete=models.CASCADE, related_name="+")
+    # {"subject", "body", "marks", "to", "cc", "history", "priority", "attachments"}, sealed
+    content_enc = models.BinaryField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "correspondence_reply_drafts"
+        constraints = [models.UniqueConstraint(fields=["user", "correspondence"], name="uq_reply_draft")]

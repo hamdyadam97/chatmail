@@ -162,7 +162,7 @@ export default function MailDetailScreen() {
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 10, flexDirection: row }]}>
         <Button
-          title="رد"
+          title={detail.reply_draft ? 'كمّل الرد' : 'رد'}
           icon="arrow-undo"
           style={{ flex: 1 }}
           onPress={() => router.push({ pathname: '/compose', params: { replyTo: detail.id, subject } })}

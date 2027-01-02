@@ -9,6 +9,7 @@ urlpatterns = [
     path("<uuid:correspondence_id>/", views.CorrespondenceDetailView.as_view(), name="correspondence-detail"),
     path("<uuid:correspondence_id>/send/", views.SendView.as_view(), name="correspondence-send"),
     path("<uuid:correspondence_id>/reply/", views.ReplyView.as_view(), name="correspondence-reply"),
+    path("<uuid:correspondence_id>/reply-draft/", views.ReplyDraftView.as_view(), name="correspondence-reply-draft"),
     path("<uuid:correspondence_id>/forward/", views.ForwardView.as_view(), name="correspondence-forward"),
     path("<uuid:correspondence_id>/read/", views.ReadView.as_view(), name="correspondence-read"),
     path("<uuid:correspondence_id>/flags/", views.FlagsView.as_view(), name="correspondence-flags"),

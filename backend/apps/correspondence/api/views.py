@@ -9,7 +9,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.db.models import Count, Max
 from django.http import HttpResponse
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import MultiPartParser
@@ -20,7 +20,7 @@ from rest_framework.views import APIView
 
 from apps.textsearch import matches
 
-from .. import services
+from .. import reply_drafts, services
 from ..models import Correspondence, CorrespondenceParticipant, StoredFile
 from .serializers import (
     ComposeSerializer,
@@ -42,6 +42,13 @@ class _UserThrottle(SimpleRateThrottle):
 class CorrespondenceWriteThrottle(_UserThrottle):
     scope = "correspondence_write"
     rate = "60/min"
+
+
+class ReplyDraftThrottle(_UserThrottle):
+    """Saved as the employee types (about once every 2 s of pause): apart from sending."""
+
+    scope = "correspondence_reply_draft"
+    rate = "120/min"
 
 
 class AttachmentUploadThrottle(_UserThrottle):
@@ -102,7 +109,9 @@ def _detail_payload(request, correspondence):
         }
         for s in siblings
     ]
-    return correspondence_detail(correspondence, my_row, participants, files, thread_items)
+    data = correspondence_detail(correspondence, my_row, participants, files, thread_items)
+    data["reply_draft"] = reply_drafts.has_draft(request.user, correspondence)
+    return data
 
 
 # Content search opens each candidate in memory (content is sealed at rest),
@@ -274,7 +283,53 @@ class ReplyView(APIView):
             requester=request.user, correspondence=prepared.correspondence,
             history_user_ids=data["history_user_ids"],
         )
+        reply_drafts.discard(request.user, parent)  # the reply went out: its draft is done
         return Response(_detail_payload(request, sent), status=status.HTTP_201_CREATED)
+
+
+class ReplyDraftSerializer(serializers.Serializer):
+    subject = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    body = serializers.CharField(max_length=100_000, required=False, allow_blank=True, default="",
+                                 trim_whitespace=False)
+    marks = serializers.ListField(child=serializers.DictField(), required=False, default=list, max_length=2000)
+    to_user_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=200)
+    cc_user_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=200)
+    history_user_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list,
+                                             max_length=200)
+    priority = serializers.ChoiceField(choices=[c for c, _ in Correspondence.PRIORITIES], default="normal")
+    attachment_ids = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
+
+
+class ReplyDraftView(APIView):
+    """«مسودة الرد» (2027-01-02): GET the reply this employee is writing to the item
+    (null if none), PUT saves it as they type, DELETE discards it. Only a reader of the
+    item; the draft is theirs alone."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get_throttles(self):
+        return [ReplyDraftThrottle()] if self.request.method == "PUT" else []
+
+    def get(self, request, correspondence_id):
+        item = services.get_readable(request.user, correspondence_id)
+        return Response({"draft": reply_drafts.get(request.user, item)})
+
+    def put(self, request, correspondence_id):
+        item = services.get_readable(request.user, correspondence_id)
+        serializer = ReplyDraftSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        draft = reply_drafts.save(
+            request.user, item, subject=d["subject"], body=d["body"], marks=d["marks"],
+            to_ids=d["to_user_ids"], cc_ids=d["cc_user_ids"], history_ids=d["history_user_ids"],
+            priority=d["priority"], attachment_ids=d["attachment_ids"],
+        )
+        return Response({"draft": draft})
+
+    def delete(self, request, correspondence_id):
+        item = services.get_readable(request.user, correspondence_id)
+        reply_drafts.discard(request.user, item)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ForwardView(APIView):
