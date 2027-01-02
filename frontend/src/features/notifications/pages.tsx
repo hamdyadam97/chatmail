@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck } from 'lucide-react';
-import { Button, Card, EmptyState, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, LoadError, RowsSkeleton } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { notificationTarget, notificationsApi, type AppNotification } from './api';
 import { PushSettingsCard } from './PushControls';
@@ -16,7 +16,7 @@ export function Notifications() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['notifications', 'list', page, unreadOnly],
     queryFn: () => notificationsApi.list(page, unreadOnly),
     placeholderData: keepPreviousData,
@@ -58,9 +58,11 @@ export function Notifications() {
       </p>
       <PushSettingsCard />
       {isLoading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
-        </div>
+        <Card className="overflow-hidden">
+          <RowsSkeleton label="الإشعارات" rows={6} avatar={false} />
+        </Card>
+      ) : error && !data ? (
+        <LoadError error={error} fallback="تعذر تحميل الإشعارات" onRetry={() => void refetch()} />
       ) : !data || data.results.length === 0 ? (
         <EmptyState icon={Bell} title="لا إشعارات" />
       ) : (

@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, ClipboardCheck, Download, FilePlus2, Paperclip } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
 import { FileDrop } from '../../shared/ui/FileDrop';
-import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, Input, Label, Spinner, TabBar } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { downloadAttachment } from '../correspondence/content';
 import type { AttachmentMeta } from '../correspondence/api';
@@ -308,18 +308,7 @@ export function BranchAuditsPage() {
       </div>
       {creating && <NewAudit onCancel={() => setCreating(false)} onDone={(id) => navigate(`/branch-audits/${id}`)} />}
       {meta?.can_report && (
-        <div className="flex gap-1 border-b border-gray-200">
-          {([['list', 'الطلبات'], ['report', 'تقرير الفروع']] as const).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={cn('border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800')}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <TabBar label="أقسام التدقيق" value={tab} onChange={setTab} tabs={[['list', 'الطلبات'], ['report', 'تقرير الفروع']]} />
       )}
       {tab === 'report' ? <Report /> : <AuditList />}
     </div>

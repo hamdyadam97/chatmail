@@ -22,12 +22,12 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { Avatar, Button, Card, Label, Spinner } from '../../shared/ui';
+import { Avatar, Button, Card, Label, Skeleton, SkeletonRegion } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { EMPTY_RICH, RichEditor, RichText } from '../../shared/ui/RichText';
 import { FileDrop } from '../../shared/ui/FileDrop';
 import type { Rich } from '../../shared/lib/richtext';
-import { toUserMessage } from '../../shared/api';
+import { ApiError, toUserMessage } from '../../shared/api';
 import { useAuth } from '../auth/AuthContext';
 import { ApprovalPanel, ReplyIsNotDecision, ThreadApprovals } from '../approvals/components';
 import {
@@ -470,7 +470,7 @@ function ReplyBox({
               تجاهل
             </Button>
           )}
-          <Button onClick={() => mutation.mutate()} loading={mutation.isPending} disabled={!body.trim() || to.length === 0}>
+          <Button onClick={() => mutation.mutate()} loading={mutation.isPending} loadingText="جارٍ إرسال الرد…" disabled={!body.trim() || to.length === 0} data-testid="reply-send">
             إرسال الرد
           </Button>
         </div>
@@ -632,7 +632,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
   const [ordering, setOrdering] = useState(false);
   const [threadSubject, setThreadSubject] = useState<string | null>(null);
 
-  const { data: detail, isLoading, error } = useQuery({
+  const { data: detail, isLoading, error, refetch } = useQuery({
     queryKey: ['correspondence', id],
     queryFn: () => correspondenceApi.get(id),
   });
@@ -704,16 +704,36 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
   }, [detail]);
 
   if (isLoading) {
+    // نفس شكل المراسلة: شريط الأوامر، العنوان، المرسل، ثم النص.
     return (
-      <div className="flex justify-center py-16">
-        <Spinner size="lg" />
-      </div>
+      <SkeletonRegion label="المراسلة" className={cn(embedded ? 'space-y-4 px-3 pb-8 md:px-6' : 'mx-auto max-w-4xl space-y-4')}>
+        <div className="flex gap-2 border-b border-gray-200 py-2.5">
+          {['w-14', 'w-16', 'w-12'].map((w) => <Skeleton key={w} className={cn('h-6', w)} />)}
+        </div>
+        <Skeleton className="h-6 w-2/3" />
+        <div className="flex items-center gap-3">
+          <Skeleton className="h-9 w-9 rounded-full" />
+          <div className="flex-1 space-y-1.5">
+            <Skeleton className="h-3.5 w-1/3" />
+            <Skeleton className="h-3 w-1/4" />
+          </div>
+        </div>
+        <Card className="space-y-2.5 p-5">
+          {['w-full', 'w-11/12', 'w-full', 'w-4/5', 'w-2/3'].map((w, i) => <Skeleton key={i} className={cn('h-3.5', w)} />)}
+        </Card>
+      </SkeletonRegion>
     );
   }
   if (error || !detail) {
+    const missing = error instanceof ApiError && (error.status === 403 || error.status === 404);
     return (
-      <Card className="mx-auto mt-10 max-w-md p-8 text-center text-sm text-gray-600">
-        {toUserMessage(error, 'لا تملك صلاحية الاطلاع على هذه المراسلة أو أنها غير موجودة')}
+      <Card className="mx-auto mt-10 max-w-md space-y-3 p-8 text-center text-sm text-gray-600" role="alert">
+        <p>{toUserMessage(error, 'لا تملك صلاحية الاطلاع على هذه المراسلة أو أنها غير موجودة')}</p>
+        {error && !missing && (
+          <Button size="sm" variant="outline" onClick={() => void refetch()} data-testid="load-retry">
+            إعادة المحاولة
+          </Button>
+        )}
       </Card>
     );
   }
@@ -728,7 +748,7 @@ export function Details({ id, embedded = false }: { id: string; embedded?: boole
     'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-40';
 
   return (
-    <div className={cn(embedded ? 'space-y-4 px-3 pb-8 md:px-6' : 'mx-auto max-w-4xl space-y-4')}>
+    <div className={cn('ui-fade', embedded ? 'space-y-4 px-3 pb-8 md:px-6' : 'mx-auto max-w-4xl space-y-4')}>
       {/* شريط الأوامر — أسلوب Outlook */}
       <div className={cn('flex flex-wrap items-center gap-1 border-b border-gray-200 bg-white py-1.5', embedded ? 'sticky top-0 z-10 -mx-3 px-2 md:-mx-6 md:px-4' : 'rounded-t-xl px-2')}>
         {embedded && (

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CalendarCheck, CalendarClock, CalendarX, Check, Clock, Plus, Trash2, X } from 'lucide-react';
-import { Avatar, Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Avatar, Button, Card, EmptyState, Input, Label, Spinner, Switch } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { toUserMessage } from '../../shared/api';
 import { useDirectory } from '../correspondence/components';
@@ -539,10 +539,7 @@ function SettingsTab() {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]" data-testid="appt-settings">
       <Card className="space-y-4 p-5">
-        <label className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-4 w-4 accent-primary-600" data-testid="appt-enabled" />
-          أستقبل طلبات المواعيد
-        </label>
+        <Switch checked={enabled} onChange={setEnabled} label={<b className="font-semibold text-gray-900">أستقبل طلبات المواعيد</b>} data-testid="appt-enabled" />
         <p className="text-xs leading-6 text-gray-500">
           الموظف يرى الأوقات الفاضية فقط ويطلب منها — لا يرى جدولك ولا ما يشغلك. اجتماعاتك في «التذكيرات» تُستبعد تلقائيًا.
         </p>

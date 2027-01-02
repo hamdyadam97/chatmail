@@ -1483,7 +1483,7 @@ async function main() {
         "assert R.objects.filter(user__username='admin', announcement__publisher__username='manager').exists()",
     ).then(() => true).catch(() => false);
     await admin.page.goto(`${UI}/announcements`);
-    await admin.page.getByRole('button', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.getByRole('tab', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
     const trackRow = admin.page.locator('[data-testid="tracking-row"]', { hasText: 'خالد' }).first();
     const trackListed = await trackRow.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     const titleShown = (await admin.page.locator('main').innerText().catch(() => '')).includes('تعميم فرع الرياض');
@@ -1500,7 +1500,7 @@ async function main() {
         "EmployeeMembership.objects.create(user=u, institute=b.institute, branch=b, is_primary=True, started_on=datetime.date.today())",
     );
     await admin.page.reload();
-    await admin.page.getByRole('button', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
+    await admin.page.getByRole('tab', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
     await admin.page.locator('[data-testid="tracking-row"]', { hasText: 'خالد' }).first().click({ timeout: 15000 }).catch(() => undefined);
     const lateBox = admin.page.locator('[data-testid="announcement-new-members"]');
     const lateShown = await lateBox.filter({ hasText: 'منضم متأخر' }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
@@ -1868,7 +1868,7 @@ async function main() {
         'assert str(m.id) in r.watchers; assert N.objects.filter(user=m, ref_id=r.id, kind="approval_watch_filed").exists()',
     ).then(() => true).catch(() => false);
     await mohamed2.page.goto(`${UI}/approvals`);
-    await mohamed2.page.getByRole('button', { name: 'للعلم', exact: true }).click({ timeout: 15000 }).catch(() => undefined);
+    await mohamed2.page.getByRole('tab', { name: 'للعلم', exact: true }).click({ timeout: 15000 }).catch(() => undefined);
     const watchTab = await mohamed2.page.locator(`a[href="/approvals/${requestUrl.split('/').pop()}"]`).waitFor({ timeout: 15000 })
       .then(() => true).catch(() => false);
     check('مطّلع على كل الطلبات: إشعار «طلب جديد للعلم» والطلب في تبويب «للعلم»', watchDb && watchTab, `db=${watchDb} tab=${watchTab}`);
@@ -1932,7 +1932,7 @@ async function main() {
       bmSigned && adminSigned && pdfOk && noPageBlocked && placedBoxes, `bm=${bmSigned} admin=${adminSigned} pdf=${pdfOk} pageRequired=${noPageBlocked} placed=${placedBoxes}`);
     // المدير يجد الطلب بعد توقيعه في «وصلتني» وينزّل النسخة الموقّعة.
     await manager.page.goto(`${UI}/approvals`);
-    await manager.page.getByRole('button', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
+    await manager.page.getByRole('tab', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
     {
       // «قراري» والفلاتر: الطلب الموقّع تحت «اعتمدتها»، والبحث يضيّق ويرجع.
       const mp = manager.page;
@@ -2250,7 +2250,7 @@ async function main() {
       `shown=${greyShown} notLink=${notLink} stayed=${stayed}`);
     // وعند مقدّمه في «طلباتي» كذلك، ورابطه المباشر (إشعار قديم) يقول إنه ملغى فقط.
     await ahmed.page.goto(`${UI}/approvals`);
-    await ahmed.page.getByRole('button', { name: 'طلباتي' }).click({ timeout: 10000 }).catch(() => undefined);
+    await ahmed.page.getByRole('tab', { name: 'طلباتي' }).click({ timeout: 10000 }).catch(() => undefined);
     const mineRow = ahmed.page.locator('[data-testid="cancelled-request-row"]', { hasText: 'طلب لإزالة معتمد' });
     const mineGrey = await mineRow.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await mineRow.click({ force: true }).catch(() => undefined);
@@ -2422,7 +2422,7 @@ async function main() {
 
     // الطلب المعتمد أعلاه قُدّم قبل التحديد: ينتقل للمنفّذ تلقائيًا عند الحفظ، ومعه الطلبات المفتوحة الأخرى من النوع.
     await mohamed2.page.goto(`${UI}/approvals`);
-    const execTab = mohamed2.page.getByRole('button', { name: /طلبات للتنفيذ/ });
+    const execTab = mohamed2.page.getByRole('tab', { name: /طلبات للتنفيذ/ });
     const tabShown = await execTab.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     await execTab.click({ timeout: 5000 }).catch(() => undefined);
     const stages = await mohamed2.page.locator('[data-testid="stage-filter"] button[aria-pressed="true"]:has-text("بانتظار التنفيذ")')
@@ -2491,7 +2491,7 @@ async function main() {
       .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
     // خالد يجده في «للتدقيق» ويبدي ملاحظة، فيعود لمحمد.
     await manager.page.goto(`${UI}/approvals`);
-    await manager.page.getByRole('button', { name: /^للتدقيق/ }).click({ timeout: 15000 }).catch(() => undefined);
+    await manager.page.getByRole('tab', { name: /^للتدقيق/ }).click({ timeout: 15000 }).catch(() => undefined);
     const inAuditTab = await manager.page.locator(`[data-testid="audit-list"] a[href="/approvals/${followId}"]`).waitFor({ timeout: 15000 })
       .then(() => true).catch(() => false);
     await manager.page.goto(followUrl);
@@ -2588,7 +2588,7 @@ async function main() {
       // مدير النظام (أكثر من طلب في «وصلتني»): البحث والنوع يضيّقان ثم يرجعان.
       const ap = admin.page;
       await ap.goto(`${UI}/approvals`);
-      await ap.getByRole('button', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
+      await ap.getByRole('tab', { name: 'وصلتني' }).click({ timeout: 10000 }).catch(() => undefined);
       const rowsSel = 'a[href^="/approvals/"]:not([href*="verify"])';
       await ap.locator('#lf-q-received').waitFor({ timeout: 15000 }).catch(() => undefined);
       const before = await ap.locator(rowsSel).count();
@@ -2614,7 +2614,7 @@ async function main() {
           `R.objects.filter(id=${JSON.stringify(pid)}).update(status="approved", presigned_disputed_at=None, decided_at=None)`,
       ).catch(() => undefined);
       await ap.goto(`${UI}/approvals`);
-      await ap.getByRole('button', { name: 'طلباتي' }).click({ timeout: 10000 }).catch(() => undefined);
+      await ap.getByRole('tab', { name: 'طلباتي' }).click({ timeout: 10000 }).catch(() => undefined);
       const chips = ap.locator('[data-testid="stage-filter-list"] button');
       await chips.first().waitFor({ timeout: 15000 }).catch(() => undefined);
       const directChip = chips.filter({ hasText: 'عند المنفّذ مباشرة' });
@@ -2877,7 +2877,7 @@ async function main() {
       await sp.getByTestId('ba-close').click({ timeout: 15000 }).catch(() => undefined);
       const closed = await sp.locator('[data-testid="ba-status"][data-status="closed"]').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       await xp.goto(`${UI}/branch-audits`);
-      await xp.getByRole('button', { name: 'تقرير الفروع' }).click({ timeout: 15000 }).catch(() => undefined);
+      await xp.getByRole('tab', { name: 'تقرير الفروع' }).click({ timeout: 15000 }).catch(() => undefined);
       const reportWarn = await xp.locator('[data-testid="ba-report-row"]:has-text("الرياض") [data-testid="ba-report-warnings"]').first()
         .innerText({ timeout: 15000 }).catch(() => '');
       const baDb = await runPython(
@@ -3347,7 +3347,7 @@ async function main() {
           'MeetingConfig.objects.update_or_create(pk=1, defaults={"window_start": 0, "window_end": 1438, "remind_before": 0, "close_grace": 1, "off_days": []})',
       ).catch(() => undefined);
       await ap.goto(`${UI}/branch-meetings`);
-      await ap.getByTestId('bm-tabs').getByRole('button', { name: 'الإعدادات' }).click({ timeout: 15000 }).catch(() => undefined);
+      await ap.getByTestId('bm-tabs').getByRole('tab', { name: 'الإعدادات' }).click({ timeout: 15000 }).catch(() => undefined);
       const bmRow = ap.locator('[data-testid="bm-branch-row"][data-branch*="الرياض"]').first();
       await bmRow.waitFor({ timeout: 15000 }).catch(() => undefined);
       await bmRow.locator('input[id^="bm-coords-"]').fill('24.7136, 46.6753').catch(() => undefined);
@@ -3638,7 +3638,7 @@ async function main() {
       const execReads = await xp.locator('[data-testid="bm-item"][data-dept="training"]:has-text("اختبار الدفعة الثانية"):has([data-testid="bm-approved"])').waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
       const execDecisions = await xp.getByTestId('bm-decisions-text').innerText({ timeout: 10000 }).catch(() => '');
       await xp.goto(`${UI}/branch-meetings`);
-      await xp.getByTestId('bm-tabs').getByRole('button', { name: 'تقرير الشهر' }).click({ timeout: 15000 }).catch(() => undefined);
+      await xp.getByTestId('bm-tabs').getByRole('tab', { name: 'تقرير الشهر' }).click({ timeout: 15000 }).catch(() => undefined);
       const reportRow = await xp.locator('[data-testid="bm-report-row"]:has-text("الرياض")').first().innerText({ timeout: 15000 }).catch(() => '');
       const bmDb = await runPython(
         'from apps.branch_meetings.models import BranchMeeting, MeetingItem; from apps.notifications.models import Notification as N; ' +
@@ -3739,7 +3739,7 @@ async function main() {
           'MeetingConfig.objects.filter(pk=1).update(off_days=after)',
       ).catch(() => undefined);
       await mp.goto(`${UI}/branch-meetings`);
-      await mp.getByTestId('bm-tabs').getByRole('button', { name: 'التقرير الأسبوعي' }).click({ timeout: 15000 }).catch(() => undefined);
+      await mp.getByTestId('bm-tabs').getByRole('tab', { name: 'التقرير الأسبوعي' }).click({ timeout: 15000 }).catch(() => undefined);
       // من السبت للأربع التبويب بيفتح على الأسبوع اللي فات؛ من الخميس على الحالي.
       const wOpenDay = new Date().getDay();
       const wRange0 = await mp.getByTestId('bm-weekly-range').innerText({ timeout: 15000 }).catch(() => '');
@@ -4314,7 +4314,7 @@ async function main() {
         ).catch(() => undefined);
         const penaltyMonth = existsSync(monthFile) ? readFileSync(monthFile, 'utf8').trim() : '';
         await xp.goto(`${UI}/announcements`);
-        await xp.getByRole('button', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
+        await xp.getByRole('tab', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
         await xp.locator('#violations-month').fill(penaltyMonth, { timeout: 15000 }).catch(() => undefined);
         const [dl] = await Promise.all([
           xp.waitForEvent('download', { timeout: 20000 }).catch(() => null),
@@ -4333,6 +4333,118 @@ async function main() {
         ).then(() => true).catch((e) => { console.log(`    ${String(e).slice(0, 300)}`); return false; });
         check('تقرير مخالفات التعاميم: المدير التنفيذي ينزّل Excel الشهر، وفيه مين اتخصم منه وكام يوم',
           Boolean(penaltyMonth) && reportOk, `month=${penaltyMonth} file=${Boolean(dl)} ok=${reportOk}`);
+      }
+
+      // «الحركات الصغيرة» (2027-01-02): التبويبات بخط منزلق وأسهم، مفتاح التبديل بالنقر وSpace، هيكل التحميل
+      // ثم المحتوى (ولو الطلب فشل: «إعادة المحاولة» مش هيكل شغال)، والزرار بيقول «جارٍ …» ومايتدسش مرتين.
+      {
+        // 1) التبويبات
+        await xp.setViewportSize({ width: 1280, height: 900 });
+        await xp.goto(`${UI}/announcements`);
+        const tabs = xp.getByRole('tablist', { name: 'أقسام التعاميم' });
+        await tabs.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const selected = async () => (await tabs.locator('[role="tab"][aria-selected="true"]').innerText().catch(() => '')).trim();
+        const lineFits = async () => {
+          await xp.waitForTimeout(350);
+          const t = await tabs.locator('[role="tab"][aria-selected="true"]').boundingBox().catch(() => null);
+          const l = await tabs.getByTestId('tab-line').boundingBox().catch(() => null);
+          return Boolean(t && l && Math.abs(t.x - l.x) < 2 && Math.abs(t.width - l.width) < 2);
+        };
+        // «متابعة التعاميم» بيظهر بعد ما صلاحيات التعاميم توصل.
+        await tabs.getByRole('tab', { name: 'متابعة التعاميم' }).waitFor({ timeout: 15000 }).catch(() => undefined);
+        const first = await selected();
+        await tabs.getByRole('tab', { name: 'الواردة إليّ' }).focus().catch(() => undefined);
+        await xp.keyboard.press('ArrowLeft');
+        const afterArrow = await selected();
+        const focusedTab = await xp.evaluate(() => document.activeElement?.getAttribute('aria-selected')).catch(() => null);
+        await xp.keyboard.press('End');
+        const afterEnd = await selected();
+        const fitEnd = await lineFits();
+        await xp.keyboard.press('Home');
+        const afterHome = await selected();
+        await tabs.getByRole('tab', { name: 'التي أصدرتُها' }).click().catch(() => undefined);
+        const fitClick = await lineFits();
+        await xp.setViewportSize({ width: 390, height: 844 });
+        const fitNarrow = await lineFits();
+        await xp.setViewportSize({ width: 1280, height: 900 });
+        check('التبويبات: الخط بيتزحلق للتبويب المفتوح وعلى مقاسه (حتى لو الشاشة ضاقت)، والأسهم وHome/End بتنقل (← التالي في العربي)',
+          first === 'الواردة إليّ' && afterArrow === 'التي أصدرتُها' && focusedTab === 'true' && afterEnd === 'متابعة التعاميم'
+            && afterHome === 'الواردة إليّ' && fitEnd && fitClick && fitNarrow,
+          `first=${first} arrow=${afterArrow} focus=${focusedTab} end=${afterEnd} home=${afterHome} fit=${fitEnd}/${fitClick}/${fitNarrow}`);
+
+        // 2) مفتاح التبديل
+        await mp.goto(`${UI}/announcements/new`);
+        const sw = mp.getByRole('switch', { name: 'عدم الإقرار في المهلة يترتب عليه إنذار/خصم' });
+        await sw.waitFor({ timeout: 15000 }).catch(() => undefined);
+        const v0 = await sw.getAttribute('aria-checked').catch(() => null);
+        await sw.click().catch(() => undefined);
+        const v1 = await sw.getAttribute('aria-checked').catch(() => null);
+        const tick = await sw.locator('svg').count().catch(() => -1);
+        await sw.focus().catch(() => undefined);
+        await mp.keyboard.press('Space');
+        const v2 = await sw.getAttribute('aria-checked').catch(() => null);
+        await mp.keyboard.press('Tab');
+        const movedOn = await mp.evaluate(() => document.activeElement?.getAttribute('role') !== 'switch').catch(() => false);
+        const h = (await sw.boundingBox().catch(() => null))?.height ?? 0;
+        check('مفتاح التبديل: role="switch" باسمه، النقر بيقلبه وعليه ✓ (مش لون بس)، وSpace بيرجّعه، وTab بيكمّل، وارتفاعه ≥ 44',
+          v0 === 'false' && v1 === 'true' && tick === 1 && v2 === 'false' && movedOn && h >= 44,
+          `v=${v0}/${v1}/${v2} tick=${tick} tab=${movedOn} h=${h}`);
+
+        // 3) هيكل التحميل، ثم الفشل و«إعادة المحاولة»
+        const isList = (url) => /\/api\/v1\/correspondences\/\?/.test(url) && url.includes('folder=');
+        const slow = async (route) => {
+          if (route.request().method() === 'GET' && isList(route.request().url())) await new Promise((r) => setTimeout(r, 1500));
+          return route.continue();
+        };
+        await xp.route(/\/api\/v1\/correspondences\//, slow);
+        await xp.goto(`${UI}/mail/inbox`);
+        const skel = xp.getByRole('status', { name: 'جارٍ تحميل الرسائل' });
+        const skelShown = await skel.waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+        await skel.waitFor({ state: 'detached', timeout: 15000 }).catch(() => undefined);
+        const skelGone = (await skel.count().catch(() => 1)) === 0;
+        await xp.unroute(/\/api\/v1\/correspondences\//, slow);
+        const errorsBefore = xp.errors.length;
+        const broken = (route) => (route.request().method() === 'GET' && isList(route.request().url())
+          ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'عطل مؤقت في الخادم' }) })
+          : route.continue());
+        await xp.route(/\/api\/v1\/correspondences\//, broken);
+        await xp.goto(`${UI}/mail/sent`);
+        const failed = await xp.getByTestId('load-error').waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+        const noSkel = (await xp.getByTestId('skeleton').count().catch(() => 1)) === 0;
+        await xp.unroute(/\/api\/v1\/correspondences\//, broken);
+        await xp.getByTestId('load-retry').click({ timeout: 5000 }).catch(() => undefined);
+        const recovered = await xp.getByTestId('load-error').waitFor({ state: 'detached', timeout: 15000 }).then(() => true).catch(() => false);
+        // الـ500 ده احنا اللي عاملينه، مش خطأ في الواجهة.
+        xp.errors.splice(errorsBefore, xp.errors.length - errorsBefore,
+          ...xp.errors.slice(errorsBefore).filter((e) => !e.includes('500 (Internal Server Error)')));
+        check('هيكل التحميل: «جارٍ تحميل الرسائل» بشكل الصفوف وبعدين المحتوى؛ ولو الطلب فشل: الرسالة و«إعادة المحاولة» مش هيكل شغال',
+          skelShown && skelGone && failed && noSkel && recovered,
+          `shown=${skelShown} gone=${skelGone} failed=${failed} noSkel=${noSkel} recovered=${recovered}`);
+
+        // 4) الزرار وهو شغال
+        const slowXlsx = async (route) => { await new Promise((r) => setTimeout(r, 1500)); return route.continue(); };
+        await xp.route(/\/announcements\/violations-report\//, slowXlsx);
+        await xp.goto(`${UI}/announcements`);
+        await xp.getByRole('tab', { name: 'متابعة التعاميم' }).click({ timeout: 15000 }).catch(() => undefined);
+        await xp.locator('#violations-month').fill(new Date().toISOString().slice(0, 7), { timeout: 15000 }).catch(() => undefined);
+        const dlBtn = xp.getByTestId('violations-report-download');
+        const w0 = (await dlBtn.boundingBox().catch(() => null))?.width ?? 0;
+        let xlsxCalls = 0;
+        const countXlsx = (req) => { if (req.url().includes('/violations-report/')) xlsxCalls += 1; };
+        xp.on('request', countXlsx);
+        const dl2 = xp.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+        await dlBtn.click().catch(() => undefined);
+        await dlBtn.click({ force: true, timeout: 1000 }).catch(() => undefined); // دوسة تانية وهو شغال
+        const busyText = (await dlBtn.innerText().catch(() => '')).trim();
+        const busyOff = await dlBtn.isDisabled().catch(() => false);
+        const w1 = (await dlBtn.boundingBox().catch(() => null))?.width ?? 0;
+        const gotFile = Boolean(await dl2);
+        const backText = (await dlBtn.innerText({ timeout: 5000 }).catch(() => '')).trim();
+        xp.off('request', countXlsx);
+        await xp.unroute(/\/announcements\/violations-report\//, slowXlsx);
+        check('الزرار وهو شغال: «جارٍ تجهيز الملف…» ومقفول ومابيصغرش، ودوستين = طلب واحد، وبعدها يرجع زي ما كان',
+          busyText.includes('جارٍ تجهيز الملف') && busyOff && w1 >= w0 - 1 && xlsxCalls === 1 && gotFile && backText.includes('تنزيل Excel'),
+          `busy=${busyText} off=${busyOff} w=${w0}→${w1} calls=${xlsxCalls} file=${gotFile} back=${backText}`);
       }
     }
 

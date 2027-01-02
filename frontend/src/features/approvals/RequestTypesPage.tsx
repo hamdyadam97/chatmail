@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, EyeOff, FileSignature, Pencil, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
-import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, Input, Label, Spinner, Switch } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
 import { useAuth } from '../auth/AuthContext';
@@ -290,23 +290,20 @@ function RequestTypesEditor() {
             مثل المحاسب في طلب الصرف: بعد آخر توقيع يصله الطلب الموقّع في «بانتظار التنفيذ»، ويعلّمه «تم التنفيذ» (بإيصال
             اختياري) فيُبلَّغ مقدّم الطلب والمعتمدون. لا يرى الطلب قبل اعتماده.
           </p>
-          <label className="mt-2 flex items-start gap-2 text-sm text-gray-800">
-            <input
-              type="checkbox"
-              className="mt-1 h-4 w-4"
-              checked={allowPresigned && executor.length > 0}
-              disabled={!executor.length}
-              onChange={(e) => setAllowPresigned(e.target.checked)}
-              data-testid="rt-allow-presigned"
-            />
-            <span>
-              يقبل طلبات موقّعة مسبقًا
-              <span className="block text-xs text-gray-500">
+          <Switch
+            className="mt-2"
+            checked={allowPresigned && executor.length > 0}
+            disabled={!executor.length}
+            onChange={setAllowPresigned}
+            data-testid="rt-allow-presigned"
+            label="يقبل طلبات موقّعة مسبقًا"
+            description={
+              <>
                 مقدّم الطلب يرفع ملفًا موقّعًا ورقيًا ويختار من وقّعه من معتمدي النوع، فيذهب للمنفّذ مباشرة بلا خطوات. يُبلَّغ الموقّع
                 المذكور ويستطيع أن يرد «لم أوقّعه» فيتوقف الطلب.{!executor.length && ' (يحتاج منفّذًا.)'}
-              </span>
-            </span>
-          </label>
+              </>
+            }
+          />
           <div className="mt-3 border-t border-violet-100 pt-3" data-testid="rt-auditor">
             <div className="md:w-1/2">
               <RecipientPicker

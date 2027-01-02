@@ -32,6 +32,16 @@
   .bf-grow, .bf-ease { transition: none; }
 }
 
+/* الحركات الصغيرة المشتركة (2027-01-02): ظهور المحتوى بعد هيكل التحميل، وضغطة مفتاح التبديل.
+   قصيرة وهادية، والحالة بتتغير فورًا (الحركة بعدها مش قبلها). */
+@keyframes ui-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ui-squash { 0% { transform: scaleX(1); } 40% { transform: scaleX(.88); } 100% { transform: scaleX(1); } }
+.ui-fade { animation: ui-fade .18s ease-out both; }
+.ui-squash { animation: ui-squash .22s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-fade, .ui-squash { animation: none; }
+}
+
 /* ورقة طباعة لوحدها (زي «تقرير الالتزام» المفلتر): مخفية على الشاشة، ووقت الطباعة هي بس اللي تظهر. */
 .print-sheet { display: none; }
 

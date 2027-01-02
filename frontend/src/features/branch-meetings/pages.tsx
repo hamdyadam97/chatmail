@@ -9,7 +9,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, BadgeCheck, CalendarCheck2, CheckCircle2, MapPin, Plus, Smartphone, Users, X } from 'lucide-react';
 import { cn } from '../../shared/lib/cn';
-import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, Input, Label, Spinner, Switch, TabBar } from '../../shared/ui';
 import { toUserMessage } from '../../shared/api';
 import { RecipientPicker } from '../correspondence/components';
 import { formatDate } from '../approvals/components';
@@ -320,10 +320,7 @@ function BranchSettingsRow({ b, draft, heads, quality, witnesses, onDraft, onHea
           </p>
           <p className="text-xs text-gray-500">المدير: {b.managers.map((m) => m.full_name).join('، ') || 'لا أحد'}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={draft.enabled} onChange={(e) => onDraft({ ...draft, enabled: e.target.checked })} data-testid="bm-enabled" />
-          الاجتماع اليومي مطلوب
-        </label>
+        <Switch checked={draft.enabled} onChange={(enabled) => onDraft({ ...draft, enabled })} label="الاجتماع اليومي مطلوب" data-testid="bm-enabled" />
       </div>
       <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
         <div>
@@ -826,10 +823,6 @@ export function BranchMeetingsPage() {
     ...(meta?.can_employee_evals ? ([['evals', 'تقييم الموظفين']] as Array<[Tab, string]>) : []),
     ...(meta?.can_manage ? ([['settings', 'الإعدادات']] as Array<[Tab, string]>) : []),
   ];
-  // على الموبايل: التبويب المفتوح يفضل ظاهر في الشريط.
-  useEffect(() => {
-    if (tab) document.querySelector('[data-testid="bm-tabs"] [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [tab, tabs.length]);
   return (
     <TipLayer>
     <div className="mx-auto max-w-7xl space-y-5">
@@ -840,19 +833,8 @@ export function BranchMeetingsPage() {
         </h2>
         {tab === 'today' && <p className="text-sm text-gray-500">الاجتماع بيتحسب لما الحاضرين يسجلوا بالكود من موبايلاتهم، واتنين على الأقل غير المدير يأكدوه.</p>}
       </div>
-      <div className="relative flex gap-1 overflow-x-auto border-b border-gray-200 print:hidden" data-testid="bm-tabs">
-        {tabs.map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            aria-pressed={tab === k}
-            onClick={() => setTab(k)}
-            className={cn('shrink-0 border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-600 hover:text-gray-900')}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* على الموبايل: التبويب المفتوح بيفضل ظاهر في الشريط (TabBar). */}
+      <TabBar label="أقسام متابعة الفروع" value={tab} onChange={setTab} tabs={tabs} className="print:hidden" data-testid="bm-tabs" />
       {tab === null ? <Spinner /> : (
         <div key={tab} className="bf-rise">
           {tab === 'overview' && meta?.can_report && <Overview meta={meta} />}

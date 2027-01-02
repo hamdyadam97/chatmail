@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, CheckCheck, Clock, Download, FilePlus2, FileSignature, Lock, Paperclip, PenLine, RotateCcw, ShieldCheck, X } from 'lucide-react';
-import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, Input, Label, CardsSkeleton, LoadError, Spinner, TabBar } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { FileDrop } from '../../shared/ui/FileDrop';
 import { toUserMessage } from '../../shared/api';
@@ -188,7 +188,7 @@ function countBy(rows: ApprovalRequest[], key: (r: ApprovalRequest) => [string, 
 function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
   const { user } = useAuth();
   const me = user?.id != null ? String(user.id) : undefined;
-  const { data: all, isLoading, error } = useQuery({
+  const { data: all, isLoading, error, refetch } = useQuery({
     queryKey: ['approvals', box],
     queryFn: () => approvalsApi.list(box),
     refetchInterval: 60_000,
@@ -247,14 +247,8 @@ function RequestList({ box }: { box: Exclude<Box, 'executor'> }) {
     queryFn: () => approvalsApi.list('cancelled_mine'),
     enabled: box === 'pending_mine',
   });
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-  if (error) return <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>;
+  if (isLoading) return <CardsSkeleton label="الطلبات" />;
+  if (error) return <LoadError error={error} onRetry={() => void refetch()} />;
   const greyed = box === 'pending_mine' ? cancelled ?? [] : [];
   return (
     <div className="space-y-3">
@@ -974,7 +968,7 @@ function NewRequest({ onDone, onCancel }: { onDone: (id: string | null) => void;
 /** «للتدقيق»: الطلبات المنفَّذة التي وصلتني لأدققها — بانتظار التدقيق، عليها ملاحظة (عند المنفّذ)، مدقَّقة. */
 function AuditorList() {
   const [stage, setStage] = useState<AuditStage>('waiting');
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['approvals', 'auditor', stage],
     queryFn: () => approvalsApi.auditList(stage),
     refetchInterval: 60_000,
@@ -996,11 +990,9 @@ function AuditorList() {
         ))}
       </div>
       {isLoading ? (
-        <div className="flex justify-center py-16">
-          <Spinner size="lg" />
-        </div>
+        <CardsSkeleton label="طلبات التدقيق" />
       ) : error ? (
-        <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>
+        <LoadError error={error} onRetry={() => void refetch()} />
       ) : !data?.length ? (
         <EmptyState icon={CheckCheck} title={stage === 'waiting' ? 'لا طلبات بانتظار تدقيقك' : 'لا طلبات هنا'} />
       ) : (
@@ -1079,21 +1071,7 @@ export function Approvals() {
             }}
           />
         )}
-        <div className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-gray-200 [scrollbar-width:none]">
-          {tabs.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={cn(
-                'shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium',
-                tab === key ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <TabBar label="أقسام الطلبات" value={tab} onChange={setTab} tabs={tabs} />
         {tab === 'delegations' ? (
           <Delegations />
         ) : tab === 'executor' ? (
@@ -1512,6 +1490,7 @@ function ApprovalDetail({ id }: { id: string }) {
                         size="sm"
                         disabled={!password || !signPage || !filesReady}
                         loading={decide.isPending}
+                        loadingText="جارٍ التوقيع…"
                         onClick={() => decide.mutate('approved')}
                       >
                         <PenLine className="h-4 w-4" />
@@ -1545,7 +1524,7 @@ function ApprovalDetail({ id }: { id: string }) {
                       ? 'تأجيل: يبقى الطلب عندك لتقرر لاحقًا، ويُبلَّغ مقدّمه.'
                       : `تأكيد «${DECISION_LABELS[confirming]}»${early ? ' مباشرة دون انتظار المدير المباشر' : ''}؟ لا يمكن التراجع عن القرار.`}
                   </span>
-                  <Button size="sm" loading={decide.isPending} onClick={() => decide.mutate(confirming)}>
+                  <Button size="sm" loading={decide.isPending} loadingText="جارٍ التسجيل…" onClick={() => decide.mutate(confirming)}>
                     تأكيد
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => setConfirming(null)}>

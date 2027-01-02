@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, BellRing, CheckCircle2, Download, FileDown, Megaphone, Paperclip, Plus, Users, X } from 'lucide-react';
-import { Button, Card, EmptyState, Input, Label, Spinner } from '../../shared/ui';
+import { Button, Card, EmptyState, Input, Label, CardsSkeleton, LoadError, Spinner, Switch, TabBar } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
 import { FileDrop } from '../../shared/ui/FileDrop';
 import { nameWithUnit, unitLabel } from '../../shared/lib/userUnit';
@@ -56,18 +56,12 @@ function StatusLine({ a }: { a: Announcement }) {
 
 function AnnouncementList({ box }: { box: 'received' | 'published' }) {
   const [page, setPage] = useState(1);
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['announcements', box, page],
     queryFn: () => announcementsApi.list(box, page),
   });
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-  if (error) return <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>;
+  if (isLoading) return <CardsSkeleton label="التعاميم" />;
+  if (error) return <LoadError error={error} onRetry={() => void refetch()} />;
   if (!data?.results.length) return <EmptyState icon={Megaphone} title="لا تعاميم" />;
   return (
     <div className="space-y-3">
@@ -139,7 +133,7 @@ function ViolationsReportCard() {
         <Label htmlFor="violations-month">الشهر</Label>
         <Input id="violations-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" />
       </div>
-      <Button onClick={() => download.mutate()} loading={download.isPending} disabled={!month} data-testid="violations-report-download">
+      <Button onClick={() => download.mutate()} loading={download.isPending} loadingText="جارٍ تجهيز الملف…" disabled={!month} data-testid="violations-report-download">
         <FileDown className="h-4 w-4" />
         تنزيل Excel
       </Button>
@@ -155,18 +149,12 @@ function ViolationsReportCard() {
 function TrackingList() {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['announcements', 'tracking', page],
     queryFn: () => announcementsApi.list('tracking', page),
   });
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-16">
-        <Spinner size="lg" />
-      </div>
-    );
-  }
-  if (error) return <Card className="p-6 text-sm text-red-600">{toUserMessage(error)}</Card>;
+  if (isLoading) return <CardsSkeleton label="التعاميم" />;
+  if (error) return <LoadError error={error} onRetry={() => void refetch()} />;
   if (!data?.results.length) return <EmptyState icon={Megaphone} title="لا تعاميم في نطاق متابعتك" />;
   const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
   return (
@@ -267,27 +255,16 @@ export function Announcements() {
             </Button>
           )}
         </div>
-        <div className="flex gap-1 border-b border-gray-200">
-          {(
-            [
-              ['received', 'الواردة إليّ'],
-              ['published', 'التي أصدرتُها'],
-              ...(targets?.can_track ? ([['tracking', 'متابعة التعاميم']] as const) : []),
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={cn(
-                '-mb-px border-b-2 px-4 py-2 text-sm font-medium',
-                tab === key ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-800',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <TabBar
+          label="أقسام التعاميم"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            ['received', 'الواردة إليّ'],
+            ['published', 'التي أصدرتُها'],
+            ...(targets?.can_track ? ([['tracking', 'متابعة التعاميم']] as const) : []),
+          ]}
+        />
         {tab === 'tracking' && targets?.can_report_violations && <ViolationsReportCard />}
         {tab === 'tracking' ? <TrackingList /> : <AnnouncementList key={tab} box={tab} />}
       </div>
@@ -431,8 +408,8 @@ function ComposeForm() {
             <Button variant="outline" onClick={onCancelReview} disabled={busy}>
               رجوع للتعديل
             </Button>
-            <Button onClick={() => void onPublish()} loading={busy}>
-              {busy ? 'جارٍ النشر…' : 'نشر'}
+            <Button onClick={() => void onPublish()} loading={busy} loadingText="جارٍ النشر…">
+              نشر
             </Button>
           </div>
         </Card>
@@ -538,15 +515,14 @@ function ComposeForm() {
             </div>
           )}
           {requiresAck && (
-            <label className="flex items-start gap-2 text-sm text-gray-700 sm:col-span-2">
-              <input type="checkbox" checked={penalty} onChange={(e) => setPenalty(e.target.checked)} className="mt-1 accent-primary-600" data-testid="ann-penalty" />
-              <span>
-                عدم الإقرار في المهلة يترتب عليه إنذار/خصم
-                <span className="block text-xs text-gray-500">
-                  {dueAt ? 'بعد الموعد، اللي ما أقرّش يوصله إنذار، والمدير التنفيذي يقرر: تنبيه، إنذار، أو خصم.' : 'حدد الموعد النهائي للإقرار الأول.'}
-                </span>
-              </span>
-            </label>
+            <Switch
+              className="sm:col-span-2"
+              checked={penalty}
+              onChange={setPenalty}
+              data-testid="ann-penalty"
+              label="عدم الإقرار في المهلة يترتب عليه إنذار/خصم"
+              description={dueAt ? 'بعد الموعد، اللي ما أقرّش يوصله إنذار، والمدير التنفيذي يقرر: تنبيه، إنذار، أو خصم.' : 'حدد الموعد النهائي للإقرار الأول.'}
+            />
           )}
         </div>
 

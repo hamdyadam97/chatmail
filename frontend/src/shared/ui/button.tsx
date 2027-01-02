@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes } from 'react';
+import { forwardRef, useLayoutEffect, useRef, type ButtonHTMLAttributes } from 'react';
 import { cn } from '../lib/cn';
 import { Spinner } from './spinner';
 
@@ -9,6 +9,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
   loading?: boolean;
+  /** Shown instead of the label while loading («جارٍ الإرسال…»). */
+  loadingText?: string;
 }
 
 const BASE =
@@ -29,19 +31,43 @@ const SIZES: Record<Size, string> = {
   lg: 'h-11 px-6 text-base',
 };
 
+/**
+ * While `loading` (2027-01-02): the button keeps at least its width (nothing next to it jumps), shows a
+ * spinner — no made-up percentage — and `loadingText` if given, takes no second click, and screen readers
+ * hear it through a polite live region beside it. Its caller shows the error and the button comes back.
+ */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'primary', size = 'md', loading = false, disabled, className, children, ...props },
+  { variant = 'primary', size = 'md', loading, loadingText, disabled, className, children, style, ...props },
   ref,
 ) {
-  return (
+  const inner = useRef<HTMLButtonElement | null>(null);
+  const width = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!loading && inner.current) width.current = inner.current.offsetWidth;
+  });
+  const setRef = (el: HTMLButtonElement | null) => {
+    inner.current = el;
+    if (typeof ref === 'function') ref(el);
+    else if (ref) ref.current = el;
+  };
+  const button = (
     <button
-      ref={ref}
+      ref={setRef}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(BASE, VARIANTS[variant], SIZES[size], className)}
+      style={loading && width.current ? { minWidth: width.current, ...style } : style}
       {...props}
     >
-      {loading && <Spinner size="sm" />}
-      {children}
+      {loading && <Spinner size="sm" className="text-current" role="presentation" aria-hidden="true" aria-label={undefined} />}
+      {loading && loadingText ? loadingText : children}
     </button>
+  );
+  if (loading === undefined) return button;
+  return (
+    <>
+      {button}
+      <span className="sr-only" role="status" aria-live="polite">{loading ? loadingText ?? 'جارٍ التنفيذ…' : ''}</span>
+    </>
   );
 });

@@ -205,7 +205,7 @@ function EvalActions({ ev, onDone }: { ev: EmployeeEval; onDone: (p: EmployeeEva
           </Button>
         )}
         {ev.can_send && (sure === 'send' ? (
-          <Button size="sm" onClick={() => act.mutate('send')} disabled={act.isPending} data-testid="ev-send-confirm">
+          <Button size="sm" onClick={() => act.mutate('send')} loading={act.isPending} loadingText="جارٍ الإرسال…" data-testid="ev-send-confirm">
             تأكيد الإرسال لـ{ev.employee.full_name}
           </Button>
         ) : (

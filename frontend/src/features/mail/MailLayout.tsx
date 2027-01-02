@@ -32,9 +32,8 @@ import {
   Star,
   Flag,
 } from 'lucide-react';
-import { Avatar, Spinner } from '../../shared/ui';
+import { Avatar, LoadError, RowsSkeleton } from '../../shared/ui';
 import { cn } from '../../shared/lib/cn';
-import { toUserMessage } from '../../shared/api';
 import { correspondenceApi, FOLDER_LABELS, type CorrespondenceSummary, type Folder } from '../correspondence/api';
 import { ComposeForm } from '../correspondence/ComposePage';
 import { ExternalMail, useMailbox } from '../external/ExternalMail';
@@ -320,7 +319,7 @@ function MessageList({
   const [unreadOnly, setUnreadOnly] = useState(false);
   useEffect(() => setPage(1), [folder, query, unreadOnly]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['correspondences', folder, page, query, unreadOnly],
     queryFn: () => correspondenceApi.list({ folder, page, q: query, unread: unreadOnly }),
     placeholderData: keepPreviousData,
@@ -388,18 +387,17 @@ function MessageList({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
-          <div className="flex justify-center py-10">
-            <Spinner />
-          </div>
-        ) : error ? (
-          <p className="p-4 text-sm text-red-600">{toUserMessage(error, 'تعذر تحميل الرسائل')}</p>
+          <RowsSkeleton label="الرسائل" rows={8} />
+        ) : error && !data ? (
+          <LoadError className="m-3" error={error} fallback="تعذر تحميل الرسائل" onRetry={() => void refetch()} />
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-gray-400">
             <Mail className="h-10 w-10 text-gray-300" />
             {query ? 'لا نتائج' : 'لا رسائل في هذا المجلد'}
           </div>
         ) : (
-          groups.map(({ latest, ids, unread }) => (
+          <div className="ui-fade">
+          {groups.map(({ latest, ids, unread }) => (
             <MessageRow
               key={latest.id}
               item={latest}
@@ -409,7 +407,8 @@ function MessageList({
               unread={unread}
               onOpen={() => navigate(`/mail/${folderToSlug(folder)}/${latest.id}`)}
             />
-          ))
+          ))}
+          </div>
         )}
       </div>
       {data && (data.next || data.previous) && (
